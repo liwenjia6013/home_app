@@ -1,0 +1,490 @@
+package com.home.assistant.ui.panel;
+
+import android.graphics.Typeface;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import com.home.assistant.data.Data;
+import com.home.assistant.ui.activity.HomeActivity;
+import com.home.assistant.ui.view.IconView;
+import com.home.assistant.ui.view.Motion;
+import com.home.assistant.ui.view.Overlay;
+import com.home.assistant.ui.view.Segment;
+import com.home.assistant.ui.view.Toggle;
+import com.home.assistant.ui.view.Ui;
+
+import java.util.Calendar;
+import java.util.HashMap;
+import java.util.Map;
+
+public final class ReminderPages {
+    private ReminderPages() {
+    }
+
+    static View switchRow(String label, boolean on, Toggle.OnChange cb) {
+        LinearLayout row = Ui.row();
+        row.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+        row.addView(Ui.text(label, 13f, Ui.INK, false), Ui.weight(0, 1f));
+        Toggle t = new Toggle(Ui.ctx(), on);
+        t.setOnChange(cb);
+        row.addView(t);
+        return row;
+    }
+
+    public static class Reminders extends Page {
+        private int month = Data.MONTH;
+        private int selectedDay = 18;
+        private LinearLayout grid;
+        private final Map<Integer, LinearLayout> billRows = new HashMap<>();
+
+        public Reminders(HomeActivity a) {
+            super(a);
+        }
+
+        @Override
+        protected void build() {
+            navInset();
+            billRows.clear();
+
+            LinearLayout head = Ui.row();
+            LinearLayout left = Ui.col();
+            TextView t = Ui.title("家庭提醒", 24f);
+            left.addView(t);
+            TextView sub = Ui.text("6月 · 3 个待办 · 2 个自定义提醒", 11f, Ui.INK3, false);
+            sub.setPadding(0, Ui.dp(6), 0, 0);
+            left.addView(sub);
+            head.addView(left, Ui.weight(0, 1f));
+
+            TextView add = Ui.headerAction("＋ 新增提醒");
+            Ui.tap(add, v -> {
+                act.push(new ReminderEdit(act, null));
+            });
+            head.addView(add);
+
+            FrameLayout bell = new FrameLayout(Ui.ctx());
+            bell.setContentDescription("提醒设置");
+            bell.setBackground(Ui.bg(Ui.CARD, 18));
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40));
+            blp.leftMargin = Ui.dp(8);
+            bell.setLayoutParams(blp);
+            IconView bellIcon = Ui.icon("bell", 19, Ui.INK);
+            bell.addView(bellIcon, new FrameLayout.LayoutParams(Ui.dp(19), Ui.dp(19), Gravity.CENTER));
+            View dot = new View(Ui.ctx());
+            dot.setBackground(Ui.bg(Ui.BRAND, 4));
+            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(Ui.dp(7), Ui.dp(7), Gravity.TOP | Gravity.END);
+            dlp.topMargin = Ui.dp(10);
+            dlp.rightMargin = Ui.dp(11);
+            bell.addView(dot, dlp);
+            Ui.tap(bell, v -> {
+                act.push(new Notice(act));
+            });
+            head.addView(bell);
+            add(head, 12);
+
+            LinearLayout customs = Ui.card();
+            for (int i = 0; i < Data.REMINDERS.size(); i++) {
+                final Data.Reminder r = Data.REMINDERS.get(i);
+                LinearLayout row = Ui.row();
+                row.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
+                row.addView(Ui.iconTile("clock", 34, Ui.TINT_WARM, Ui.BRAND));
+                LinearLayout col = Ui.col();
+                col.addView(Ui.text(r.title, 13f, Ui.INK, true));
+                TextView meta = Ui.text(r.note, 10.5f, Ui.INK3, false);
+                meta.setPadding(0, Ui.dp(4), 0, 0);
+                col.addView(meta);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.leftMargin = Ui.dp(12);
+                row.addView(col, lp);
+                row.addView(Ui.icon("chev", 14, Ui.INK3));
+                Ui.tap(row, v -> {
+                    act.push(new ReminderEdit(act, r));
+                });
+                customs.addView(row);
+                if (i < Data.REMINDERS.size() - 1) {
+                    customs.addView(Ui.divider());
+                }
+            }
+            add(customs, 12);
+
+            LinearLayout cal = Ui.card();
+            LinearLayout calHead = Ui.row();
+            TextView monthText = Ui.text(Data.YEAR + "年" + month + "月", 14f, Ui.INK, true);
+            calHead.addView(monthText, Ui.weight(0, 1f));
+            IconView prev = Ui.icon("back", 16, Ui.INK2);
+            IconView next = Ui.icon("chev", 16, Ui.INK2);
+            calHead.addView(prev, sizeLp(16, 12));
+            calHead.addView(next, sizeLp(16, 8));
+            cal.addView(calHead);
+            Ui.tap(prev, v -> {
+                flipMonth(-1);
+            });
+            Ui.tap(next, v -> {
+                flipMonth(1);
+            });
+
+            LinearLayout week = Ui.row();
+            week.setPadding(0, Ui.dp(12), 0, Ui.dp(4));
+            String[] names = {"日", "一", "二", "三", "四", "五", "六"};
+            for (String n : names) {
+                TextView w = Ui.text(n, 10.5f, Ui.INK3, false);
+                w.setGravity(Gravity.CENTER);
+                week.addView(w, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            cal.addView(week);
+
+            grid = Ui.col();
+            cal.addView(grid);
+            renderCalendar();
+            add(cal, 16);
+
+            LinearLayout bills = Ui.titledCard("即将到期", "共 " + Data.BILLS.size() + " 笔");
+            for (int i = 0; i < Data.BILLS.size(); i++) {
+                final Data.Bill b = Data.BILLS.get(i);
+                LinearLayout row = billRow(b);
+                bills.addView(row);
+                billRows.put(b.day, row);
+                if (i < Data.BILLS.size() - 1) {
+                    bills.addView(Ui.divider());
+                }
+            }
+            add(bills);
+        }
+
+        private LinearLayout.LayoutParams sizeLp(int sizeDp, int rightMargin) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(sizeDp), Ui.dp(sizeDp));
+            lp.rightMargin = Ui.dp(rightMargin);
+            return lp;
+        }
+
+        private void flipMonth(int delta) {
+            int next = month + delta;
+            if (next < 1 || next > 12) {
+                return;
+            }
+            final float dir = delta > 0 ? -1 : 1;
+            grid.animate().translationX(dir * Ui.dp(60)).alpha(0f).setDuration(130).setInterpolator(Motion.EASE)
+                    .withEndAction(() -> {
+                        month = month + (dir > 0 ? -1 : 1);
+                        renderCalendar();
+                        grid.setTranslationX(-dir * Ui.dp(60));
+                        grid.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(Motion.EASE).start();
+                    }).start();
+        }
+
+        private void renderCalendar() {
+            grid.removeAllViews();
+            Calendar cal = Calendar.getInstance();
+            cal.set(Data.YEAR, month - 1, 1);
+            int firstDow = cal.get(Calendar.DAY_OF_WEEK) - 1;
+            int days = cal.getActualMaximum(Calendar.DAY_OF_MONTH);
+
+            LinearLayout weekRow = null;
+            for (int i = 0; i < firstDow + days; i++) {
+                if (i % 7 == 0) {
+                    weekRow = Ui.row();
+                    grid.addView(weekRow);
+                }
+                final int day = i - firstDow + 1;
+                FrameLayout cell = new FrameLayout(Ui.ctx());
+                if (day <= 0) {
+                    weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
+                    continue;
+                }
+                boolean isSelected = month == Data.MONTH && day == selectedDay;
+                boolean hasBill = month == Data.MONTH && billOn(day);
+                if (isSelected) {
+                    View circle = new View(Ui.ctx());
+                    circle.setBackground(Ui.bg(Ui.BRAND, 20));
+                    FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(Ui.dp(32), Ui.dp(32), Gravity.CENTER);
+                    cell.addView(circle, clp);
+
+                    circle.setScaleX(1.15f);
+                    circle.setScaleY(1.15f);
+                    circle.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Motion.SPRING).start();
+                }
+                TextView num = Ui.text(String.valueOf(day), 12.5f, isSelected ? 0xFFFFFFFF : Ui.INK, isSelected);
+                num.setGravity(Gravity.CENTER);
+                cell.addView(num, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+                if (hasBill) {
+                    View dot = new View(Ui.ctx());
+                    dot.setBackground(Ui.bg(isSelected ? 0xFFFFFFFF : Ui.BRAND, 2));
+                    FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(Ui.dp(4), Ui.dp(4), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                    dlp.bottomMargin = Ui.dp(6);
+                    cell.addView(dot, dlp);
+                }
+                final int dayIndex = day;
+                cell.setOnClickListener(v -> {
+                    selectedDay = dayIndex;
+                    renderCalendar();
+                    highlightBill(dayIndex);
+                });
+                weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
+            }
+            int total = firstDow + days;
+            for (int i = total; weekRow != null && i % 7 != 0; i++) {
+                weekRow.addView(new FrameLayout(Ui.ctx()), new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
+            }
+        }
+
+        private boolean billOn(int day) {
+            for (Data.Bill b : Data.BILLS) {
+                if (b.day == day) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void highlightBill(int day) {
+            for (Map.Entry<Integer, LinearLayout> e : billRows.entrySet()) {
+                boolean on = month == Data.MONTH && e.getKey() == day;
+                e.getValue().setBackground(on ? Ui.bg(Ui.TINT_WARM, 12) : null);
+            }
+            final LinearLayout row = billRows.get(day);
+            if (row == null || month != Data.MONTH) {
+                return;
+            }
+
+            scroll.post(() -> {
+                scroll.smoothScrollTo(0, Math.max(0, row.getTop() + billsTop() - Ui.dp(120)));
+                Motion.flash(row, 0xFFF7E4D8, Ui.TINT_WARM);
+            });
+        }
+
+        private int billsTop() {
+            int y = 0;
+            View v = billRows.isEmpty() ? null : billRows.values().iterator().next();
+            while (v != null && v != body) {
+                y += v.getTop();
+                v = v.getParent() instanceof View ? (View) v.getParent() : null;
+            }
+            return y;
+        }
+
+        private LinearLayout billRow(final Data.Bill b) {
+            LinearLayout row = Ui.row();
+            row.setPadding(Ui.dp(6), Ui.dp(10), Ui.dp(6), Ui.dp(10));
+            LinearLayout col = Ui.col();
+            LinearLayout nameRow = Ui.row();
+            nameRow.addView(Ui.text(b.name, 13f, Ui.INK, true));
+            TextView status = Ui.smallPill(b.status, b.paid ? Ui.TINT_SAGE : (b.status.equals("出账中") ? Ui.TINT_WARM : Ui.TINT_SAND),
+                    b.paid ? Ui.OK : Ui.INK2);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.leftMargin = Ui.dp(8);
+            nameRow.addView(status, slp);
+            col.addView(nameRow);
+            TextView meta = Ui.text(b.due + " · " + b.days() + " · " + b.method, 10.5f, Ui.INK3, false);
+            meta.setPadding(0, Ui.dp(5), 0, 0);
+            col.addView(meta);
+            row.addView(col, Ui.weight(0, 1f));
+
+            final TextView pay = Ui.ghost(b.paid ? "已缴费" : "去缴费");
+            if (b.paid) {
+                pay.setTextColor(Ui.OK);
+            }
+            Ui.tap(pay, v -> {
+                if (b.paid) {
+                    Overlay.toast(act, b.name + " 已完成缴费");
+                    return;
+                }
+                pay.setText("处理中…");
+                pay.setEnabled(false);
+                pay.postDelayed(() -> {
+                    b.paid = true;
+                    pay.setText("✓ 已缴费");
+                    pay.setTextColor(Ui.OK);
+                    pay.setBackground(Ui.bg(Ui.TINT_SAGE, 12));
+                    pay.setEnabled(true);
+                    Overlay.toast(act, "已发起缴费");
+                }, 600L);
+            });
+            row.addView(pay);
+            return row;
+        }
+    }
+
+    public static class ReminderEdit extends Page {
+        private final Data.Reminder editing;
+        private EditText titleInput;
+        private EditText noteInput;
+        private LinearLayout customBox;
+        private Segment segment;
+
+        public ReminderEdit(HomeActivity a, Data.Reminder editing) {
+            super(a, "自定义提醒", "保存", null);
+            this.editing = editing;
+        }
+
+        @Override
+        protected void build() {
+            setRightAction(() -> {
+                save();
+            });
+
+            LinearLayout card = Ui.card();
+            TextView label = Ui.text("提醒事项", 10.5f, Ui.INK3, false);
+            card.addView(label);
+            titleInput = inputField(editing == null ? "续宽带年费" : editing.title.replace("自定义提醒 · ", ""));
+            card.addView(titleInput);
+            card.addView(Ui.divider());
+            TextView noteLabel = Ui.text("备注", 10.5f, Ui.INK3, false);
+            noteLabel.setPadding(0, Ui.dp(12), 0, 0);
+            card.addView(noteLabel);
+            noteInput = new EditText(Ui.ctx());
+            noteInput.setHint("从备忘「宽带与电视账号」里复制账号，运营商客服 10010");
+            noteInput.setHintTextColor(Ui.INK3);
+            noteInput.setTextColor(Ui.INK);
+            noteInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            noteInput.setBackground(null);
+            noteInput.setLineSpacing(Ui.dp(5), 1f);
+            noteInput.setPadding(0, Ui.dp(8), 0, Ui.dp(6));
+            noteInput.setMinLines(2);
+            noteInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            if (editing != null) {
+                noteInput.setText(editing.note);
+            }
+            card.addView(noteInput);
+            card.addView(Ui.divider());
+            LinearLayout link = Ui.row();
+            link.setPadding(0, Ui.dp(12), 0, Ui.dp(4));
+            link.addView(Ui.icon("pin", 15, Ui.INK3));
+            TextView linkText = Ui.text("已关联笔记：宽带与电视账号", 12f, Ui.INK2, false);
+            linkText.setPadding(Ui.dp(6), 0, 0, 0);
+            link.addView(linkText);
+            Ui.tap(link, v -> {
+                Overlay.toast(act, "打开笔记选择列表");
+            });
+            card.addView(link);
+            add(card, 4);
+
+            add(Ui.section("提醒时间", null), 8);
+            LinearLayout time = Ui.card();
+            LinearLayout timeRow = Ui.row();
+            timeRow.addView(Ui.text("日期", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
+            TextView date = Ui.text(editing == null ? "2026年3月15日" : editing.date, 13.5f, Ui.INK, true);
+            timeRow.addView(date);
+            timeRow.addView(Ui.icon("chevDown", 14, Ui.INK3));
+            Ui.tap(timeRow, v -> {
+                Overlay.toast(act, "滚轮日期选择器（演示）");
+            });
+            time.addView(timeRow);
+            time.addView(Ui.divider());
+            LinearLayout clockRow = Ui.row();
+            clockRow.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
+            clockRow.addView(Ui.text("时间", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
+            TextView clock = Ui.text(editing == null ? "09:00" : editing.time, 13.5f, Ui.INK, true);
+            clockRow.addView(clock);
+            clockRow.addView(Ui.icon("chevDown", 14, Ui.INK3));
+            Ui.tap(clockRow, v -> {
+                Overlay.toast(act, "滚轮时间选择器（演示）");
+            });
+            time.addView(clockRow);
+            add(time);
+
+            add(Ui.section("重复规则", null), 8);
+            segment = new Segment(Ui.ctx(), new String[]{"不重复", "每年", "每月", "自定义"}, editing == null ? 1 : editing.repeatIndex);
+            add(segment, 2);
+            customBox = Ui.col();
+            add(customBox, 10);
+            segment.onSelect(index -> {
+                renderCustom(index == 3);
+            });
+            renderCustom(segment.selected() == 3);
+
+            add(Ui.section("提醒设置", null), 8);
+            LinearLayout switches = Ui.card();
+            switches.addView(switchRow("提前 3 天再次提醒", true, null));
+            switches.addView(Ui.divider());
+            switches.addView(switchRow("同时推送给全家人", true, null));
+            add(switches);
+        }
+
+        private EditText inputField(String value) {
+            EditText e = new EditText(Ui.ctx());
+            e.setText(value);
+            e.setTextColor(Ui.INK);
+            e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            e.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            e.setBackground(null);
+            e.setPadding(0, Ui.dp(8), 0, Ui.dp(6));
+            e.setSingleLine(true);
+            return e;
+        }
+
+        private void renderCustom(boolean show) {
+            customBox.removeAllViews();
+            if (!show) {
+                return;
+            }
+            LinearLayout card = Ui.card();
+            card.addView(Ui.kvRow("重复间隔", "每 1 年"));
+            card.addView(Ui.divider());
+            card.addView(Ui.kvRow("结束条件", "长期有效"));
+            customBox.addView(card);
+        }
+
+        private void save() {
+            String text = titleInput.getText().toString().trim();
+            if (text.isEmpty()) {
+                Overlay.toast(act, "提醒事项不能为空");
+                titleInput.setBackground(Ui.strokeBg(0x00000000, 8, Ui.DANGER, 1));
+                return;
+            }
+            String[] repeats = {"不重复", "每年", "每月", "自定义"};
+            String when = "2026年3月15日 09:00";
+            if (editing == null) {
+                Data.REMINDERS.add(0, new Data.Reminder("自定义提醒 · " + text, noteInput.getText().toString().trim() + " · " + repeats[segment.selected()] + " · 推送给全家人", when, repeats[segment.selected()], segment.selected()));
+            } else {
+                editing.title = "自定义提醒 · " + text;
+                editing.note = noteInput.getText().toString().trim() + " · " + repeats[segment.selected()] + " · 推送给全家人";
+                editing.repeat = repeats[segment.selected()];
+                editing.repeatIndex = segment.selected();
+            }
+            act.pop();
+            Overlay.toast(act, "提醒已保存");
+        }
+    }
+
+    public static class Notice extends Page {
+        private static final String[] AHEAD = {"当天", "提前 1 天", "提前 3 天", "提前 7 天"};
+
+        public Notice(HomeActivity a) {
+            super(a, "提醒设置", null, null);
+        }
+
+        @Override
+        protected void build() {
+            add(Ui.section("提前提醒", null), 2);
+            Segment seg = new Segment(Ui.ctx(), AHEAD, 2);
+            add(seg, 2);
+            seg.onSelect(index -> {
+                Overlay.toast(act, "默认" + AHEAD[index] + "提醒");
+            });
+
+            add(Ui.section("推送方式", null), 10);
+            LinearLayout push = Ui.card();
+            push.addView(switchRow("微信通知", true, null));
+            push.addView(Ui.divider());
+            push.addView(switchRow("短信提醒", false, null));
+            push.addView(Ui.divider());
+            push.addView(switchRow("同时推送给全家人", true, null));
+            add(push);
+
+            add(Ui.section("按账单设置", null), 10);
+            LinearLayout per = Ui.card();
+            per.addView(switchRow("按账单单独设置", false, null));
+            TextView hint = Ui.text("开启后每笔账单可单独设提前天数与推送范围。", 11f, Ui.INK3, false);
+            hint.setLineSpacing(Ui.dp(4), 1f);
+            hint.setPadding(0, Ui.dp(8), 0, 0);
+            per.addView(hint);
+            add(per);
+        }
+    }
+}

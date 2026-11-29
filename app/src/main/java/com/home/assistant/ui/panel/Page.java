@@ -1,0 +1,157 @@
+package com.home.assistant.ui.panel;
+
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import com.home.assistant.ui.activity.HomeActivity;
+import com.home.assistant.ui.view.IconView;
+import com.home.assistant.ui.view.Motion;
+import com.home.assistant.ui.view.Ui;
+
+public abstract class Page extends FrameLayout {
+    protected final HomeActivity act;
+    protected final LinearLayout body;
+    protected final ScrollView scroll;
+    private final TextView rightView;
+    private FrameLayout back;
+    private TextView titleView;
+    private boolean rendered;
+
+    public boolean fromBottom;
+
+    protected Page(HomeActivity a) {
+        this(a, null, null, null);
+    }
+
+    protected Page(HomeActivity a, String title, String right, final Runnable rightAction) {
+        super(a);
+        act = a;
+        setBackgroundColor(Ui.PAGE);
+        LinearLayout shell = Ui.col();
+        addView(shell, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        rightView = right == null ? null : Ui.headerAction(right);
+        if (title != null) {
+            shell.addView(header(title, rightView));
+            if (rightAction != null) {
+                setRightAction(rightAction);
+            }
+        }
+
+        scroll = new ScrollView(a);
+        scroll.setFillViewport(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroll.setClipToPadding(false);
+        body = Ui.col();
+        body.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(20), Ui.dp(30));
+        scroll.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        shell.addView(scroll, slp);
+    }
+
+    protected void setRightAction(final Runnable r) {
+        if (rightView != null) {
+            Motion.press(rightView);
+            rightView.setOnClickListener(v -> {
+                r.run();
+            });
+        }
+    }
+
+    private View header(String title, TextView right) {
+        LinearLayout h = Ui.row();
+        h.setPadding(Ui.dp(14), Ui.dp(6), Ui.dp(14), Ui.dp(6));
+        h.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(52)));
+
+        back = new FrameLayout(getContext());
+        back.setBackground(Ui.bg(Ui.CARD, 16));
+        back.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
+        back.setVisibility(View.GONE);
+        back.setContentDescription("返回");
+        IconView chev = Ui.icon("back", 18, Ui.INK);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(Ui.dp(18), Ui.dp(18), Gravity.CENTER);
+        back.addView(chev, ilp);
+        back.setOnClickListener(v -> {
+            act.pop();
+        });
+        Motion.press(back);
+        h.addView(back);
+
+        TextView t = Ui.title(title, 17f);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = Ui.dp(6);
+        h.addView(t, tlp);
+        titleView = t;
+
+        if (right != null) {
+            h.addView(right);
+        }
+        return h;
+    }
+
+    public void render() {
+        if (rendered) {
+            return;
+        }
+        rendered = true;
+
+        boolean pop = act.canPop();
+        if (back != null) {
+            back.setVisibility(pop ? View.VISIBLE : View.GONE);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) titleView.getLayoutParams();
+            lp.leftMargin = Ui.dp(pop ? 9 : 6);
+            titleView.setLayoutParams(lp);
+        }
+        build();
+    }
+
+    public void reload() {
+        body.removeAllViews();
+        build();
+    }
+
+    protected abstract void build();
+
+    protected void add(View v) {
+        add(v, 0);
+    }
+
+    protected void add(View v, float topGapDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = Ui.dp(topGapDp);
+        body.addView(v, lp);
+    }
+
+    protected void add(View v, float topGapDp, int heightPx) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, heightPx);
+        lp.topMargin = Ui.dp(topGapDp);
+        body.addView(v, lp);
+    }
+
+    protected void addWeight(View v, float weight) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, weight);
+        body.addView(v, lp);
+    }
+
+    protected void navInset() {
+        body.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(20), Ui.dp(118));
+    }
+
+    protected void focusGroup(final View group) {
+        scroll.post(() -> {
+            scroll.smoothScrollTo(0, Math.max(0, group.getTop() - Ui.dp(8)));
+            Motion.flash(group, 0xFFFFF3EA, Ui.CARD);
+        });
+    }
+
+    public void scrollTop() {
+        scroll.scrollTo(0, 0);
+    }
+}

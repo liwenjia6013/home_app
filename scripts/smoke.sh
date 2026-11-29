@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# 真机/模拟器冒烟：装包 → 起 App → 逐页断言关键文案。
+# 用法：bash scripts/smoke.sh   （需要一台已连上的设备/模拟器）
+set -euo pipefail
+
+ADB="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
+PKG=com.home.assistant
+XML=/tmp/home_app_smoke.xml
+
+cd "$ROOT"
+JAVA_HOME="$(/usr/libexec/java_home -v 17)" ./gradlew assembleDebug --offline -q
+# 先卸载：调试包与 release 包签名不同，直接 -r 会 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
+"$ADB" uninstall "$PKG" >/dev/null 2>&1 || true
+"$ADB" install "$APK" >/dev/null
+"$ADB" shell am force-stop "$PKG"
+"$ADB" shell am start -n "$PKG/.ui.activity.HomeActivity" >/dev/null
+sleep 3
+
+# 拉一份 UI 树到本地再解析。不要直接 grep 原始 XML：空 text 节点会先吃掉一整行，
+# 挂在同一个节点上的 content-desc（例如「返回」）就再也匹配不到。
+pull() {
+  "$ADB" shell uiautomator dump /sdcard/smoke.xml >/dev/null 2>&1 || true
+  "$ADB" shell cat /sdcard/smoke.xml > "$XML"
+}
+
+tap_text() {
+  pull
+  local xy
+  xy="$(python3 - "$1" <<'PY'
+import sys, xml.etree.ElementTree as ET
+label = sys.argv[1]
+root = ET.parse('/tmp/home_app_smoke.xml').getroot()
+for n in root.iter('node'):
+    if n.get('text') == label or n.get('content-desc') == label:
+        import re
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds'))[:4])
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+)"
+  if [ -z "$xy" ]; then echo "FAIL 找不到「$1」"; exit 1; fi
+  # shellcheck disable=SC2086
+  "$ADB" shell input tap $xy
+  sleep 2
+}
+
+expect() {
+  pull
+  if grep -qF "$1" "$XML"; then
+    echo "ok  $1"
+  else
+    echo "FAIL 缺少「$1」"; exit 1
+  fi
+}
+
+echo "== 一级 Tab"
+expect "家庭档案"
+tap_text "提醒"; expect "家庭提醒"; expect "即将到期"; expect "＋ 新增提醒"
+tap_text "成员"; expect "家庭成员"
+tap_text "设置"; expect "账号与安全"
+
+echo "== 二级页 + 返回"
+tap_text "账号与安全"; expect "指纹锁"
+tap_text "返回"; expect "云端备份"
+tap_text "档案"
+tap_text "提醒"
+# 铃铛 → 提醒设置（唯一入口）
+tap_text "提醒设置"; expect "提前提醒"; expect "推送方式"; expect "按账单单独设置"
+tap_text "返回"; expect "家庭提醒"
+# 日历点 25 → 账单行联动
+tap_text "25"; expect "6月25日"
+tap_text "档案"
+tap_text "房产档案"; expect "商品房买卖合同.pdf"; expect "维修基金发票"
+tap_text "返回"; expect "家庭档案"
+
+echo "== 富文本工具栏"
+tap_text "家庭备忘"; tap_text "新建"
+expect "加粗"; expect "斜体"; expect "列表"; expect "标题"; expect "附件"
+tap_text "返回"; expect "家庭备忘"
+tap_text "返回"; expect "家庭档案"
+
+echo "ALL PASS"

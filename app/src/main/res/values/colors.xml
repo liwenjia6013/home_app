@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="page">#F8F3EC</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#2A1F14</color>
+    <color name="ink2">#6B5B47</color>
+    <color name="ink3">#A89880</color>
+    <color name="brand">#E07856</color>
+    <color name="danger">#B4553B</color>
+    <color name="ok">#8CA07C</color>
+    <color name="line">#EFE6D9</color>
+    <color name="chip">#F5EDE2</color>
+    <color name="track">#E5DCC9</color>
+    <color name="tint_warm">#FBEBE4</color>
+    <color name="tint_sand">#F5EDE2</color>
+    <color name="tint_sage">#EBF0E6</color>
+    <color name="tint_clay">#F7E9E2</color>
+    <color name="scrim">#732A1F14</color>
+    <color name="clear">#00000000</color>
+</resources>
