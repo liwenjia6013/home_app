@@ -82,6 +82,15 @@ public final class MemberPages {
             grid.removeAllViews();
             cards.clear();
             List<Data.Member> list = Data.MEMBERS;
+            if (list.isEmpty()) {
+                LinearLayout empty = Ui.card();
+                empty.addView(Ui.text("还没有添加家庭成员", 13f, Ui.INK, true));
+                TextView tip = Ui.text("点右上角「添加」把家人加进来，生日会自动生成提醒。", 11f, Ui.INK3, false);
+                tip.setPadding(0, Ui.dp(5), 0, 0);
+                empty.addView(tip);
+                grid.addView(empty);
+                return;
+            }
             for (int i = 0; i < list.size(); i++) {
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(70));

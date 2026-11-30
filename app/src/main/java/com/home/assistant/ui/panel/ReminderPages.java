@@ -50,16 +50,28 @@ public final class ReminderPages {
         return v < 10 ? "0" + v : String.valueOf(v);
     }
 
+    static final Pattern DATE = Pattern.compile("(?:(\\d{4})[-年])?(\\d{1,2})[月-](\\d{1,2})");
+
+    static int datePart(String date, int group) {
+        Matcher m = DATE.matcher(date == null ? "" : date);
+        if (!m.find() || m.group(group) == null) {
+            return 0;
+        }
+        return Integer.parseInt(m.group(group));
+    }
+
     static String when(int y, int m, int d, int hh, int mm) {
         return String.format(Locale.CHINA, "%04d-%02d-%02d %s:%s", y, m, d, two(hh), two(mm));
     }
 
     public static class Reminders extends Page {
-        private int month = Data.MONTH;
-        private int selectedDay = 18;
+        private int year = Data.year();
+        private int month = Data.month();
+        private int selectedDay = Data.day();
         private LinearLayout grid;
         private TextView monthLabel;
         private final Map<Integer, LinearLayout> billRows = new HashMap<>();
+        private final Map<Data.Reminder, LinearLayout> reminderRows = new HashMap<>();
 
         public Reminders(HomeActivity a) {
             super(a);
@@ -69,6 +81,7 @@ public final class ReminderPages {
         protected void build() {
             navInset();
             billRows.clear();
+            reminderRows.clear();
 
             LinearLayout head = Ui.row();
             LinearLayout left = Ui.col();
@@ -104,9 +117,9 @@ public final class ReminderPages {
             head.addView(bell);
             add(head, 12);
 
-            LinearLayout customs = Ui.card();
+            LinearLayout customs = Ui.titledCard("提醒", Data.REMINDERS.size() + " 个 · 点日历看当天");
             if (Data.REMINDERS.isEmpty()) {
-                customs.addView(Ui.text("还没有自定义提醒，点右上角新增", 12f, Ui.INK3, false));
+                customs.addView(Ui.text("还没有提醒，点右上角新增；给成员填了生日会自动生成一条", 12f, Ui.INK3, false));
             }
             for (int i = 0; i < Data.REMINDERS.size(); i++) {
                 final Data.Reminder r = Data.REMINDERS.get(i);
@@ -126,6 +139,7 @@ public final class ReminderPages {
                     act.push(new ReminderEdit(act, r, this::reload));
                 });
                 customs.addView(row);
+                reminderRows.put(r, row);
                 if (i < Data.REMINDERS.size() - 1) {
                     customs.addView(Ui.divider());
                 }
@@ -134,7 +148,7 @@ public final class ReminderPages {
 
             LinearLayout cal = Ui.card();
             LinearLayout calHead = Ui.row();
-            monthLabel = Ui.text(Data.YEAR + "年" + month + "月", 14f, Ui.INK, true);
+            monthLabel = Ui.text(year + "年" + month + "月", 14f, Ui.INK, true);
             calHead.addView(monthLabel, Ui.weight(0, 1f));
             IconView prev = Ui.icon("back", 16, Ui.INK2);
             IconView next = Ui.icon("chev", 16, Ui.INK2);
@@ -166,6 +180,9 @@ public final class ReminderPages {
             add(cal, 16);
 
             LinearLayout bills = Ui.titledCard("即将到期", "共 " + Data.BILLS.size() + " 笔");
+            if (Data.BILLS.isEmpty()) {
+                bills.addView(Ui.text("本月没有待缴账单", 12f, Ui.INK3, false));
+            }
             for (int i = 0; i < Data.BILLS.size(); i++) {
                 final Data.Bill b = Data.BILLS.get(i);
                 LinearLayout row = billRow(b);
@@ -195,17 +212,30 @@ public final class ReminderPages {
         }
 
         private void flipMonth(int delta) {
-            int next = month + delta;
-            if (next < 1 || next > 12) {
-                return;
-            }
             final float dir = delta > 0 ? -1 : 1;
             grid.animate().translationX(dir * Ui.dp(60)).alpha(0f).setDuration(130).setInterpolator(Motion.EASE)
                     .withEndAction(() -> {
-                        month += delta;
-                        selectedDay = 1;
-                        monthLabel.setText(Data.YEAR + "年" + month + "月");
+                        // 原来 1..12 就卡住，翻到 12 月再也回不来；这里按年月滚动。
+                        int y = year;
+                        int m = month + delta;
+                        if (m < 1) {
+                            m = 12;
+                            y--;
+                        } else if (m > 12) {
+                            m = 1;
+                            y++;
+                        }
+                        year = y;
+                        month = m;
+                        selectedDay = (year == Data.year() && month == Data.month()) ? Data.day() : 1;
+                        monthLabel.setText(year + "年" + month + "月");
                         renderCalendar();
+                        for (LinearLayout row : reminderRows.values()) {
+                            row.setBackground(null);
+                        }
+                        for (LinearLayout row : billRows.values()) {
+                            row.setBackground(null);
+                        }
                         grid.setTranslationX(-dir * Ui.dp(60));
                         grid.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(Motion.EASE).start();
                     }).start();
@@ -214,7 +244,7 @@ public final class ReminderPages {
         private void renderCalendar() {
             grid.removeAllViews();
             Calendar cal = Calendar.getInstance();
-            cal.set(Data.YEAR, month - 1, 1);
+            cal.set(year, month - 1, 1);
             int firstDow = cal.get(Calendar.DAY_OF_WEEK) - 1;
             int days = cal.getActualMaximum(Calendar.DAY_OF_MONTH);
 
@@ -231,7 +261,8 @@ public final class ReminderPages {
                     continue;
                 }
                 boolean isSelected = day == selectedDay;
-                boolean hasBill = month == Data.MONTH && billOn(day);
+                boolean isToday = year == Data.year() && month == Data.month() && day == Data.day();
+                boolean hasBill = eventOn(day);
                 if (isSelected) {
                     View circle = new View(Ui.ctx());
                     circle.setBackground(Ui.bg(Ui.BRAND, 20));
@@ -241,6 +272,11 @@ public final class ReminderPages {
                     circle.setScaleX(1.15f);
                     circle.setScaleY(1.15f);
                     circle.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Motion.SPRING).start();
+                } else if (isToday) {
+                    // 选中态是实心橙圈；今天是空心描边，两者可以同时出现在同一个月里。
+                    View ring = new View(Ui.ctx());
+                    ring.setBackground(Ui.strokeBg(0x00000000, 20, Ui.BRAND, 1));
+                    cell.addView(ring, new FrameLayout.LayoutParams(Ui.dp(32), Ui.dp(32), Gravity.CENTER));
                 }
                 TextView num = Ui.text(String.valueOf(day), 12.5f, isSelected ? 0xFFFFFFFF : Ui.INK, isSelected);
                 num.setGravity(Gravity.CENTER);
@@ -252,12 +288,12 @@ public final class ReminderPages {
                     dlp.bottomMargin = Ui.dp(6);
                     cell.addView(dot, dlp);
                 }
-                cell.setContentDescription(day + "日");
+                cell.setContentDescription(day + "日"
+                        + (isToday ? " · 今天" : "")
+                        + (hasBill ? " · 有提醒" : ""));
                 final int dayIndex = day;
                 cell.setOnClickListener(v -> {
-                    selectedDay = dayIndex;
-                    renderCalendar();
-                    highlightBill(dayIndex);
+                    selectDay(dayIndex);
                 });
                 weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
             }
@@ -268,6 +304,10 @@ public final class ReminderPages {
         }
 
         private boolean billOn(int day) {
+            return year == Data.year() && month == Data.month() && billDay(day);
+        }
+
+        private boolean billDay(int day) {
             for (Data.Bill b : Data.BILLS) {
                 if (b.day == day) {
                     return true;
@@ -276,25 +316,61 @@ public final class ReminderPages {
             return false;
         }
 
-        private void highlightBill(int day) {
-            for (Map.Entry<Integer, LinearLayout> e : billRows.entrySet()) {
-                boolean on = month == Data.MONTH && e.getKey() == day;
-                e.getValue().setBackground(on ? Ui.bg(Ui.TINT_WARM, 12) : null);
+        private boolean reminderOn(Data.Reminder r, int day) {
+            if (datePart(r.date, 3) != day) {
+                return false;
             }
-            final LinearLayout row = billRows.get(day);
-            if (row == null || month != Data.MONTH) {
+            if (r.repeatIndex == 2) {
+                return true;
+            }
+            if (datePart(r.date, 2) != month) {
+                return false;
+            }
+            return r.repeatIndex != 0 || datePart(r.date, 1) == 0 || datePart(r.date, 1) == year;
+        }
+
+        private boolean eventOn(int day) {
+            if (billOn(day)) {
+                return true;
+            }
+            for (Data.Reminder r : Data.REMINDERS) {
+                if (reminderOn(r, day)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void selectDay(int day) {
+            selectedDay = day;
+            renderCalendar();
+            View hit = null;
+            for (Map.Entry<Data.Reminder, LinearLayout> e : reminderRows.entrySet()) {
+                boolean on = reminderOn(e.getKey(), day);
+                e.getValue().setBackground(on ? Ui.bg(Ui.TINT_WARM, 12) : null);
+                if (on && hit == null) {
+                    hit = e.getValue();
+                }
+            }
+            for (Map.Entry<Integer, LinearLayout> e : billRows.entrySet()) {
+                boolean on = billOn(e.getKey()) && e.getKey() == day;
+                e.getValue().setBackground(on ? Ui.bg(Ui.TINT_WARM, 12) : null);
+                if (on && hit == null) {
+                    hit = e.getValue();
+                }
+            }
+            if (hit == null) {
                 return;
             }
-
+            final View target = hit;
             scroll.post(() -> {
-                scroll.smoothScrollTo(0, Math.max(0, row.getTop() + billsTop() - Ui.dp(120)));
-                Motion.flash(row, 0xFFF7E4D8, Ui.TINT_WARM);
+                scroll.smoothScrollTo(0, Math.max(0, offsetInBody(target) - Ui.dp(140)));
+                Motion.flash(target, 0xFFF7E4D8, Ui.TINT_WARM);
             });
         }
 
-        private int billsTop() {
+        private int offsetInBody(View v) {
             int y = 0;
-            View v = billRows.isEmpty() ? null : billRows.values().iterator().next();
             while (v != null && v != body) {
                 y += v.getTop();
                 v = v.getParent() instanceof View ? (View) v.getParent() : null;
@@ -365,9 +441,9 @@ public final class ReminderPages {
         private Segment segment;
         private TextView dateLabel;
         private TextView clockLabel;
-        private int year = Data.YEAR;
-        private int month = 3;
-        private int day = 15;
+        private int year = Data.year();
+        private int month = Data.month();
+        private int day = Data.day();
         private int hour = 9;
         private int minute = 0;
 
@@ -490,7 +566,7 @@ public final class ReminderPages {
         private void parse(String date, String time) {
             Matcher dm = Pattern.compile("(?:(\\d{4})年)?(\\d{1,2})月(\\d{1,2})日").matcher(date == null ? "" : date);
             if (dm.find()) {
-                year = dm.group(1) == null ? Data.YEAR : Integer.parseInt(dm.group(1));
+                year = dm.group(1) == null ? Data.year() : Integer.parseInt(dm.group(1));
                 month = Integer.parseInt(dm.group(2));
                 day = Integer.parseInt(dm.group(3));
             }

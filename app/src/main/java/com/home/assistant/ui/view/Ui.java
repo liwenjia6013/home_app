@@ -381,8 +381,7 @@ public final class Ui {
     }
 
     public static View avatar(Data.Member m, float sizeDp) {
-        int res = Data.avatarOf(m.name);
-        return res != 0 ? circle(res, sizeDp) : initials(m.name, sizeDp);
+        return initials(m.name, sizeDp);
     }
 
     private static final int ROLE_OWNER_BG = 0xFFFDEBDD;

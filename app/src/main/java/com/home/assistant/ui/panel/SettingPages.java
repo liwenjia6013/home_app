@@ -53,7 +53,7 @@ public final class SettingPages {
             row.addView(Ui.familyAvatar(54));
             LinearLayout col = Ui.col();
             col.addView(Ui.title(Data.ME.name, 16f));
-            TextView meta = Ui.text("138****6688 · 家庭创建者", 11f, Ui.INK3, false);
+            TextView meta = Ui.text((Data.ME.phones.isEmpty() ? "未填写手机号" : Data.idGroups(Data.ME.phones.get(0))) + " · 家庭创建者", 11f, Ui.INK3, false);
             meta.setPadding(0, Ui.dp(5), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -207,7 +207,7 @@ public final class SettingPages {
             card.addView(Ui.divider());
             card.addView(Ui.kvRow("家庭角色", "户主（创建者）"));
             card.addView(Ui.divider());
-            card.addView(Ui.kvRow("身份证", Data.idGroups(Data.ME.id)));
+            card.addView(Ui.kvRow("身份证", Data.ME.id.isEmpty() ? "未填写" : Data.idGroups(Data.ME.id)));
             add(card);
         }
     }
@@ -220,7 +220,7 @@ public final class SettingPages {
         @Override
         protected void build() {
             LinearLayout card = Ui.card();
-            card.addView(Ui.kvRow("绑定手机", "138****6688"));
+            card.addView(Ui.kvRow("绑定手机", Data.ME.phones.isEmpty() ? "未填写" : Data.idGroups(Data.ME.phones.get(0))));
             card.addView(Ui.divider());
             card.addView(Ui.kvRow("登录密码", "使用系统锁屏密码"));
             card.addView(Ui.divider());

@@ -164,12 +164,13 @@ public final class ArchivePages {
             LinearLayout arow = Ui.row();
             arow.addView(Ui.iconTile("home", 36, Ui.TINT_WARM, Ui.BRAND));
             LinearLayout acol = Ui.col();
+            boolean hasAddr = !Data.PROPERTY.address.isEmpty();
             acol.addView(Ui.text("家庭住址", 10.5f, Ui.INK3, false));
-            TextView av = Ui.text(Data.PROPERTY.address, 13f, Ui.INK, false);
+            TextView av = Ui.text(hasAddr ? Data.PROPERTY.address : "还没填写，点「房产档案」补充", 13f, hasAddr ? Ui.INK : Ui.INK3, false);
             av.setLineSpacing(Ui.dp(4), 1f);
             av.setPadding(0, Ui.dp(5), 0, 0);
             acol.addView(av);
-            TextView note = Ui.text("产权地址 · 与购房合同一致", 10.5f, Ui.INK3, false);
+            TextView note = Ui.text(hasAddr ? "产权地址 · 与购房合同一致" : "填好后可一键复制给家人", 10.5f, Ui.INK3, false);
             note.setPadding(0, Ui.dp(6), 0, 0);
             acol.addView(note);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -179,6 +180,10 @@ public final class ArchivePages {
             addr.addView(arow);
             final View addrCard = addr;
             Ui.tap(addr, v -> {
+                if (!hasAddr) {
+                    Overlay.toast(act, "还没有填写住址");
+                    return;
+                }
                 Overlay.copy(act, Data.PROPERTY.address, "已复制家庭住址");
                 addrCard.animate().scaleX(1.02f).scaleY(1.02f).setDuration(120).withEndAction(() -> {
                     addrCard.animate().scaleX(1f).scaleY(1f).setDuration(200).setInterpolator(Motion.SPRING).start();
@@ -361,7 +366,8 @@ public final class ArchivePages {
         protected void build() {
             setRightAction(this::uploadSheet);
 
-            TextView sub = Ui.text(Data.PROPERTY.name + " · " + Data.CONTRACTS.size() + " 份合同 · " + Data.CERTS.size() + " 份证件", 11f, Ui.INK3, false);
+            TextView sub = Ui.text((Data.PROPERTY.name.isEmpty() ? "" : Data.PROPERTY.name + " · ")
+                    + Data.CONTRACTS.size() + " 份合同 · " + Data.CERTS.size() + " 份证件", 11f, Ui.INK3, false);
             add(sub, 2);
 
             LinearLayout house = Ui.card();
@@ -372,7 +378,7 @@ public final class ArchivePages {
             TextView meta = Ui.text(Data.PROPERTY.meta(), 11.5f, Ui.INK2, false);
             meta.setPadding(0, Ui.dp(5), 0, 0);
             col.addView(meta);
-            TextView no = Ui.text(Data.PROPERTY.certNo, 10.5f, Ui.INK3, false);
+            TextView no = Ui.text(Data.PROPERTY.certNo.isEmpty() ? "权证号待填写" : Data.PROPERTY.certNo, 10.5f, Ui.INK3, false);
             no.setPadding(0, Ui.dp(5), 0, 0);
             col.addView(no);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);

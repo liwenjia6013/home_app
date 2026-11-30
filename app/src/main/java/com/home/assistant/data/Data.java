@@ -4,6 +4,7 @@ import com.home.assistant.R;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -11,9 +12,21 @@ import java.util.Locale;
 public final class Data {
     public static final int SCHEMA = 2;
     public static final String APP = "home.assistant";
-    public static final int MONTH = 6;
-    public static final int YEAR = 2026;
-    public static final int TODAY = 15;
+    // 设计稿里「今天」是 2026 年 6 月 18 日，落到代码里就成了常量；改成读系统时间，
+    // 否则日历永远停在 6 月、年龄和「距到期」也跟着走偏。
+    private static final Calendar TODAY = Calendar.getInstance();
+
+    public static int year() {
+        return TODAY.get(Calendar.YEAR);
+    }
+
+    public static int month() {
+        return TODAY.get(Calendar.MONTH) + 1;
+    }
+
+    public static int day() {
+        return TODAY.get(Calendar.DAY_OF_MONTH);
+    }
 
     public static final class Member {
         public String name;
@@ -39,7 +52,7 @@ public final class Data {
             if (birth == null || !birth.matches("\\d{4}.*")) {
                 return "";
             }
-            return (YEAR - Integer.parseInt(birth.substring(0, 4))) + " 岁";
+            return (year() - Integer.parseInt(birth.substring(0, 4))) + " 岁";
         }
 
         public String sub() {
@@ -61,22 +74,6 @@ public final class Data {
             return phone;
         }
         return d.substring(0, 3) + "****" + d.substring(d.length() - 4);
-    }
-
-    public static int avatarOf(String name) {
-        if ("李晓".equals(name)) {
-            return R.drawable.av_li;
-        }
-        if ("王雨桐".equals(name)) {
-            return R.drawable.av_wang;
-        }
-        if ("李沐阳".equals(name)) {
-            return R.drawable.av_boy;
-        }
-        if ("陈桂芳".equals(name)) {
-            return R.drawable.av_chen;
-        }
-        return 0;
     }
 
     public static final class Note {
@@ -114,8 +111,20 @@ public final class Data {
             this.method = method;
         }
 
+        // 原来用「到期日 - 15」，跨月就错了；按真实日历算，只取日期不取时分秒。
         public String days() {
-            return "距到期 " + (day - TODAY) + " 天";
+            Calendar d = Calendar.getInstance();
+            d.set(Calendar.HOUR_OF_DAY, 0);
+            d.set(Calendar.MINUTE, 0);
+            d.set(Calendar.SECOND, 0);
+            d.set(Calendar.MILLISECOND, 0);
+            long start = d.getTimeInMillis();
+            d.set(Calendar.DAY_OF_MONTH, day);
+            long diff = Math.round((d.getTimeInMillis() - start) / 86400000d);
+            if (diff == 0) {
+                return "今天到期";
+            }
+            return diff > 0 ? "距到期 " + diff + " 天" : "已逾期 " + (-diff) + " 天";
         }
     }
 
@@ -125,7 +134,7 @@ public final class Data {
         public String when;
         public String repeat;
         public String linked = "宽带与电视账号";
-        public String date = "2026年3月15日";
+        public String date = year() + "年" + month() + "月" + day() + "日";
         public String time = "09:00";
         public String tail = "";
         public int repeatIndex;
@@ -149,15 +158,20 @@ public final class Data {
         public String address = "";
 
         public String house() {
-            return (name + " " + room).trim();
+            String h = (name + " " + room).trim();
+            return h.isEmpty() ? "还没有填写房产信息" : h;
         }
 
         public String brief() {
-            return area + "㎡ · " + layout;
+            String b = (area.isEmpty() ? "" : area + "㎡") + (layout.isEmpty() ? "" : " · " + layout);
+            return b.isEmpty() || b.equals(" · ") ? "点开填写小区与户型" : b.replaceFirst("^ · ", "");
         }
 
         public String meta() {
-            return area + "㎡ · " + layout + " · " + deliver;
+            String m = area.isEmpty() ? "" : area + "㎡";
+            m += layout.isEmpty() ? "" : " · " + layout;
+            m += deliver.isEmpty() ? "" : " · " + deliver;
+            return m.isEmpty() ? "面积 / 户型 / 交付时间待填写" : m.replaceFirst("^ · ", "");
         }
     }
 
@@ -208,92 +222,7 @@ public final class Data {
 
     public static final Property PROPERTY = new Property();
     public static final org.json.JSONObject SETTINGS = new org.json.JSONObject();
-    public static final Member ME = new Member("李晓", "户主", "1988-02-11", "330106198802112111", "138****6688");
-
-    static {
-        ME.note = "主缴费账户";
-        MEMBERS.add(ME);
-        Member wang = new Member("王雨桐", "配偶", "1990-08-23", "330106199008234222", "159****2210");
-        wang.note = "共同管理";
-        MEMBERS.add(wang);
-        MEMBERS.add(new Member("李沐阳", "子女", "2017-04-12", "330106201704121234", "132 6800 0091", "135 8844 0092"));
-        Member chen = new Member("陈桂芳", "长辈", "1958-11-06", "330106195811060333", "137****4471");
-        chen.note = "紧急联系人 · 医保信息已存档";
-        MEMBERS.add(chen);
-
-        PROPERTY.name = "文三家园";
-        PROPERTY.room = "3 幢 2 单元 1201";
-        PROPERTY.area = "89.6";
-        PROPERTY.layout = "三室两厅";
-        PROPERTY.deliver = "2019 年 6 月交付";
-        PROPERTY.certNo = "浙(2019)杭州市不动产权第 0231886 号";
-        PROPERTY.address = "杭州市西湖区文三路 199 号 3 幢 2 单元 1201 室";
-
-        NOTES.add(new Note("装修保修要点",
-                "防水保修 5 年，墙面 2 年；师傅电话要留存，付款前拍好施工照片。\n维修基金发票放在档案里，报修时需要提供产权证复印件，最好提前复印 2 份备着。",
-                "王雨桐", "编辑于今天 08:32", true, "保修卡.pdf"));
-        NOTES.add(new Note("周末采购清单",
-                "净水器滤芯 ×2、柠檬、洗衣凝珠；妈妈带的降压药快吃完了记得补。",
-                "陈桂芳", "编辑于 6月12日", false, "采购清单.numbers"));
-        NOTES.add(new Note("燃气开户材料清单",
-                "带产权证、户主身份证复印件即可办理，复印件最好带 2 份，营业厅周末也开。",
-                "李晓", "编辑于 6月10日", false, null));
-        NOTES.add(new Note("宽带与电视账号",
-                "宽带账号 057188****21，机顶盒 SN 末尾 0093，客服 10010。",
-                "李晓", "编辑于 6月02日", true, null));
-        NOTES.add(new Note("物业费缴纳记录",
-                "2025 全年物业费 2.4 元/㎡，年缴有 5% 优惠，收据放在证件资料里。",
-                "李晓", "编辑于 5月28日", false, null));
-        NOTES.add(new Note("儿童医保报销流程",
-                "住院先自费，出院带发票、清单、病历到区医保中心办理，30 个工作日到账。",
-                "王雨桐", "编辑于 5月20日", false, "报销流程.png"));
-        NOTES.add(new Note("车位租赁到期提醒",
-                "B2-088，2026-12-31 到期，提前一个月联系物业续租。",
-                "李晓", "编辑于 5月12日", false, null));
-        NOTES.add(new Note("家电保修清单",
-                "空调 6 年、冰箱 3 年、洗衣机 3 年，发票都在手机相册备份。",
-                "陈桂芳", "编辑于 4月30日", false, null));
-        NOTES.add(new Note("长辈体检安排",
-                "每年 10 月，社区医院免费项目：血压、血糖、心电图，记得空腹。",
-                "王雨桐", "编辑于 4月18日", false, null));
-        NOTES.add(new Note("阳台防水返工",
-                "2024 年返工一次，工人电话 137****9920，保修到 2029 年。",
-                "李晓", "编辑于 3月26日", false, null));
-        NOTES.add(new Note("家庭应急联系人",
-                "物业 0571-8888****、燃气抢修 96777、电力 95598。",
-                "李晓", "编辑于 3月02日", false, null));
-        NOTES.add(new Note("每年体检提醒",
-                "全家 10 月一起做体检，前一周别熬夜，报告统一放「证件资料」。",
-                "王雨桐", "编辑于 2月20日", false, null));
-
-        BILLS.add(new Bill("居民电费", "出账中", "6月18日", 18, "支付宝自动代扣"));
-        BILLS.add(new Bill("居民水费", "已出账", "6月25日", 25, "微信生活缴费"));
-        BILLS.add(new Bill("管道燃气", "已出账", "6月28日", 28, "营业厅柜台"));
-
-        Data.Reminder broad = new Reminder("自定义提醒 · 宽带年费", "2026-03-15 09:00 · 每 1 年 · 已关联宽带账号", "2026-03-15 09:00", "每 1 年", 1);
-        Data.Reminder car = new Reminder("自定义提醒 · 车辆年检", "6月28日 09:00 · 提前 3 天 · 推送给全家人", "6月28日 09:00", "每年", 1);
-        car.date = "6月28日";
-        REMINDERS.add(broad);
-        REMINDERS.add(car);
-
-        CONTRACTS.add(new Doc("d1", "商品房买卖合同.pdf", "签署于 2019-03-15 · 36 页", "2019-03-15", 0, null));
-        CONTRACTS.add(new Doc("d2", "装修施工合同.pdf", "签署于 2019-07-02 · 含保修条款", "2019-07-02", 0, null));
-        CONTRACTS.add(new Doc("d3", "车位租赁协议.pdf", "有效期至 2026-12-31 · B2-088", "2024-01-01", 0, null));
-
-        CERTS.add(new Doc("d4", "不动产权证", "2019-06 存档", "2019-06-30", 0, null));
-        CERTS.add(new Doc("d5", "契税完税证明", "2019-06 存档", "2019-06-30", 0, null));
-        CERTS.add(new Doc("d6", "收房确认单", "2019-06-30 存档", "2019-06-30", 0, null));
-        CERTS.add(new Doc("d7", "维修基金发票", "2019-06 存档", "2019-06-30", 0, null));
-        for (Doc d : CERTS) {
-            d.remind = true;
-        }
-
-        UPDATES.add(new Update("王雨桐", "更新「装修保修要点」", "今天 08:32", 0));
-        UPDATES.add(new Update("陈桂芳", "新增「周末采购清单」", "6月12日", 0));
-        UPDATES.add(new Update("李晓", "上传「车位租赁协议」", "6月10日", 0));
-
-        fillBirthdays();
-    }
+    public static final Member ME = new Member("我", "户主", "", "");
 
     public static final String BIRTH_PREFIX = "生日提醒 · ";
 

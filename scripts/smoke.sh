@@ -55,10 +55,14 @@ expect() {
   fi
 }
 
-echo "== 一级 Tab"
+echo "== 一级 Tab + 全新安装空状态（交付包不含演示数据）"
 expect "家庭档案"
+expect "0 份合同 · 0 份证件 · 0 条备忘"
+expect "还没有改动记录"
+expect "还没填写，点「房产档案」补充"
 tap_text "提醒"; expect "家庭提醒"; expect "即将到期"; expect "＋ 新增提醒"
-tap_text "成员"; expect "家庭成员"
+expect "本月没有待缴账单"
+tap_text "成员"; expect "家庭成员"; expect "0 位成员"; expect "还没有添加家庭成员"
 tap_text "设置"; expect "账号与安全"
 
 echo "== 二级页 + 返回"
@@ -69,10 +73,9 @@ tap_text "提醒"
 # 铃铛 → 提醒设置（唯一入口）
 tap_text "提醒设置"; expect "提前提醒"; expect "推送方式"; expect "按账单单独设置"
 tap_text "返回"; expect "家庭提醒"
-# 日历点 25 → 账单行联动
-tap_text "25"; expect "6月25日"
 tap_text "档案"
-tap_text "房产档案"; expect "商品房买卖合同.pdf"; expect "维修基金发票"
+tap_text "房产档案"; expect "还没有合同，点右上角上传"; expect "还没有证件资料，点右上角上传"
+expect "还没有填写房产信息"
 tap_text "返回"; expect "家庭档案"
 
 echo "== 富文本工具栏"
@@ -84,7 +87,8 @@ tap_text "返回"; expect "家庭档案"
 echo "== 成员出生日期校验：非法输入不崩溃、不离开表单"
 tap_text "成员"; tap_text "添加"
 tap_text "成员姓名"; "$ADB" shell input text "Smoke"; sleep 1
-tap_text "2017-04-12"
+"$ADB" shell input tap 650 735              # 出生日期输入框（空表单时没有预填值）
+sleep 1
 "$ADB" shell input keycombination 113 29   # 全选
 "$ADB" shell input text "abcd"; sleep 1
 tap_text "保存"; sleep 1
@@ -94,9 +98,14 @@ expect "出生日期"
 echo "ok  非法生日被拦，进程存活"
 
 echo "== 合法生日自动生成生日提醒"
+# 生日必须落在「当前月」，日历才会在当月打出这个点；月份取设备的系统时间，
+# 而不是写死 6 月——日历已经改成跟随真实日期了。
+MM="$("$ADB" shell date +%m | tr -d '\r')"
+BIRTH="2010-$MM-20"
+echo "  设备当前月份 $MM，生日取 $BIRTH"
 tap_text "abcd"                    # 上一步输错后的当前值
 "$ADB" shell input keycombination 113 29   # 全选
-"$ADB" shell input text "2010-05-20"; sleep 1
+"$ADB" shell input text "$BIRTH"; sleep 1
 tap_text "保存"
 expect "家庭成员"
 # 落库断言：提醒列表一屏放不下 7 条，Smoke 那条会被挤出可见区，所以查文件而不是看 UI。
@@ -106,9 +115,22 @@ else
   echo "FAIL family.json 里没有「生日提醒 · Smoke」"; exit 1
 fi
 tap_text "提醒"
-# 提醒页会保留上次的滚动位置（点日历 25 号时滚过），先回顶再断言。
-"$ADB" shell input swipe 540 700 540 2100 250; sleep 1
-expect "生日提醒 · 陈桂芳"
+expect "生日提醒 · Smoke"
+# 日历联动：生日（每年 $MM 月 20 日）当天要打点，点开能定位到这条提醒
+if "$ADB" shell uiautomator dump /sdcard/smoke.xml >/dev/null 2>&1; then
+  if "$ADB" shell cat /sdcard/smoke.xml | grep -qF "20日 · 有提醒"; then
+    echo "ok  日历 20 日打点"
+  else
+    echo "FAIL 日历 20 日没有打点"; exit 1
+  fi
+fi
+# 日历默认停在设备当前月份（设计稿的 2026 年 6 月已经不适用）
+YM="$("$ADB" shell date +%Y | tr -d '\r')年$((10#$MM))月"
+if "$ADB" shell cat /sdcard/smoke.xml | grep -qF "$YM"; then
+  echo "ok  日历默认打开 $YM"
+else
+  echo "FAIL 日历没有停在 $YM"; exit 1
+fi
 tap_text "档案"
 
 echo "ALL PASS"
