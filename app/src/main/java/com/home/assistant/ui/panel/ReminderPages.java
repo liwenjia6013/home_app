@@ -179,7 +179,19 @@ public final class ReminderPages {
             renderCalendar();
             add(cal, 16);
 
-            LinearLayout bills = Ui.titledCard("即将到期", "共 " + Data.BILLS.size() + " 笔");
+            LinearLayout bills = Ui.card();
+            LinearLayout billsHead = Ui.row();
+            billsHead.setPadding(0, 0, 0, Ui.dp(6));
+            billsHead.addView(Ui.text("即将到期", 13f, Ui.INK2, true));
+            billsHead.addView(Ui.spacer());
+            billsHead.addView(Ui.text("共 " + Data.BILLS.size() + " 笔", 11f, Ui.INK3, false));
+            // 演示数据清掉后账单没有任何新增入口，待缴区会成为一块只能看不能用的死区。
+            TextView addBill = Ui.text("＋ 新增", 11f, Ui.BRAND, true);
+            addBill.setPadding(Ui.dp(10), Ui.dp(2), 0, Ui.dp(2));
+            addBill.setContentDescription("新增账单");
+            Ui.tap(addBill, v -> act.push(new BillEdit(act)));
+            billsHead.addView(addBill);
+            bills.addView(billsHead);
             if (Data.BILLS.isEmpty()) {
                 bills.addView(Ui.text("本月没有待缴账单", 12f, Ui.INK3, false));
             }
@@ -692,6 +704,96 @@ public final class ReminderPages {
             hint.setPadding(0, Ui.dp(8), 0, 0);
             per.addView(hint);
             add(per);
+        }
+    }
+
+    /** 新增账单：账单名 + 每月到期日 + 缴费方式，保存后回到提醒页并立刻参与即将到期计算。 */
+    public static class BillEdit extends Page {
+        private EditText nameInput;
+        private TextView dateLabel;
+        private int day = Data.day();
+
+        public BillEdit(HomeActivity a) {
+            super(a, "新增账单", "保存", null);
+        }
+
+        @Override
+        protected void build() {
+            setRightAction(this::save);
+
+            LinearLayout card = Ui.card();
+            card.addView(Ui.text("账单名称", 10.5f, Ui.INK3, false));
+            nameInput = new EditText(Ui.ctx());
+            nameInput.setHint("例如：物业费");
+            nameInput.setHintTextColor(Ui.INK3);
+            nameInput.setTextColor(Ui.INK);
+            nameInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+            nameInput.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            nameInput.setBackground(null);
+            nameInput.setPadding(0, Ui.dp(8), 0, Ui.dp(6));
+            nameInput.setSingleLine(true);
+            card.addView(nameInput);
+            add(card, 4);
+
+            add(Ui.section("到期日", null), 8);
+            LinearLayout due = Ui.card();
+            LinearLayout dueRow = Ui.row();
+            dueRow.addView(Ui.text("每月", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
+            dateLabel = Ui.text(day + " 日", 13.5f, Ui.INK, true);
+            dueRow.addView(dateLabel);
+            dueRow.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(dueRow, v -> new DatePickerDialog(act, (picker, y, m, d) -> {
+                day = d;
+                dateLabel.setText(day + " 日");
+            }, Data.year(), Data.month() - 1, day).show());
+            due.addView(dueRow);
+            due.addView(Ui.divider());
+            due.addView(switchRow("同时在日历上标出", Data.on("billCal", true), on -> {
+                Data.set("billCal", on);
+                Store.save(act);
+            }));
+            add(due);
+
+            add(Ui.section("缴费方式", null), 8);
+            final LinearLayout method = Ui.card();
+            final TextView methodLabel = Ui.text("微信自动扣款", 13.5f, Ui.INK, true);
+            LinearLayout mRow = Ui.row();
+            mRow.addView(Ui.text("扣款渠道", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
+            mRow.addView(methodLabel);
+            mRow.addView(Ui.icon("chev", 14, Ui.INK3));
+            final String[] METHODS = {"微信自动扣款", "支付宝自动扣款", "银行卡代扣", "手动缴费"};
+            Ui.tap(mRow, v -> Overlay.sheet(act, "选择缴费方式", METHODS, null, index -> {
+                methodLabel.setText(METHODS[index]);
+            }));
+            method.addView(mRow);
+            add(method);
+
+            TextView tip = Ui.text("账单会按月重复，到期前会按「提醒设置」里的提前天数提示。", 11f, Ui.INK3, false);
+            tip.setLineSpacing(Ui.dp(4), 1f);
+            tip.setPadding(0, Ui.dp(10), 0, 0);
+            add(tip);
+        }
+
+        private void save() {
+            String name = nameInput.getText().toString().trim();
+            if (name.isEmpty()) {
+                Overlay.toast(act, "账单名称不能为空");
+                nameInput.setBackground(Ui.strokeBg(0x00000000, 8, Ui.DANGER, 1));
+                return;
+            }
+            for (Data.Bill b : Data.BILLS) {
+                if (b.name.equals(name)) {
+                    Overlay.toast(act, "已经有一笔叫「" + name + "」的账单了");
+                    return;
+                }
+            }
+            String due = "每月 " + day + " 日";
+            Data.Bill b = new Data.Bill(name, "待缴费", due, day, "微信自动扣款");
+            Data.BILLS.add(b);
+            Data.log(Data.ME.name, "新增账单「" + name + "」");
+            Store.save(act);
+            act.pop();
+            Overlay.toast(act, "已添加「" + name + "」· " + b.days());
         }
     }
 }

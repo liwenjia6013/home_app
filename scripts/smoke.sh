@@ -46,6 +46,32 @@ PY
   sleep 2
 }
 
+fill_text() {
+  "$ADB" shell input text "$1"
+  sleep 1
+}
+
+# 按控件类型点第一个匹配项。输入框的 text 为空、hint 不进 dump，只能靠 class 定位。
+tap_class() {
+  pull
+  local xy
+  xy="$(python3 - "$1" <<'PY'
+import sys, re, xml.etree.ElementTree as ET
+cls = sys.argv[1]
+root = ET.parse('/tmp/home_app_smoke.xml').getroot()
+for n in root.iter('node'):
+    if (n.get('class') or '').endswith(cls):
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds'))[:4])
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+)"
+  if [ -z "$xy" ]; then echo "FAIL 找不到类型为 $1 的控件"; exit 1; fi
+  # shellcheck disable=SC2086
+  "$ADB" shell input tap $xy
+  sleep 1
+}
+
 expect() {
   pull
   if grep -qF "$1" "$XML"; then
@@ -130,6 +156,44 @@ if "$ADB" shell cat /sdcard/smoke.xml | grep -qF "$YM"; then
   echo "ok  日历默认打开 $YM"
 else
   echo "FAIL 日历没有停在 $YM"; exit 1
+fi
+tap_text "提醒"
+echo "== 新增账单"
+# 演示数据清掉后账单没有任何新增入口，这里守住这条链路，顺便验证日期计算用的是真实时间。
+tap_text "新增账单"
+expect "新增账单"
+tap_class "EditText"
+# adb shell input text 只支持 ASCII，中文会抛 NPE，所以这里用英文账单名。
+fill_text "SmokeBill"
+# 不动到期日，直接用它默认的「今天」——既避开日期对话框里数字与底层日历重名，
+# 又正好守住 days() 的「今天到期」分支。
+DD=$("$ADB" shell date +%d | tr -d '\r' | sed 's/^0//')
+echo "  到期日取今天（每月 $DD 日）"
+tap_text "保存"
+expect "SmokeBill"
+BILL_JSON="$("$ADB" shell "run-as $PKG cat /data/data/$PKG/files/family.json")"
+if echo "$BILL_JSON" | grep -qF '"SmokeBill"'; then
+  echo "ok  账单已落库"
+else
+  echo "FAIL family.json 里没有「SmokeBill」"; exit 1
+fi
+if echo "$BILL_JSON" | grep -qF "每月 $DD 日"; then
+  echo "ok  账单到期日写入正确"
+else
+  echo "FAIL 账单到期日不是「每月 $DD 日」"; exit 1
+fi
+# 到期天数必须出现三种合法形态之一，不能出现负数溢出或空白
+if "$ADB" shell uiautomator dump /sdcard/bill.xml >/dev/null 2>&1; then
+  if "$ADB" shell cat /sdcard/bill.xml | grep -qE "(距到期 [0-9]+ 天|今天到期|已逾期 [0-9]+ 天)"; then
+    echo "ok  账单到期天数计算正常"
+  else
+    echo "FAIL 账单未能算出到期天数"; exit 1
+  fi
+  if "$ADB" shell cat /sdcard/bill.xml | grep -qF "今天到期"; then
+    echo "ok  今天到期的账单显示「今天到期」"
+  else
+    echo "FAIL 今天到期的账单没有显示「今天到期」"; exit 1
+  fi
 fi
 tap_text "档案"
 

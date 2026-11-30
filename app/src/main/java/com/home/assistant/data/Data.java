@@ -14,18 +14,21 @@ public final class Data {
     public static final String APP = "home.assistant";
     // 设计稿里「今天」是 2026 年 6 月 18 日，落到代码里就成了常量；改成读系统时间，
     // 否则日历永远停在 6 月、年龄和「距到期」也跟着走偏。
-    private static final Calendar TODAY = Calendar.getInstance();
+    // 不缓存 Calendar 实例：App 常驻跨过零点后，缓存值会让「今天」一直停在昨天。
+    private static Calendar now() {
+        return Calendar.getInstance();
+    }
 
     public static int year() {
-        return TODAY.get(Calendar.YEAR);
+        return now().get(Calendar.YEAR);
     }
 
     public static int month() {
-        return TODAY.get(Calendar.MONTH) + 1;
+        return now().get(Calendar.MONTH) + 1;
     }
 
     public static int day() {
-        return TODAY.get(Calendar.DAY_OF_MONTH);
+        return now().get(Calendar.DAY_OF_MONTH);
     }
 
     public static final class Member {
@@ -49,10 +52,18 @@ public final class Data {
 
         public String age() {
             // ponytail: 正则挡掉非法生日，parseInt 不再抛 NumberFormatException
-            if (birth == null || !birth.matches("\\d{4}.*")) {
+            // 只按年份相减会在生日没过时多算一岁，这里按月日补正成周岁。
+            if (birth == null || !birth.matches("\\d{4}-\\d{2}-\\d{2}")) {
                 return "";
             }
-            return (year() - Integer.parseInt(birth.substring(0, 4))) + " 岁";
+            int y = Integer.parseInt(birth.substring(0, 4));
+            int m = Integer.parseInt(birth.substring(5, 7));
+            int d = Integer.parseInt(birth.substring(8, 10));
+            int age = year() - y;
+            if (month() < m || (month() == m && day() < d)) {
+                age--;
+            }
+            return age < 0 ? "" : age + " 岁";
         }
 
         public String sub() {
@@ -112,15 +123,18 @@ public final class Data {
         }
 
         // 原来用「到期日 - 15」，跨月就错了；按真实日历算，只取日期不取时分秒。
+        // 到期日可能大于当月天数（比如每月 31 日遇上 4 月），Calendar 会滚到下个月 1 日，
+        // 导致「距到期 1 天」这种明显错误；这里钳到当月最后一天。
         public String days() {
-            Calendar d = Calendar.getInstance();
-            d.set(Calendar.HOUR_OF_DAY, 0);
-            d.set(Calendar.MINUTE, 0);
-            d.set(Calendar.SECOND, 0);
-            d.set(Calendar.MILLISECOND, 0);
-            long start = d.getTimeInMillis();
-            d.set(Calendar.DAY_OF_MONTH, day);
-            long diff = Math.round((d.getTimeInMillis() - start) / 86400000d);
+            Calendar start = Calendar.getInstance();
+            start.set(Calendar.HOUR_OF_DAY, 0);
+            start.set(Calendar.MINUTE, 0);
+            start.set(Calendar.SECOND, 0);
+            start.set(Calendar.MILLISECOND, 0);
+            int max = start.getActualMaximum(Calendar.DAY_OF_MONTH);
+            Calendar due = (Calendar) start.clone();
+            due.set(Calendar.DAY_OF_MONTH, Math.max(1, Math.min(day, max)));
+            long diff = Math.round((due.getTimeInMillis() - start.getTimeInMillis()) / 86400000d);
             if (diff == 0) {
                 return "今天到期";
             }

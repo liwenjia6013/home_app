@@ -272,7 +272,7 @@ public final class Ui {
         int[] fills = {c(R.color.tint_warm), c(R.color.tint_sage), c(R.color.tint_sand), c(R.color.tint_clay)};
         int[] inks = {BRAND, c(R.color.ok), 0xFF9A7B4F, 0xFFB07A62};
         int slot = name.isEmpty() ? 0 : Math.abs(name.charAt(0) * 31 + name.charAt(name.length() - 1) + name.length()) % 4;
-        TextView v = text(name.substring(0, 1), 18f, inks[slot], true);
+        TextView v = text(name.isEmpty() ? "?" : name.substring(0, 1), 18f, inks[slot], true);
         v.setGravity(Gravity.CENTER);
         v.setBackground(bg(fills[slot], sizeDp / 2));
         int s = dp(sizeDp);
