@@ -73,7 +73,7 @@ public final class ReminderPages {
             LinearLayout head = Ui.row();
             LinearLayout left = Ui.col();
             left.addView(Ui.title("家庭提醒", 24f));
-            TextView sub = Ui.text(unpaid() + " 笔待缴 · " + Data.REMINDERS.size() + " 个自定义提醒", 11f, Ui.INK3, false);
+            TextView sub = Ui.text(unpaid() + " 笔待缴 · " + Data.REMINDERS.size() + " 个提醒", 11f, Ui.INK3, false);
             sub.setPadding(0, Ui.dp(6), 0, 0);
             left.addView(sub);
             head.addView(left, Ui.weight(0, 1f));

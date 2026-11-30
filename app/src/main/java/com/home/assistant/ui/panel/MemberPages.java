@@ -196,6 +196,7 @@ public final class MemberPages {
         private void confirmRemove(final Data.Member m) {
             Overlay.confirm(act, "移出家庭？", "移出后" + m.name + "将无法查看家庭档案，其创建的笔记与提醒会保留。之后可重新邀请。", "移出家庭", true, () -> {
                 Data.MEMBERS.remove(m);
+                Data.dropBirthday(m.name);
                 Data.log(Data.ME.name, "移出成员「" + m.name + "」");
                 Store.save(act);
                 jiggling = false;
@@ -306,6 +307,7 @@ public final class MemberPages {
             Ui.tap(out, v -> {
                 Overlay.confirm(act, "移出家庭？", "移出后" + m.name + "将无法查看家庭档案，其创建的笔记与提醒会保留。之后可重新邀请。", "移出家庭", true, () -> {
                     Data.MEMBERS.remove(m);
+                    Data.dropBirthday(m.name);
                     Data.log(Data.ME.name, "移出成员「" + m.name + "」");
                     Store.save(act);
                     act.pop();
@@ -462,7 +464,7 @@ public final class MemberPages {
                 return;
             }
             String birth = birthInput.getText().toString().trim();
-            if (!birth.isEmpty() && !birth.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            if (!birth.isEmpty() && !birth.matches("\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])")) {
                 Overlay.toast(act, "出生日期按 2017-04-12 填写");
                 shake(birthInput);
                 return;
@@ -480,13 +482,16 @@ public final class MemberPages {
                         idInput.getText().toString().trim());
                 nm.phones.addAll(phones);
                 Data.MEMBERS.add(nm);
+                Data.syncBirthday(nm, "");
             } else {
+                String oldName = m.name;
                 m.name = name;
                 m.role = roles[roleSegment.selected()];
                 m.birth = birth;
                 m.id = idInput.getText().toString().trim();
                 m.phones.clear();
                 m.phones.addAll(phones);
+                Data.syncBirthday(m, oldName);
             }
             Data.log(Data.ME.name, (m == null ? "添加成员「" : "修改成员「") + name + "」");
             Store.save(act);

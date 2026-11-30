@@ -96,6 +96,9 @@ public final class Store {
                 JSONObject root = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
                 apply(root);
                 lastSaved = root.optString("savedAtText");
+                if (Data.fillBirthdays() > 0) {
+                    save(context);
+                }
             } catch (Exception e) {
                 Log.w(TAG, "load failed", e);
             }
@@ -108,6 +111,7 @@ public final class Store {
         }
         try {
             apply(new JSONObject(raw));
+            Data.fillBirthdays();
             save(context);
             legacy.edit().remove(LEGACY_KEY).apply();
         } catch (Exception e) {
@@ -313,6 +317,7 @@ public final class Store {
         } else {
             apply(root);
         }
+        Data.fillBirthdays();
         save(context);
         Set<String> keep = new HashSet<>();
         for (String rel : storedFiles()) {

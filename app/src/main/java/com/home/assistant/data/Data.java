@@ -291,6 +291,66 @@ public final class Data {
         UPDATES.add(new Update("王雨桐", "更新「装修保修要点」", "今天 08:32", 0));
         UPDATES.add(new Update("陈桂芳", "新增「周末采购清单」", "6月12日", 0));
         UPDATES.add(new Update("李晓", "上传「车位租赁协议」", "6月10日", 0));
+
+        fillBirthdays();
+    }
+
+    public static final String BIRTH_PREFIX = "生日提醒 · ";
+
+    public static void dropBirthday(String name) {
+        REMINDERS.removeIf(r -> r.title.equals(BIRTH_PREFIX + name));
+    }
+
+    public static void syncBirthday(Member m, String oldName) {
+        String old = BIRTH_PREFIX + (oldName == null || oldName.isEmpty() ? m.name : oldName);
+        Reminder found = null;
+        for (Reminder r : REMINDERS) {
+            if (r.title.equals(old)) {
+                found = r;
+                break;
+            }
+        }
+        String birth = m.birth == null ? "" : m.birth;
+        if (!birth.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            if (found != null) {
+                REMINDERS.remove(found);
+            }
+            return;
+        }
+        String when = birth + " 09:00";
+        if (found == null) {
+            found = new Reminder(BIRTH_PREFIX + m.name, "", when, "每年", 1);
+            REMINDERS.add(0, found);
+        }
+        found.title = BIRTH_PREFIX + m.name;
+        found.note = when + " · 每年 · 推送给全家人";
+        found.when = when;
+        found.date = birth.substring(0, 4) + "年" + Integer.parseInt(birth.substring(5, 7))
+                + "月" + Integer.parseInt(birth.substring(8, 10)) + "日";
+        found.time = "09:00";
+        found.repeat = "每年";
+        found.repeatIndex = 1;
+    }
+
+    public static int fillBirthdays() {
+        int added = 0;
+        for (Member m : MEMBERS) {
+            if (m.birth == null || !m.birth.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                continue;
+            }
+            boolean has = false;
+            for (Reminder r : REMINDERS) {
+                if (r.title.equals(BIRTH_PREFIX + m.name)) {
+                    has = true;
+                    break;
+                }
+            }
+            if (!has) {
+                syncBirthday(m, m.name);
+                added++;
+            }
+        }
+        return added;
     }
 
     public static void log(String who, String what) {

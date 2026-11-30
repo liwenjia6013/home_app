@@ -93,4 +93,22 @@ expect "出生日期"
 [ -n "$("$ADB" shell pidof "$PKG")" ] || { echo "FAIL 进程崩了"; exit 1; }
 echo "ok  非法生日被拦，进程存活"
 
+echo "== 合法生日自动生成生日提醒"
+tap_text "abcd"                    # 上一步输错后的当前值
+"$ADB" shell input keycombination 113 29   # 全选
+"$ADB" shell input text "2010-05-20"; sleep 1
+tap_text "保存"
+expect "家庭成员"
+# 落库断言：提醒列表一屏放不下 7 条，Smoke 那条会被挤出可见区，所以查文件而不是看 UI。
+if "$ADB" shell "run-as $PKG cat /data/data/$PKG/files/family.json" | grep -qF "生日提醒 · Smoke"; then
+  echo "ok  生日提醒 · Smoke 已落库"
+else
+  echo "FAIL family.json 里没有「生日提醒 · Smoke」"; exit 1
+fi
+tap_text "提醒"
+# 提醒页会保留上次的滚动位置（点日历 25 号时滚过），先回顶再断言。
+"$ADB" shell input swipe 540 700 540 2100 250; sleep 1
+expect "生日提醒 · 陈桂芳"
+tap_text "档案"
+
 echo "ALL PASS"
