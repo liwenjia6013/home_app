@@ -336,6 +336,8 @@ public final class Ui {
         e.setInputType(InputType.TYPE_CLASS_TEXT);
         e.setSingleLine(true);
         e.setFocusableInTouchMode(true);
+        // 输入框本身没有文字、hint 也不进无障碍树，把字段名挂上去：读屏能念，冒烟脚本也能按名点到
+        e.setContentDescription(labelText);
         r.addView(e, weight(0, 1f));
         return r;
     }

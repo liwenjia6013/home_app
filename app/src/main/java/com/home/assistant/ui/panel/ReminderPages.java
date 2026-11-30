@@ -14,6 +14,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.home.assistant.data.Data;
+import com.home.assistant.data.Notify;
 import com.home.assistant.data.Store;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.IconView;
@@ -116,6 +117,27 @@ public final class ReminderPages {
             });
             head.addView(bell);
             add(head, 12);
+
+            // 通知被关闭时把后果和重新开启的入口直接摆在提醒页顶部，不靠用户自己在设置里找
+            if (!Notify.allowed(act)) {
+                LinearLayout warn = Ui.card();
+                LinearLayout wrow = Ui.row();
+                wrow.addView(Ui.iconTile("bell", 34, Ui.TINT_WARM, Ui.BRAND));
+                LinearLayout wcol = Ui.col();
+                wcol.addView(Ui.text("通知已关闭，提醒不会弹出", 13f, Ui.INK, true));
+                TextView wsub = Ui.text("点这里重新开启（也可以去 设置 › 提醒通知）", 10.5f, Ui.INK3, false);
+                wsub.setPadding(0, Ui.dp(4), 0, 0);
+                wcol.addView(wsub);
+                LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                wlp.leftMargin = Ui.dp(12);
+                wrow.addView(wcol, wlp);
+                wrow.addView(Ui.icon("chev", 14, Ui.INK3));
+                warn.addView(wrow);
+                Ui.tap(warn, v -> {
+                    Notify.ask(act);
+                });
+                add(warn, 10);
+            }
 
             LinearLayout customs = Ui.titledCard("提醒", Data.REMINDERS.size() + " 个 · 点日历看当天");
             if (Data.REMINDERS.isEmpty()) {
@@ -545,7 +567,7 @@ public final class ReminderPages {
 
             add(Ui.section("提醒设置", null), 8);
             LinearLayout switches = Ui.card();
-            switches.addView(switchRow("同时推送给全家人", Data.on("pushFamily", true), on -> {
+            switches.addView(switchRow("提醒里注明「本机提醒（同一设备）」", Data.on("pushFamily", true), on -> {
                 Data.set("pushFamily", on);
                 Store.save(act);
             }));
@@ -625,7 +647,7 @@ public final class ReminderPages {
             String date = year + "年" + month + "月" + day + "日";
             String clock = two(hour) + ":" + two(minute);
             String tail = noteInput.getText().toString().trim();
-            String note = when + " · " + repeats[segment.selected()] + " · " + (Data.on("pushFamily", true) ? "推送给全家人" : "只提醒我") + (tail.isEmpty() ? "" : " · " + tail);
+            String note = when + " · " + repeats[segment.selected()] + " · " + (Data.on("pushFamily", true) ? "本机提醒（同一设备）" : "只提醒我") + (tail.isEmpty() ? "" : " · " + tail);
             if (editing == null) {
                 Data.Reminder r = new Data.Reminder("自定义提醒 · " + text, note, when, repeats[segment.selected()], segment.selected());
                 r.date = date;
@@ -644,6 +666,8 @@ public final class ReminderPages {
             }
             Data.log(Data.ME.name, (editing == null ? "新增" : "修改") + "提醒「" + text + "」");
             Store.save(act);
+            // 新增/修改后立即重排，不用等下一次 onPause，否则刚建的提醒要退到后台才生效
+            Notify.reschedule(act);
             if (after != null) {
                 after.run();
             }
@@ -686,7 +710,7 @@ public final class ReminderPages {
                 Store.save(act);
             }));
             push.addView(Ui.divider());
-            push.addView(switchRow("同时推送给全家人", Data.on("pushFamily", true), on -> {
+            push.addView(switchRow("提醒里注明「本机提醒（同一设备）」", Data.on("pushFamily", true), on -> {
                 Data.set("pushFamily", on);
                 Store.save(act);
             }));
@@ -699,7 +723,7 @@ public final class ReminderPages {
                 Store.save(act);
                 reload();
             }));
-            TextView hint = Ui.text(Data.on("perBill", false) ? "已开启：每笔账单可在到期列表里点「去缴费」时单独调整。" : "开启后每笔账单可单独设提前天数与推送范围。", 11f, Ui.INK3, false);
+            TextView hint = Ui.text(Data.on("perBill", false) ? "已开启：每笔账单可在到期列表里点「去缴费」时单独调整。" : "开启后每笔账单可单独设提前天数与提醒范围。", 11f, Ui.INK3, false);
             hint.setLineSpacing(Ui.dp(4), 1f);
             hint.setPadding(0, Ui.dp(8), 0, 0);
             per.addView(hint);

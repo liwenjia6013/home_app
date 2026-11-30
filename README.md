@@ -13,7 +13,11 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
-产物：`app/build/outputs/apk/release/app-release.apk`（包名 `com.home.assistant`，minSdk 26，版本 2.4.1）
+产物：`app/build/outputs/apk/release/app-release.apk`（包名 `com.home.assistant`，minSdk 26，版本 2.4.2 → `versionCode 20402`）
+
+版本号规则：`versionCode = major*10000 + minor*100 + patch`，在 `app/build.gradle.kts` 里由 `versionName` 直接推导。改 `versionName` 必须保持 `major.minor.patch` 三段式，否则 Gradle 配置阶段会直接报错（这也是「改了名字但 versionCode 没跟上，升级不生效」的防呆口）。
+
+lint：`checkReleaseBuilds = true`（release 构建跑 lint）但 `abortOnError = false`（告警不阻断构建）。只关闭两条自绘相关、已在代码层面确认无害的检查：`ClickableViewAccessibility`（自绘控件统一在 `onTouchEvent` 里判定点击，没有可加的 `AccessibilityDelegate`）、`UseCompatLoadingForDrawables`（颜色与背景全部由 `Ui` 里的 `Paint` / `ShapeDrawable` 自建，不用 drawable 资源）。
 
 ## 冒烟
 
@@ -39,7 +43,7 @@ bash scripts/smoke.sh    # 装包 → 起 App → 逐页断言关键文案，全
 | `ui/view/{Toggle,Segment,Overlay}.java` | 开关、分段控件、弹层（toast / dialog / sheet / 复制） |
 | `data/Data.java` | 模型与内存状态（房产 / 合同 / 证件 / 更新日志） |
 | `data/Store.java` | 持久化：`filesDir/family.json` 单文档 + ZIP 导入导出 + 云端文件夹 |
-| `data/FileBox.java` | 档案原文件：存入 `filesDir/docs/`、图片预览、导出到「下载」 |
+| `data/FileBox.java` | 档案原文件：存入 `filesDir/docs/`、图片预览、另存为到用户选择的位置 |
 
 ## 数据与备份
 
@@ -61,6 +65,7 @@ bash scripts/smoke.sh    # 装包 → 起 App → 逐页断言关键文案，全
 
 - 写入时机：改动即 `Store.save()`，退出（`onPause`）再落一次；先写 `.tmp` 再 rename，断电不会留半个文件。
 - 旧版本（`shared_prefs/family_data.xml`）第一次启动自动迁移进 `family.json`，并把老键删掉。
+- 读不出来时**不覆盖**：`family.json` 解析失败会改名 `family.json.bad` 留档，档案首页顶部提示「本机数据无法读取，可从云端备份恢复」并给「云端备份」入口；本次不会写空数据盖掉原文件，用户仍有恢复机会。
 - 导出 / 导入：档案首页「数据与备份」。「导出备份」经系统选择器写一个 ZIP（`family.json` + `docs/*` 原文件）；「导入备份」是**合并**：档案按 `id`、笔记/提醒按标题、成员/账单按名字合并，同名以后导入的为准，本机独有的内容保留。`schema` 比本机新则拒绝导入。
 - 云端同步：选一个云端 App 的同步目录（坚果云 / OneDrive / 阿里云盘都支持 SAF）作为「云端备份位置」，App 在该目录写 `family-backup.zip`；「立即备份到云端」覆盖它，目录权限持久化。换机「从云端恢复」是**整份替换**（快照语义）。
 - 自动备份：卡片里的开关打开后，任何一次保存变动都会在后台把 ZIP 推上去，6 小时内最多一次（单线程、不占主线程）；失败原因写在那一行下面（「云端备份文件夹被删了」这类人话），重选目录即清空。
@@ -70,13 +75,25 @@ bash scripts/smoke.sh    # 装包 → 起 App → 逐页断言关键文案，全
 python3 scripts/check_backup.py ~/Downloads/family-backup-*.zip
 ```
 
+## 提醒通知
+
+提醒到点在本机弹系统通知。**App 不联网、不跨设备推送**：旧文案「推送给全家人」已废弃，界面统一为「本机提醒」。
+
+- 链路：`data/Notify.java` 建通知渠道 `reminders`（「家庭提醒」，重要性 DEFAULT）；用 `AlarmManager` 排期，到点由 `data/NotifyReceiver.java`（`exported="false"`，只接本 App 的 `PendingIntent`）收广播后发一条通知。
+- 排期策略：**全量只维护最近一条**——每次把全部提醒的「下一次触发时刻」重算一遍，取最早的一条，先 `cancel` 旧闹钟再 `setAndAllowWhileIdle(RTC_WAKEUP)` 排新的。
+- 非精确闹钟：不申请 `SCHEDULE_EXACT_ALARM`，系统可以推迟几分钟（省电模式下更久）。家庭提醒不需要卡秒。
+- 重排时机：App 启动、`onPause` 保存之后、新增 / 修改提醒保存之后、通知触发之后。
+- 触发时刻规则：不重复 / 每年 / 每月（「自定义」按不重复处理）；已过去的「不重复」提醒不再排期；月末日期钳到当月最后一天，2 月 29 日的生日在平年落在 2 月 28 日。
+- 权限：Android 13+ 需要 `POST_NOTIFICATIONS` 运行时授权。拒绝不影响使用、提醒照常存库；设置页「提醒通知」一行、提醒页顶部横条都能重新开启（已拒绝过就跳系统通知设置页）。
+- 已知取舍：进程被杀或手机重启后排好的闹钟**不会自动重排**（不做开机广播），要等下次打开 App 才补上最近一条。
+
 ## 说明
 
 - 图标、插图、照片均来自设计稿或代码绘制，无网络请求。
 - 编辑（账单缴费状态、笔记、成员、提醒、房产信息、档案文件）改动即 `Store.save()` 落盘，重启后保留。
-- 提醒的日期 / 时间用系统 `DatePickerDialog` / `TimePickerDialog` 选，`date`、`time`、`when`、`tail`（用户备注）分开存，重复规则与推送范围一并保存；删提醒会同步回列表。
+- 提醒的日期 / 时间用系统 `DatePickerDialog` / `TimePickerDialog` 选，`date`、`time`、`when`、`tail`（用户备注）分开存，重复规则与提醒范围一并保存；删提醒会同步回列表。
 - 笔记可挂真附件：附件同样走系统选择器存进 `filesDir/docs/`，`notes[].attachFile` 存相对路径，随备份包一起走；详情页点附件直接看图片或 PDF 首页。
-- 全局偏好（提前天数、推送方式、按账单设置、指纹锁、档案可见范围、定位开关、头像路径）存在 `family.json` 的 `settings` 对象里，跟数据一起迁移。
+- 全局偏好（提前天数、提醒方式、按账单设置、指纹锁、档案可见范围、定位开关、头像路径）存在 `family.json` 的 `settings` 对象里，跟数据一起迁移。
 - 指纹锁只调系统 `KeyguardManager`（不引 androidx.biometric）：设备设了锁屏密码/指纹就在打开 App 时验证，没设锁屏则直接进。设置页「退出登录」会清空本机 `family.json` 与 `docs/`，故带二次确认。
-- 档案支持真上传：文件/相册经系统选择器取回，单份上限 20 MB，原文件复制进 App 私有目录。详情页预览：图片直接解码，PDF 用系统 `PdfRenderer` 渲染首页；其它格式只存不发，可下载或分享。
+- 档案支持真上传：文件/相册经系统选择器取回，单份上限 20 MB，原文件复制进 App 私有目录。详情页预览：图片直接解码，PDF 用系统 `PdfRenderer` 渲染首页；其它格式只存不发。导出走系统「另存为」（`ACTION_CREATE_DOCUMENT`，任何版本都能用，由用户自己选位置），分享走系统分享面板。
 - `release.jks` 与 `local.properties` 不入库；换机重新 `keytool -genkeypair` 并在 `local.properties` 填 `release.*` 即可。

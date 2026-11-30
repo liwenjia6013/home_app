@@ -5,3 +5,9 @@ local.properties
 .idea/
 *.iml
 release.jks
+
+# 团队协作产物（体检报告、改动说明等），不进版本库
+.pibot/
+
+# 项目内工具链（JDK/SDK/gradle 缓存），不入库
+.toolchain/

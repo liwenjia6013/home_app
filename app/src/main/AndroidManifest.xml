@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- 提醒到点在本机弹通知；Android 13+ 还要运行时授权，见 data/Notify.ask() -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -17,6 +20,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 闹钟接收器：只接本 App 的 PendingIntent，不对外开放 -->
+        <receiver
+            android:name=".data.NotifyReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

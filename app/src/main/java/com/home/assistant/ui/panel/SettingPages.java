@@ -12,6 +12,7 @@ import android.widget.TextView;
 import com.home.assistant.R;
 import com.home.assistant.data.Data;
 import com.home.assistant.data.FileBox;
+import com.home.assistant.data.Notify;
 import com.home.assistant.data.Store;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.Overlay;
@@ -85,6 +86,13 @@ public final class SettingPages {
             menu.addView(Ui.divider());
             menu.addView(menuRow("shield", "隐私与权限", null, v -> {
                 act.push(new Privacy(act));
+            }));
+            menu.addView(Ui.divider());
+            // B5：通知被拒后必须留一个能重新开启的入口，值文案本身就是那句话
+            menu.addView(menuRow("bell", "提醒通知", Notify.statusText(act), v -> {
+                if (Notify.ask(act)) {
+                    Overlay.toast(act, "通知已开启，提醒会到点弹出");
+                }
             }));
             menu.addView(Ui.divider());
             menu.addView(menuRow("info", "关于家庭小管家", version(), v -> {
@@ -467,6 +475,32 @@ public final class SettingPages {
             row.addView(col, lp);
             enc.addView(row);
             add(enc);
+
+            // B5：通知关着的时候提醒是沉默失效的，这里给一句实话和一个能点的入口
+            add(Ui.section("提醒通知", null), 18);
+            LinearLayout push = Ui.card();
+            LinearLayout prow = Ui.row();
+            prow.setGravity(Gravity.TOP);
+            prow.addView(Ui.iconTile("bell", 34, Ui.TINT_WARM, Ui.BRAND));
+            LinearLayout pcol = Ui.col();
+            pcol.addView(Ui.text(Notify.allowed(act) ? "已允许在本机弹通知" : "通知已关闭", 13f, Ui.INK, true));
+            TextView psub = Ui.text(Notify.allowed(act)
+                    ? "账单到期、自建提醒和生日到点会在这台设备上弹一条通知（不会发到其他人手机上）"
+                    : "通知被关闭，提醒到点不会弹任何东西。点这里重新开启，或到系统设置里打开「家庭小管家」的通知权限", 10.5f, Ui.INK3, false);
+            psub.setLineSpacing(Ui.dp(3), 1f);
+            psub.setPadding(0, Ui.dp(5), 0, 0);
+            pcol.addView(psub);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            plp.leftMargin = Ui.dp(12);
+            prow.addView(pcol, plp);
+            prow.addView(Ui.icon("chev", 14, Ui.INK3));
+            push.addView(prow);
+            Ui.tap(push, v -> {
+                if (Notify.ask(act)) {
+                    Overlay.toast(act, "通知已开启，提醒会到点弹出");
+                }
+            });
+            add(push);
 
             LinearLayout opts = Ui.card();
             opts.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(4));

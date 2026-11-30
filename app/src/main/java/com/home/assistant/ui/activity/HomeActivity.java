@@ -1,6 +1,7 @@
 package com.home.assistant.ui.activity;
 
 import android.app.Activity;
+import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -11,6 +12,7 @@ import android.widget.TextView;
 
 import com.home.assistant.R;
 import com.home.assistant.data.Data;
+import com.home.assistant.data.Notify;
 import com.home.assistant.data.Store;
 import com.home.assistant.ui.panel.ArchivePages;
 import com.home.assistant.ui.panel.MemberPages;
@@ -37,6 +39,13 @@ public class HomeActivity extends Activity {
     private final Page[] tabs = new Page[4];
     private final ArrayList<Page> extra = new ArrayList<>();
     private int tab = -1;
+    // C1：本次会话是否已通过锁屏验证。切后台（onPause）就作废，回到前台要重验。
+    private boolean unlocked = false;
+    // 验证界面正在前台时不要再发一次，否则从验证页回来会自我循环。
+    private boolean gatePending = false;
+    private boolean firstResume = true;
+    // 记录上一次看到的通知可用状态，只在真的变了才刷新当前页（避免每次回前台都重建列表）。
+    private boolean notifyAllowed;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -59,6 +68,9 @@ public class HomeActivity extends Activity {
 
         setContentView(root);
         showTab(0);
+        notifyAllowed = Notify.allowed(this);
+        // 启动时也要重排：闹钟只在内存里排着，进程被杀后就会丢，下次进来补上最近一条。
+        Notify.reschedule(this);
         lockGate();
     }
 
@@ -71,8 +83,12 @@ public class HomeActivity extends Activity {
         android.content.Intent i = km != null && km.isKeyguardSecure()
                 ? km.createConfirmDeviceCredentialIntent("家庭小管家", "验证指纹或锁屏密码") : null;
         if (i != null) {
+            gatePending = true;
             startActivityForResult(i, REQ_LOCK);
+            return;
         }
+        // 设备没设锁屏：没有可验证的东西，直接放行，否则每次回前台都会白跑一趟。
+        unlocked = true;
     }
 
     private FrameLayout buildNav() {
@@ -254,17 +270,64 @@ public class HomeActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        // 首次启动由 onCreate 里的 lockGate() 负责，这里跳过，避免一进来就弹两次。
+        if (firstResume) {
+            firstResume = false;
+            return;
+        }
+        boolean now = Notify.allowed(this);
+        if (now != notifyAllowed) {
+            notifyAllowed = now;
+            if (tab >= 0 && tabs[tab] != null && extra.isEmpty()) {
+                tabs[tab].reload();
+            }
+        }
+        if (gatePending) {
+            return;
+        }
+        if (!unlocked && Data.on("fingerprint", true)) {
+            lockGate();
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         Store.save(this);
+        // 每次离开都作废验证，回到前台重新验证（C1）
+        unlocked = false;
+        // 保存完再排期：所有改动都已落到 Data，这里算出来的下一条才是最新的。
+        Notify.reschedule(this);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != Notify.REQ_NOTIFICATIONS) {
+            return;
+        }
+        boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (!granted) {
+            // 拒绝不阻断使用：按钮文字变成「点此重新开启」，提醒本身仍然排着，开了通知就恢复
+            Overlay.toast(this, "通知未开启，提醒不会弹出；可在设置里重新开启");
+        }
+        notifyAllowed = Notify.allowed(this);
+        if (tab >= 0 && tabs[tab] != null && extra.isEmpty()) {
+            tabs[tab].reload();
+        }
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_LOCK) {
+            gatePending = false;
             if (resultCode != RESULT_OK) {
                 finishAffinity();
+            } else {
+                unlocked = true;
             }
             return;
         }

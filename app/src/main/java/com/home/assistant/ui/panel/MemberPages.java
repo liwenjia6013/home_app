@@ -472,6 +472,12 @@ public final class MemberPages {
                 shake(nameInput);
                 return;
             }
+            // 「我」是系统里户主本人的固定身份（Data.ME），成员里再有同名会让人分不清谁是谁
+            if (name.equals(Data.ME.name) && (m == null || !name.equals(m.name))) {
+                Overlay.toast(act, "「我」是户主本人，请换个名字");
+                shake(nameInput);
+                return;
+            }
             String birth = birthInput.getText().toString().trim();
             if (!birth.isEmpty() && !birth.matches("\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])")) {
                 Overlay.toast(act, "出生日期按 2017-04-12 填写");

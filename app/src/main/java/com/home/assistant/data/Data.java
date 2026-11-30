@@ -12,6 +12,9 @@ import java.util.Locale;
 public final class Data {
     public static final int SCHEMA = 2;
     public static final String APP = "home.assistant";
+    // family.json 读不出来时置位：界面要据此显示「数据损坏、可云端恢复」，而不是安静地给一份空档案。
+    // 只置位不清零，下次成功读取或写入时由 Store 复位。
+    public static volatile boolean CORRUPT = false;
     // 设计稿里「今天」是 2026 年 6 月 18 日，落到代码里就成了常量；改成读系统时间，
     // 否则日历永远停在 6 月、年龄和「距到期」也跟着走偏。
     // 不缓存 Calendar 实例：App 常驻跨过零点后，缓存值会让「今天」一直停在昨天。
@@ -147,7 +150,6 @@ public final class Data {
         public String note;
         public String when;
         public String repeat;
-        public String linked = "宽带与电视账号";
         public String date = year() + "年" + month() + "月" + day() + "日";
         public String time = "09:00";
         public String tail = "";
@@ -261,18 +263,38 @@ public final class Data {
             return;
         }
         String when = birth + " 09:00";
+        int bm = Integer.parseInt(birth.substring(5, 7));
+        int bd = Integer.parseInt(birth.substring(8, 10));
         if (found == null) {
             found = new Reminder(BIRTH_PREFIX + m.name, "", when, "每年", 1);
             REMINDERS.add(0, found);
         }
         found.title = BIRTH_PREFIX + m.name;
-        found.note = when + " · 每年 · 推送给全家人";
+        String next = nextBirthday(bm, bd);
+        found.note = next + " · 每年 · 本机提醒";
         found.when = when;
-        found.date = birth.substring(0, 4) + "年" + Integer.parseInt(birth.substring(5, 7))
-                + "月" + Integer.parseInt(birth.substring(8, 10)) + "日";
+        // C4：date 存「下一次生日」而不是出生年；只存出生年的话，改成不重复后日期会落到 2010 年，永远不再触发
+        found.date = next;
         found.time = "09:00";
         found.repeat = "每年";
         found.repeatIndex = 1;
+    }
+
+    /** 今年生日还没过就是今年，当天也算今年；已过则明年。2 月 29 日在平年由排期侧钳到 2 月 28 日。 */
+    private static String nextBirthday(int m, int d) {
+        int y = year();
+        if (m * 100 + d < month() * 100 + day()) {
+            y++;
+        }
+        return y + "年" + m + "月" + d + "日";
+    }
+
+    private static int yearOf(String date) {
+        if (date == null) {
+            return 0;
+        }
+        java.util.regex.Matcher mt = java.util.regex.Pattern.compile("^(\\d{4})[-年/]").matcher(date.trim());
+        return mt.find() ? Integer.parseInt(mt.group(1)) : 0;
     }
 
     public static int fillBirthdays() {
@@ -289,6 +311,20 @@ public final class Data {
                 }
             }
             if (!has) {
+                syncBirthday(m, m.name);
+                added++;
+                continue;
+            }
+            // 迁移：老数据里 date 停在出生年，年份早于今年就重算一次；其余字段不动，避免覆盖用户改过的设置
+            Reminder found = null;
+            for (Reminder r : REMINDERS) {
+                if (r.title.equals(BIRTH_PREFIX + m.name)) {
+                    found = r;
+                    break;
+                }
+            }
+            int stored = yearOf(found.date);
+            if (stored <= 0 || stored < year()) {
                 syncBirthday(m, m.name);
                 added++;
             }

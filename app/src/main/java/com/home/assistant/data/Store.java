@@ -1,5 +1,6 @@
 package com.home.assistant.data;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -32,6 +33,7 @@ public final class Store {
     private static final String TAG = "Store";
     private static final String FILE = "family.json";
     private static final String BACKUP = "family-backup.zip";
+    private static final String BACKUP_TMP = "family-backup.tmp";
     private static final String PREFS = "family_backup";
     private static final String KEY_CLOUD = "cloud";
     private static final String KEY_CLOUD_NAME = "cloudName";
@@ -46,6 +48,9 @@ public final class Store {
     private static final String ZIP = "application/zip";
 
     private static String lastSaved = "";
+    private static final long SAVE_ERR_GAP = 60_000L;
+    private static volatile String saveError = "";
+    private static volatile long saveErrorAt = 0;
 
     // ponytail: 退出登录后同一进程里不能再落盘，否则 onPause 会把内存数据写回去
     private static boolean wiped;
@@ -57,25 +62,50 @@ public final class Store {
         return lastSaved;
     }
 
-    public static void save(Context context) {
+    public static boolean save(Context context) {
         if (wiped) {
-            return;
+            return true;
         }
         JSONObject root = toJson();
         File target = doc(context);
         File tmp = new File(target.getParentFile(), FILE + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(root.toString().getBytes(StandardCharsets.UTF_8));
+            out.flush();
+            out.getFD().sync();
         } catch (Exception e) {
-            Log.w(TAG, "save failed", e);
-            return;
+            noteSaveError(e);
+            tmp.delete();
+            return false;
         }
         if (!tmp.renameTo(target)) {
-            Log.w(TAG, "save failed: rename");
-            return;
+            noteSaveError(new IllegalStateException("rename failed"));
+            tmp.delete();
+            return false;
         }
         lastSaved = root.optString("savedAtText");
+        saveError = "";
         autoBackup(context);
+        return true;
+    }
+
+    // 写盘失败要能被界面看到，而不是只写日志。
+    // 原因留在内存里直到下一次成功写盘（失败本身可能间隔很短，一分钟内只记一次，避免刷屏）。
+    private static void noteSaveError(Exception e) {
+        Log.w(TAG, "save failed", e);
+        long now = System.currentTimeMillis();
+        if (saveError.isEmpty() || now - saveErrorAt >= SAVE_ERR_GAP) {
+            saveError = "上次保存没成功（磁盘空间不足？），请先导出备份";
+            saveErrorAt = now;
+        }
+    }
+
+    public static String saveError() {
+        return saveError;
+    }
+
+    public static long saveErrorAt() {
+        return saveErrorAt;
     }
 
     public static void wipe(Context context) {
@@ -89,6 +119,17 @@ public final class Store {
         wiped = true;
     }
 
+    private static void quarantine(File f) {
+        if (f == null || !f.isFile()) {
+            return;
+        }
+        File bad = new File(f.getParentFile(), FILE + ".bad");
+        bad.delete();
+        if (!f.renameTo(bad)) {
+            Log.w(TAG, "quarantine failed");
+        }
+    }
+
     public static void load(Context context) {
         File f = doc(context);
         if (f.isFile()) {
@@ -96,11 +137,16 @@ public final class Store {
                 JSONObject root = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
                 apply(root);
                 lastSaved = root.optString("savedAtText");
+                Data.CORRUPT = false;
                 if (Data.fillBirthdays() > 0) {
                     save(context);
                 }
             } catch (Exception e) {
                 Log.w(TAG, "load failed", e);
+                // 解析失败时内存里只剩半份数据，界面必须提示「本机数据损坏、可云端恢复」；
+                // 原文件改名留档，不直接覆盖也不删，用户还有恢复机会
+                quarantine(f);
+                Data.CORRUPT = true;
             }
             return;
         }
@@ -111,11 +157,13 @@ public final class Store {
         }
         try {
             apply(new JSONObject(raw));
+            Data.CORRUPT = false;
             Data.fillBirthdays();
             save(context);
             legacy.edit().remove(LEGACY_KEY).apply();
         } catch (Exception e) {
             Log.w(TAG, "migrate failed", e);
+            Data.CORRUPT = true;
         }
     }
 
@@ -282,54 +330,141 @@ public final class Store {
                 zip.closeEntry();
             }
         }
+        pruneCache(context);
         return out;
     }
 
+    // 导入限制：先落盘再校验，超限整体失败，不让坏包把磁盘写满
+    private static final int IMPORT_MAX_ENTRIES = 500;
+    private static final long IMPORT_MAX_JSON = 10L * 1024 * 1024;
+    private static final long IMPORT_MAX_FILE = 50L * 1024 * 1024;
+    private static final long IMPORT_MAX_TOTAL = 200L * 1024 * 1024;
+    private static final long CACHE_KEEP_MS = 24L * 3600 * 1000;
+
     public static int importZip(Context context, InputStream in, boolean merge) throws Exception {
-        JSONObject root = null;
+        File zipFile = new File(context.getCacheDir(), "import.zip");
         File docsDir = FileBox.docsDir(context);
-        try (ZipInputStream zip = new ZipInputStream(in)) {
+        List<File> written = new ArrayList<>();
+        try {
+            // 第一遍：只把压缩包拷到临时文件，不碰 apps 目录
+            try (OutputStream os = new FileOutputStream(zipFile)) {
+                copy(in, os);
+            }
+            JSONObject root = readManifest(zipFile);
+            if (root.optInt("schema", 1) > Data.SCHEMA) {
+                throw new IllegalStateException("备份来自更新版本，请先升级 App");
+            }
+            // 第二遍：解压原文件，带数量 / 单文件 / 总量上限，任一条超限整体失败
+            extractDocs(context, zipFile, docsDir, written);
+            if (merge) {
+                merge(root);
+            } else {
+                apply(root);
+            }
+            Data.fillBirthdays();
+            save(context);
+            Set<String> keep = new HashSet<>();
+            for (String rel : storedFiles()) {
+                keep.add(new File(rel).getName());
+            }
+            File[] files = docsDir.listFiles();
+            for (int i = 0; files != null && i < files.length; i++) {
+                if (!keep.contains(files[i].getName())) {
+                    files[i].delete();
+                }
+            }
+            return allDocs().size();
+        } catch (Exception e) {
+            // 失败时清掉本次已写出的文件，避免留下半份档案
+            for (int i = 0; i < written.size(); i++) {
+                written.get(i).delete();
+            }
+            throw e;
+        } finally {
+            zipFile.delete();
+            pruneCache(context);
+        }
+    }
+
+    // 只读 family.json，先确认是自家备份、schema 不比本机新，再开始解压
+    private static JSONObject readManifest(File zip) throws Exception {
+        try (ZipInputStream zis = new ZipInputStream(new FileInputStream(zip))) {
             ZipEntry entry;
-            while ((entry = zip.getNextEntry()) != null) {
-                String name = entry.getName();
-                if (FILE.equals(name)) {
-                    root = new JSONObject(new String(readAll(zip), StandardCharsets.UTF_8));
-                } else if (name.startsWith("docs/") && !name.contains("..")) {
-                    File f = new File(context.getFilesDir(), name);
-                    File parent = f.getParentFile();
-                    if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
-                        throw new IllegalStateException("无法创建档案目录");
-                    }
-                    try (FileOutputStream out = new FileOutputStream(f)) {
-                        copy(zip, out);
+            while ((entry = zis.getNextEntry()) != null) {
+                if (FILE.equals(entry.getName())) {
+                    byte[] raw = readLimited(zis, IMPORT_MAX_JSON);
+                    try {
+                        return new JSONObject(new String(raw, StandardCharsets.UTF_8));
+                    } catch (Exception e) {
+                        throw new IllegalStateException("备份里的 family.json 已损坏");
                     }
                 }
             }
         }
-        if (root == null) {
-            throw new IllegalStateException("不是家庭档案备份文件");
+        throw new IllegalStateException("不是家庭档案备份文件");
+    }
+
+    private static void extractDocs(Context context, File zip, File docsDir, List<File> written) throws Exception {
+        String root = docsDir.getCanonicalPath() + File.separator;
+        int entries = 0;
+        long total = 0;
+        try (ZipInputStream zis = new ZipInputStream(new FileInputStream(zip))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                String name = entry.getName();
+                if (entry.isDirectory() || !name.startsWith("docs/")) {
+                    continue;
+                }
+                if (++entries > IMPORT_MAX_ENTRIES) {
+                    throw new IllegalStateException("备份里的文件太多（上限 500 个）");
+                }
+                File f = new File(context.getFilesDir(), name);
+                if (!f.getCanonicalPath().startsWith(root)) {
+                    throw new IllegalStateException("备份包含非法路径");
+                }
+                File parent = f.getParentFile();
+                if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                    throw new IllegalStateException("无法创建档案目录");
+                }
+                long size = 0;
+                try (FileOutputStream out = new FileOutputStream(f)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = zis.read(buf)) > 0) {
+                        size += n;
+                        total += n;
+                        if (size > IMPORT_MAX_FILE) {
+                            throw new IllegalStateException("备份里有单个文件超过 50 MB");
+                        }
+                        if (total > IMPORT_MAX_TOTAL) {
+                            throw new IllegalStateException("备份解压后超过 200 MB");
+                        }
+                        out.write(buf, 0, n);
+                    }
+                }
+                written.add(f);
+            }
         }
-        if (root.optInt("schema", 1) > Data.SCHEMA) {
-            throw new IllegalStateException("备份来自更新版本，请先升级 App");
+    }
+
+    // 清 cacheDir/backup 下超过一天的旧包，保留最近一份；导入成功后也顺手清掉临时文件
+    public static void pruneCache(Context context) {
+        File[] files = new File(context.getCacheDir(), "backup").listFiles();
+        if (files == null || files.length == 0) {
+            return;
         }
-        if (merge) {
-            merge(root);
-        } else {
-            apply(root);
+        long cut = System.currentTimeMillis() - CACHE_KEEP_MS;
+        File newest = null;
+        for (int i = 0; i < files.length; i++) {
+            if (newest == null || files[i].lastModified() > newest.lastModified()) {
+                newest = files[i];
+            }
         }
-        Data.fillBirthdays();
-        save(context);
-        Set<String> keep = new HashSet<>();
-        for (String rel : storedFiles()) {
-            keep.add(new File(rel).getName());
-        }
-        File[] files = docsDir.listFiles();
-        for (int i = 0; files != null && i < files.length; i++) {
-            if (!keep.contains(files[i].getName())) {
+        for (int i = 0; i < files.length; i++) {
+            if (files[i] != newest && files[i].lastModified() < cut) {
                 files[i].delete();
             }
         }
-        return allDocs().size();
     }
 
     public static Uri cloudFolder(Context context) {
@@ -413,21 +548,57 @@ public final class Store {
     }
 
     public static void backupCloud(Context context) throws Exception {
+        ContentResolver cr = context.getContentResolver();
+        Uri tree = cloudFolder(context);
+        if (tree == null) {
+            throw new IllegalStateException("还没设置云端备份位置");
+        }
         File zip = exportZip(context);
-        Uri target = cloudFile(context, true);
-        try (InputStream in = new FileInputStream(zip);
-             OutputStream out = context.getContentResolver().openOutputStream(target)) {
-            if (out == null) {
-                throw new IllegalStateException("无法写入云端目录");
+        String rootId = DocumentsContract.getTreeDocumentId(tree);
+        Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, rootId);
+        // 先写临时文件，写成功了再换掉旧备份：任何一步失败都不会动到唯一一份备份
+        Uri temp = DocumentsContract.createDocument(cr, parent, ZIP, BACKUP_TMP);
+        if (temp == null) {
+            throw new IllegalStateException("无法在云端目录新建文件");
+        }
+        boolean oldRemoved = false;
+        try {
+            try (InputStream in = new FileInputStream(zip);
+                 OutputStream out = cr.openOutputStream(temp)) {
+                if (out == null) {
+                    throw new IllegalStateException("无法写入云端目录");
+                }
+                copy(in, out);
+                out.flush();
             }
-            copy(in, out);
+            Uri old = findCloud(context, BACKUP);
+            if (old != null) {
+                DocumentsContract.deleteDocument(cr, old);
+                oldRemoved = true;
+            }
+            if (DocumentsContract.renameDocument(cr, temp, BACKUP) == null) {
+                throw new IllegalStateException("云端备份改名失败，新包留在 " + BACKUP_TMP + "，请重试");
+            }
+        } catch (Exception e) {
+            // 旧备份还在就删掉半成品；旧备份已删则保留临时文件（里面是完整新备份）
+            if (!oldRemoved) {
+                try {
+                    DocumentsContract.deleteDocument(cr, temp);
+                } catch (Exception ignore) {
+                    Log.w(TAG, "drop temp cloud backup failed", ignore);
+                }
+            }
+            throw e;
         }
         lastSaved = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date());
         prefs(context).edit().putLong(KEY_CLOUD_AT, System.currentTimeMillis()).putString(KEY_CLOUD_ERR, "").apply();
     }
 
     public static void restoreCloud(Context context) throws Exception {
-        Uri source = cloudFile(context, false);
+        Uri source = findCloud(context, BACKUP);
+        if (source == null) {
+            throw new IllegalStateException("云端还没有备份");
+        }
         try (InputStream in = context.getContentResolver().openInputStream(source)) {
             if (in == null) {
                 throw new IllegalStateException("无法读取云端备份");
@@ -436,7 +607,8 @@ public final class Store {
         }
     }
 
-    private static Uri cloudFile(Context context, boolean create) throws Exception {
+    // 在云端目录里按文件名找文档，不新建、不删除
+    private static Uri findCloud(Context context, String name) throws Exception {
         Uri tree = cloudFolder(context);
         if (tree == null) {
             throw new IllegalStateException("还没设置云端备份位置");
@@ -444,30 +616,14 @@ public final class Store {
         String rootId = DocumentsContract.getTreeDocumentId(tree);
         Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId);
         String[] cols = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME};
-        Uri found = null;
         try (Cursor cur = context.getContentResolver().query(children, cols, null, null, null)) {
             while (cur != null && cur.moveToNext()) {
-                if (BACKUP.equals(cur.getString(1))) {
-                    found = DocumentsContract.buildDocumentUriUsingTree(tree, cur.getString(0));
-                    break;
+                if (name.equals(cur.getString(1))) {
+                    return DocumentsContract.buildDocumentUriUsingTree(tree, cur.getString(0));
                 }
             }
         }
-        if (found != null) {
-            if (!create) {
-                return found;
-            }
-            DocumentsContract.deleteDocument(context.getContentResolver(), found);
-        }
-        if (!create) {
-            throw new IllegalStateException("云端还没有备份");
-        }
-        Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, rootId);
-        Uri made = DocumentsContract.createDocument(context.getContentResolver(), parent, ZIP, BACKUP);
-        if (made == null) {
-            throw new IllegalStateException("无法在云端目录新建文件");
-        }
-        return made;
+        return null;
     }
 
     private static String cloudLabel(Context context, Uri tree) {
@@ -579,6 +735,27 @@ public final class Store {
         return out;
     }
 
+    // 读备份统一走 has + opt*：字段缺失就沿用本机值（合并语义），老备份不会因为少一个键就整次导入失败
+    private static boolean has(JSONObject o, String key) {
+        return o.has(key) && !o.isNull(key);
+    }
+
+    private static String str(JSONObject o, String key, String fallback) {
+        return has(o, key) ? o.optString(key, fallback) : fallback;
+    }
+
+    private static int integer(JSONObject o, String key, int fallback) {
+        return has(o, key) ? o.optInt(key, fallback) : fallback;
+    }
+
+    private static long number(JSONObject o, String key, long fallback) {
+        return has(o, key) ? o.optLong(key, fallback) : fallback;
+    }
+
+    private static boolean bool(JSONObject o, String key, boolean fallback) {
+        return has(o, key) ? o.optBoolean(key, fallback) : fallback;
+    }
+
     private static void readDocs(JSONArray array, List<Data.Doc> into) throws Exception {
         into.clear();
         mergeDocs(array, into);
@@ -586,22 +763,30 @@ public final class Store {
 
     private static void mergeDocs(JSONArray array, List<Data.Doc> into) throws Exception {
         for (int i = 0; array != null && i < array.length(); i++) {
-            JSONObject o = array.getJSONObject(i);
-            String file = o.optString("file");
-            Data.Doc d = new Data.Doc(o.optString("id"), o.optString("name"), o.optString("note"),
-                    o.optString("date"), o.optLong("size"), file.isEmpty() ? null : file);
-            d.remind = o.optBoolean("remind");
-            int at = -1;
+            JSONObject o = array.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            String id = str(o, "id", "");
+            Data.Doc base = null;
             for (int k = 0; k < into.size(); k++) {
-                if (into.get(k).id.equals(d.id)) {
-                    at = k;
+                if (into.get(k).id.equals(id)) {
+                    base = into.get(k);
                     break;
                 }
             }
-            if (at < 0) {
+            String file = str(o, "file", base == null || base.file == null ? "" : base.file);
+            Data.Doc d = new Data.Doc(id,
+                    str(o, "name", base == null ? "" : base.name),
+                    str(o, "note", base == null ? "" : base.note),
+                    str(o, "date", base == null ? "" : base.date),
+                    number(o, "size", base == null ? 0 : base.size),
+                    file.isEmpty() ? null : file);
+            d.remind = bool(o, "remind", base != null && base.remind);
+            if (base == null) {
                 into.add(d);
             } else {
-                into.set(at, d);
+                into.set(into.indexOf(base), d);
             }
         }
     }
@@ -613,23 +798,33 @@ public final class Store {
 
     private static void mergeNotes(JSONArray array) throws Exception {
         for (int i = 0; array != null && i < array.length(); i++) {
-            JSONObject o = array.getJSONObject(i);
-            String attach = o.optString("attach");
-            String title = o.getString("title");
-            Data.Note n = new Data.Note(title, o.getString("body"), o.getString("author"),
-                    o.getString("time"), o.getBoolean("pinned"), attach.isEmpty() ? null : attach);
-            n.attachFile = o.optString("attachFile");
-            int at = -1;
+            JSONObject o = array.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            String title = str(o, "title", "").trim();
+            if (title.isEmpty()) {
+                continue;
+            }
+            Data.Note base = null;
             for (int k = 0; k < Data.NOTES.size(); k++) {
                 if (Data.NOTES.get(k).title.equals(title)) {
-                    at = k;
+                    base = Data.NOTES.get(k);
                     break;
                 }
             }
-            if (at < 0) {
+            String attach = str(o, "attach", base == null || base.attach == null ? "" : base.attach);
+            Data.Note n = new Data.Note(title,
+                    str(o, "body", base == null ? "" : base.body),
+                    str(o, "author", base == null ? Data.ME.name : base.author),
+                    str(o, "time", base == null ? "" : base.time),
+                    bool(o, "pinned", base != null && base.pinned),
+                    attach.isEmpty() ? null : attach);
+            n.attachFile = str(o, "attachFile", base == null ? "" : base.attachFile);
+            if (base == null) {
                 Data.NOTES.add(n);
             } else {
-                Data.NOTES.set(at, n);
+                Data.NOTES.set(Data.NOTES.indexOf(base), n);
             }
         }
     }
@@ -641,25 +836,41 @@ public final class Store {
 
     private static void mergeMembers(JSONArray array) throws Exception {
         for (int i = 0; array != null && i < array.length(); i++) {
-            JSONObject o = array.getJSONObject(i);
-            Data.Member m = new Data.Member(o.getString("name"), o.getString("role"),
-                    o.getString("birth"), o.getString("id"));
-            m.note = o.optString("note");
-            JSONArray phones = o.optJSONArray("phones");
-            for (int k = 0; phones != null && k < phones.length(); k++) {
-                m.phones.add(phones.getString(k));
+            JSONObject o = array.optJSONObject(i);
+            if (o == null) {
+                continue;
             }
-            int at = -1;
+            String name = str(o, "name", "").trim();
+            if (name.isEmpty()) {
+                continue;
+            }
+            Data.Member base = null;
             for (int k = 0; k < Data.MEMBERS.size(); k++) {
-                if (Data.MEMBERS.get(k).name.equals(m.name)) {
-                    at = k;
+                if (Data.MEMBERS.get(k).name.equals(name)) {
+                    base = Data.MEMBERS.get(k);
                     break;
                 }
             }
-            if (at < 0) {
+            Data.Member m = new Data.Member(name,
+                    str(o, "role", base == null ? "家属" : base.role),
+                    str(o, "birth", base == null ? "" : base.birth),
+                    str(o, "id", base == null ? name : base.id));
+            m.note = str(o, "note", base == null ? "" : base.note);
+            JSONArray phones = o.optJSONArray("phones");
+            if (phones != null) {
+                for (int k = 0; k < phones.length(); k++) {
+                    String p = phones.optString(k, "");
+                    if (!p.trim().isEmpty()) {
+                        m.phones.add(p);
+                    }
+                }
+            } else if (base != null) {
+                m.phones.addAll(base.phones);
+            }
+            if (base == null) {
                 Data.MEMBERS.add(m);
             } else {
-                Data.MEMBERS.set(at, m);
+                Data.MEMBERS.set(Data.MEMBERS.indexOf(base), m);
             }
         }
     }
@@ -671,24 +882,33 @@ public final class Store {
 
     private static void mergeReminders(JSONArray array) throws Exception {
         for (int i = 0; array != null && i < array.length(); i++) {
-            JSONObject o = array.getJSONObject(i);
-            String title = o.getString("title");
-            Data.Reminder r = new Data.Reminder(title, o.getString("note"), o.getString("when"),
-                    o.getString("repeat"), o.optInt("repeatIndex", 1));
-            r.date = o.optString("date", "");
-            r.time = o.optString("time", "");
-            r.tail = o.optString("tail", "");
-            int at = -1;
+            JSONObject o = array.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            String title = str(o, "title", "").trim();
+            if (title.isEmpty()) {
+                continue;
+            }
+            Data.Reminder base = null;
             for (int k = 0; k < Data.REMINDERS.size(); k++) {
                 if (Data.REMINDERS.get(k).title.equals(title)) {
-                    at = k;
+                    base = Data.REMINDERS.get(k);
                     break;
                 }
             }
-            if (at < 0) {
+            Data.Reminder r = new Data.Reminder(title,
+                    str(o, "note", base == null ? "" : base.note),
+                    str(o, "when", base == null ? "" : base.when),
+                    str(o, "repeat", base == null ? "不重复" : base.repeat),
+                    integer(o, "repeatIndex", base == null ? 0 : base.repeatIndex));
+            r.date = str(o, "date", base == null ? r.date : base.date);
+            r.time = str(o, "time", base == null ? r.time : base.time);
+            r.tail = str(o, "tail", base == null ? "" : base.tail);
+            if (base == null) {
                 Data.REMINDERS.add(r);
             } else {
-                Data.REMINDERS.set(at, r);
+                Data.REMINDERS.set(Data.REMINDERS.indexOf(base), r);
             }
         }
     }
@@ -700,22 +920,31 @@ public final class Store {
 
     private static void mergeBills(JSONArray array) throws Exception {
         for (int i = 0; array != null && i < array.length(); i++) {
-            JSONObject o = array.getJSONObject(i);
-            String name = o.getString("name");
-            Data.Bill b = new Data.Bill(name, o.getString("status"), o.getString("due"),
-                    o.getInt("day"), o.getString("method"));
-            b.paid = o.getBoolean("paid");
-            int at = -1;
+            JSONObject o = array.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            String name = str(o, "name", "").trim();
+            if (name.isEmpty()) {
+                continue;
+            }
+            Data.Bill base = null;
             for (int k = 0; k < Data.BILLS.size(); k++) {
                 if (Data.BILLS.get(k).name.equals(name)) {
-                    at = k;
+                    base = Data.BILLS.get(k);
                     break;
                 }
             }
-            if (at < 0) {
+            Data.Bill b = new Data.Bill(name,
+                    str(o, "status", base == null ? "" : base.status),
+                    str(o, "due", base == null ? "" : base.due),
+                    integer(o, "day", base == null ? 1 : base.day),
+                    str(o, "method", base == null ? "" : base.method));
+            b.paid = bool(o, "paid", base != null && base.paid);
+            if (base == null) {
                 Data.BILLS.add(b);
             } else {
-                Data.BILLS.set(at, b);
+                Data.BILLS.set(Data.BILLS.indexOf(base), b);
             }
         }
     }
@@ -737,6 +966,22 @@ public final class Store {
     private static byte[] readAll(InputStream in) throws Exception {
         java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
         copy(in, out);
+        return out.toByteArray();
+    }
+
+    // 读清单时带上限，不只依赖 ZipEntry 里可伪造的 size
+    private static byte[] readLimited(InputStream in, long limit) throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        long total = 0;
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            total += n;
+            if (total > limit) {
+                throw new IllegalStateException("备份里的 family.json 过大");
+            }
+            out.write(buf, 0, n);
+        }
         return out.toByteArray();
     }
 

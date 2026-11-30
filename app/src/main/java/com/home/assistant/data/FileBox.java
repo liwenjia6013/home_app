@@ -154,13 +154,36 @@ public final class FileBox {
         }
     }
 
-    public static Uri saveToDownloads(Context c, Data.Doc d) throws Exception {
+    // 「下载」改成另存为（SAF）：由页面发起 ACTION_CREATE_DOCUMENT，拿到用户选的目标 Uri 后调这里。
+    // 不再依赖 MediaStore.Downloads（那个接口 API 29 才有，8/9 上导出直接不可用）。
+    public static void exportTo(Context c, Data.Doc d, Uri target) throws Exception {
         File f = file(c, d);
         if (f == null || !f.isFile()) {
             throw new IllegalStateException("这份档案没有原文件，重新上传后才能导出");
         }
+        ContentResolver cr = c.getContentResolver();
+        try (InputStream in = new java.io.FileInputStream(f);
+             OutputStream out = cr.openOutputStream(target, "wt")) {
+            if (out == null) {
+                throw new IllegalStateException("无法写入所选位置");
+            }
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            out.flush();
+        }
+    }
+
+    // 分享需要能对外授权的 content Uri，仍走 MediaStore（API 29+）；低版本维持原提示，不再谎称可以导出
+    public static Uri shareUri(Context c, Data.Doc d) throws Exception {
+        File f = file(c, d);
+        if (f == null || !f.isFile()) {
+            throw new IllegalStateException("这份档案没有原文件，重新上传后才能分享");
+        }
         if (android.os.Build.VERSION.SDK_INT < 29) {
-            throw new IllegalStateException("当前系统不支持导出到「下载」，可直接分享");
+            throw new IllegalStateException("当前系统版本不支持直接分享，请用「另存为」导出后再发");
         }
         ContentValues cv = new ContentValues();
         cv.put(MediaStore.Downloads.DISPLAY_NAME, d.name);

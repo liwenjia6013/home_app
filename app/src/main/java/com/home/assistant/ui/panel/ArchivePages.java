@@ -38,6 +38,7 @@ public final class ArchivePages {
     private static final int REQ_EXPORT = 4102;
     private static final int REQ_IMPORT = 4103;
     private static final int REQ_CLOUD = 4104;
+    private static final int REQ_SAVE_DOC = 4105;
     private static final String ZIP = "application/zip";
 
     private ArchivePages() {
@@ -76,6 +77,12 @@ public final class ArchivePages {
             head.addView(avatar);
             add(head, 12);
 
+            // 数据读不出来时先示警，不能让用户以为档案真的空了（不自动覆盖损坏文件）
+            if (Data.CORRUPT) {
+                add(warnCard("本机数据无法读取，可从云端备份恢复", "去云端备份",
+                        () -> act.push(new SettingPages.Backup(act))), 14);
+            }
+
             add(Ui.pair(
                     gridCard("folder", Ui.TINT_WARM, "房产档案", Data.PROPERTY.brief(), v -> {
                         act.push(new Property(act, 0));
@@ -96,6 +103,34 @@ public final class ArchivePages {
             add(addressCard(), 16);
             add(Ui.section("数据与备份", Store.lastSaved().isEmpty() ? "还没保存过" : "上次 " + Store.lastSaved()), 6);
             add(backupCard(), 0);
+            String saveErr = Store.saveError();
+            if (!saveErr.isEmpty()) {
+                add(warnCard(saveErr, "导出备份", () -> {
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType(ZIP).putExtra(Intent.EXTRA_TITLE, "family-backup-" + stamp() + ".zip");
+                    act.startActivityForResult(i, REQ_EXPORT);
+                }), 10);
+            }
+        }
+
+        // 一行警示：保存没成功、数据读不出来时用；action 为空则只显示文字
+        private View warnCard(String text, String action, Runnable tap) {
+            LinearLayout c = Ui.card(Ui.CARD, 14, 14);
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(Ui.iconTile("bell", 30, Ui.TINT_SAND, Ui.DANGER));
+            LinearLayout col = Ui.col();
+            col.setPadding(Ui.dp(12), 0, 0, 0);
+            col.addView(Ui.text(text, 12f, Ui.DANGER, false));
+            row.addView(col, Ui.weight(0, 1f));
+            TextView go = Ui.text(action + " ›", 11.5f, Ui.INK2, true);
+            go.setPadding(Ui.dp(8), 0, 0, 0);
+            row.addView(go);
+            if (tap != null) {
+                Ui.tap(c, v -> tap.run());
+            }
+            c.addView(row);
+            return c;
         }
 
         private View gridCard(String icon, int tintBg, String title, String sub, View.OnClickListener l) {
@@ -504,12 +539,40 @@ public final class ArchivePages {
         private final Data.Doc doc;
         private final List<Data.Doc> group;
         private final Runnable after;
+        // 等用户选完另存位置再回写的档案
+        private Data.Doc pending;
 
         public DocDetail(HomeActivity a, Data.Doc doc, List<Data.Doc> group, Runnable after) {
             super(a, doc.name, null, null);
             this.doc = doc;
             this.group = group;
             this.after = after;
+        }
+
+        @Override
+        public boolean onResult(int requestCode, int resultCode, Intent data) {
+            if (requestCode != REQ_SAVE_DOC) {
+                return false;
+            }
+            final Data.Doc target = pending;
+            pending = null;
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null || target == null) {
+                // 用户自己取消了，不算失败
+                return true;
+            }
+            final Uri uri = data.getData();
+            new Thread(() -> {
+                String msg;
+                try {
+                    FileBox.exportTo(act, target, uri);
+                    msg = "已另存为 · " + target.name;
+                } catch (Exception e) {
+                    msg = "另存失败：" + reason(e);
+                }
+                String text = msg;
+                act.runOnUiThread(() -> Overlay.toast(act, text));
+            }).start();
+            return true;
         }
 
         @Override
@@ -559,7 +622,7 @@ public final class ArchivePages {
             LinearLayout row = Ui.row();
             LinearLayout col = Ui.col();
             col.addView(Ui.text("证件到期提醒", 13.5f, Ui.INK, true));
-            TextView sub = Ui.text("开启后，到期前 30 天提醒全家人", 10.5f, Ui.INK3, false);
+            TextView sub = Ui.text("开启后，到期前 30 天在本机提醒你", 10.5f, Ui.INK3, false);
             sub.setPadding(0, Ui.dp(4), 0, 0);
             col.addView(sub);
             row.addView(col, Ui.weight(0, 1f));
@@ -582,16 +645,21 @@ public final class ArchivePages {
             share.setGravity(Gravity.CENTER);
             actions.addView(share, new LinearLayout.LayoutParams(0, Ui.dp(42), 1f));
             Ui.tap(down, v -> {
-                try {
-                    FileBox.saveToDownloads(act, doc);
-                    Overlay.toast(act, "已存到「下载」· " + doc.name);
-                } catch (Exception e) {
-                    Overlay.toast(act, reason(e));
+                if (FileBox.file(act, doc) == null) {
+                    Overlay.toast(act, "这份档案没有原文件，重新上传后才能导出");
+                    return;
                 }
+                // 「下载」不再是写死的下载目录，而是让用户自己选位置（所有系统版本都能用）
+                pending = doc;
+                Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType(FileBox.mime(doc.name))
+                        .putExtra(Intent.EXTRA_TITLE, doc.name);
+                act.startActivityForResult(pick, REQ_SAVE_DOC);
             });
             Ui.tap(share, v -> {
                 try {
-                    Uri uri = FileBox.saveToDownloads(act, doc);
+                    Uri uri = FileBox.shareUri(act, doc);
                     Intent send = new Intent(Intent.ACTION_SEND).setType(FileBox.mime(doc.name))
                             .putExtra(Intent.EXTRA_STREAM, uri)
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);

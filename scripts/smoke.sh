@@ -7,10 +7,18 @@ ADB="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APK="$ROOT/app/build/outputs/apk/debug/app-debug.apk"
 PKG=com.home.assistant
-XML=/tmp/home_app_smoke.xml
+# 临时目录用 mktemp：并行跑两份脚本或多个任务时不互相覆盖，退出时清掉
+TMPD="$(mktemp -d "${TMPDIR:-/tmp}/home_app_smoke.XXXXXX")"
+XML="$TMPD/smoke.xml"
+cleanup() {
+  rm -rf "$TMPD"
+}
+trap cleanup EXIT INT TERM
 
 cd "$ROOT"
-JAVA_HOME="$(/usr/libexec/java_home -v 17)" ./gradlew assembleDebug --offline -q
+# 已有 JAVA_HOME（例如 source 过 .toolchain/env.sh）就直接用，没有再问系统要。
+# 本机没有系统级 JDK 时 java_home 会报「Unable to locate a Java Runtime」，兜住它别让构建噪音刷屏。
+JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17 2>/dev/null || true)}" ./gradlew assembleDebug --offline -q
 # 先卸载：调试包与 release 包签名不同，直接 -r 会 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
 "$ADB" uninstall "$PKG" >/dev/null 2>&1 || true
 "$ADB" install "$APK" >/dev/null
@@ -28,10 +36,10 @@ pull() {
 tap_text() {
   pull
   local xy
-  xy="$(python3 - "$1" <<'PY'
+  xy="$(python3 - "$1" "$XML" <<'PY'
 import sys, xml.etree.ElementTree as ET
 label = sys.argv[1]
-root = ET.parse('/tmp/home_app_smoke.xml').getroot()
+root = ET.parse(sys.argv[2]).getroot()
 for n in root.iter('node'):
     if n.get('text') == label or n.get('content-desc') == label:
         import re
@@ -55,10 +63,10 @@ fill_text() {
 tap_class() {
   pull
   local xy
-  xy="$(python3 - "$1" <<'PY'
+  xy="$(python3 - "$1" "$XML" <<'PY'
 import sys, re, xml.etree.ElementTree as ET
 cls = sys.argv[1]
-root = ET.parse('/tmp/home_app_smoke.xml').getroot()
+root = ET.parse(sys.argv[2]).getroot()
 for n in root.iter('node'):
     if (n.get('class') or '').endswith(cls):
         x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds'))[:4])
@@ -79,6 +87,31 @@ expect() {
   else
     echo "FAIL 缺少「$1」"; exit 1
   fi
+}
+
+# 按字段名点输入框：Ui.fieldRow 把字段名写进了输入框的 content-desc，
+# 所以不再靠像素坐标（不同分辨率、不同字号下坐标全不一样）。
+# 注意：Android 14 起 uiautomator 把 EditText 的 hint 当 text 返回（例如出生日期框
+# text='2017-04-12'、身份证框 text='18 位身份证号'），所以不能再用「text 为空」当条件，
+# 只用 content-desc 定位，并额外要求 class 是 EditText，避免点到同名的纯文字标签。
+tap_field() {
+  pull
+  local xy
+  xy="$(python3 - "$1" "$XML" <<'PY'
+import sys, re, xml.etree.ElementTree as ET
+want = sys.argv[1]
+root = ET.parse(sys.argv[2]).getroot()
+for n in root.iter('node'):
+    if n.get('content-desc') == want and (n.get('class') or '').endswith('EditText'):
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds'))[:4])
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+PY
+)"
+  if [ -z "$xy" ]; then echo "FAIL 找不到字段「$1」的输入框"; exit 1; fi
+  # shellcheck disable=SC2086
+  "$ADB" shell input tap $xy
+  sleep 1
 }
 
 echo "== 一级 Tab + 全新安装空状态（交付包不含演示数据）"
@@ -113,7 +146,7 @@ tap_text "返回"; expect "家庭档案"
 echo "== 成员出生日期校验：非法输入不崩溃、不离开表单"
 tap_text "成员"; tap_text "添加"
 tap_text "成员姓名"; "$ADB" shell input text "Smoke"; sleep 1
-"$ADB" shell input tap 650 735              # 出生日期输入框（空表单时没有预填值）
+tap_field "出生日期"                       # 出生日期输入框（空表单时没有预填值）
 sleep 1
 "$ADB" shell input keycombination 113 29   # 全选
 "$ADB" shell input text "abcd"; sleep 1
