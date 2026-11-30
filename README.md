@@ -9,11 +9,11 @@
 ```bash
 export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 ./gradlew assembleDebug --offline      # 调试包
-./gradlew assembleRelease --offline    # 签名包（口令在 local.properties，已 gitignore）
-adb install -r app/build/outputs/apk/release/app-release.apk
+./gradlew assembleRelease --offline    # 有签名配置时是签名包；没有则是未签名包
+adb install -r app/build/outputs/apk/release/app-release.apk   # 只对签名包有效
 ```
 
-产物：`app/build/outputs/apk/release/app-release.apk`（包名 `com.home.assistant`，minSdk 26，版本 2.4.2 → `versionCode 20402`）
+产物：`app/build/outputs/apk/release/app-release.apk`（包名 `com.home.assistant`，minSdk 26，版本 2.4.2 → `versionCode 20402`）。签名配置来自 `local.properties` 的 `release.storeFile / release.storePassword / release.keyAlias / release.keyPassword`；**本机没有这些（也没有 `release.jks`）时，release 产物是 `app-release-unsigned.apk`，不是能 `adb install` 的签名包**——装机请用 `app/build/outputs/apk/debug/app-debug.apk`，要出可安装的 release 包先补签名配置。
 
 版本号规则：`versionCode = major*10000 + minor*100 + patch`，在 `app/build.gradle.kts` 里由 `versionName` 直接推导。改 `versionName` 必须保持 `major.minor.patch` 三段式，否则 Gradle 配置阶段会直接报错（这也是「改了名字但 versionCode 没跟上，升级不生效」的防呆口）。
 
@@ -77,11 +77,12 @@ python3 scripts/check_backup.py ~/Downloads/family-backup-*.zip
 
 ## 提醒通知
 
-提醒到点在本机弹系统通知。**App 不联网、不跨设备推送**：旧文案「推送给全家人」已废弃，界面统一为「本机提醒」。
+提醒到点在本机弹系统通知。**App 不联网、不跨设备推送**：旧文案「推送给全家人」已废弃，界面统一为「本机提醒」；提醒设置里的「提醒方式」只有「本机系统通知」一个开关，没有第三方推送渠道。
 
 - 链路：`data/Notify.java` 建通知渠道 `reminders`（「家庭提醒」，重要性 DEFAULT）；用 `AlarmManager` 排期，到点由 `data/NotifyReceiver.java`（`exported="false"`，只接本 App 的 `PendingIntent`）收广播后发一条通知。
 - 排期策略：**全量只维护最近一条**——每次把全部提醒的「下一次触发时刻」重算一遍，取最早的一条，先 `cancel` 旧闹钟再 `setAndAllowWhileIdle(RTC_WAKEUP)` 排新的。
 - 非精确闹钟：不申请 `SCHEDULE_EXACT_ALARM`，系统可以推迟几分钟（省电模式下更久）。家庭提醒不需要卡秒。
+- 只排一条的后果：多条提醒同时到点时是**依次触发**的（每弹完一条立刻重算下一条），相邻两条之间会隔着系统的非精确推迟，可能不在同一分钟；同一时刻的通知栏里也只会累计成一条。
 - 重排时机：App 启动、`onPause` 保存之后、新增 / 修改提醒保存之后、通知触发之后。
 - 触发时刻规则：不重复 / 每年 / 每月（「自定义」按不重复处理）；已过去的「不重复」提醒不再排期；月末日期钳到当月最后一天，2 月 29 日的生日在平年落在 2 月 28 日。
 - 权限：Android 13+ 需要 `POST_NOTIFICATIONS` 运行时授权。拒绝不影响使用、提醒照常存库；设置页「提醒通知」一行、提醒页顶部横条都能重新开启（已拒绝过就跳系统通知设置页）。

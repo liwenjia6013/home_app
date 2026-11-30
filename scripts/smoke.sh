@@ -130,7 +130,7 @@ tap_text "返回"; expect "云端备份"
 tap_text "档案"
 tap_text "提醒"
 # 铃铛 → 提醒设置（唯一入口）
-tap_text "提醒设置"; expect "提前提醒"; expect "推送方式"; expect "按账单单独设置"
+tap_text "提醒设置"; expect "提前提醒"; expect "提醒方式"; expect "按账单单独设置"
 tap_text "返回"; expect "家庭提醒"
 tap_text "档案"
 tap_text "房产档案"; expect "还没有合同，点右上角上传"; expect "还没有证件资料，点右上角上传"

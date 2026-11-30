@@ -698,22 +698,18 @@ public final class ReminderPages {
                 }
             });
 
-            add(Ui.section("推送方式", null), 10);
+            add(Ui.section("提醒方式", null), 10);
             LinearLayout push = Ui.card();
-            push.addView(switchRow("微信通知", Data.on("pushWechat", true), on -> {
-                Data.set("pushWechat", on);
-                Store.save(act);
-            }));
-            push.addView(Ui.divider());
-            push.addView(switchRow("短信提醒", Data.on("pushSms", false), on -> {
-                Data.set("pushSms", on);
-                Store.save(act);
-            }));
-            push.addView(Ui.divider());
-            push.addView(switchRow("提醒里注明「本机提醒（同一设备）」", Data.on("pushFamily", true), on -> {
+            // 只有本机系统通知这一条真链路；原来那两个第三方渠道开关没有任何发送实现，B6 已删除
+            push.addView(switchRow("本机系统通知", Data.on("pushFamily", true), on -> {
                 Data.set("pushFamily", on);
                 Store.save(act);
             }));
+            TextView pushHint = Ui.text("提醒只在这台设备上弹系统通知（App 不联网、不跨设备）；"
+                    + "关闭后提醒仍在列表里，正文不再注明「本机提醒（同一设备）」。", 11f, Ui.INK3, false);
+            pushHint.setLineSpacing(Ui.dp(4), 1f);
+            pushHint.setPadding(0, Ui.dp(6), 0, 0);
+            push.addView(pushHint);
             add(push);
 
             add(Ui.section("按账单设置", null), 10);
