@@ -30,18 +30,53 @@ bash scripts/smoke.sh    # 装包 → 起 App → 逐页断言关键文案，全
 | `ui/panel/ArchivePages.java` | 档案 Tab：家庭档案 / 房产档案 / 证件详情 / 房产信息 |
 | `ui/panel/NotePages.java` | 备忘：列表 / 详情 / 全屏编辑（富文本） |
 | `ui/panel/ReminderPages.java` | 提醒 Tab：日历、账单、提醒编辑、提醒设置 |
-| `ui/panel/MemberPages.java` | 成员 Tab：列表、详情、编辑、文件预览 |
-| `ui/panel/SettingPages.java` | 设置 Tab：账号、安全、备份、隐私、关于 |
+| `ui/panel/MemberPages.java` | 成员 Tab：列表、详情（含真实档案入口）、编辑、移出 |
+| `ui/panel/SettingPages.java` | 设置 Tab：账号、安全、云端备份、隐私（导出）、关于（协议 / 反馈） |
 | `ui/view/Ui.java` | 设计令牌 + 组件工厂（文字 / 卡片 / 胶囊 / 头像 / 轻触） |
 | `ui/view/RichText.java` | 富文本 ↔ 标记文本（`**` 粗 / `_` 斜 / `#` 放大） |
 | `ui/view/IconView.java` | 24 网格自绘线性图标 |
 | `ui/view/Motion.java` | 转场与按压动效 |
 | `ui/view/{Toggle,Segment,Overlay}.java` | 开关、分段控件、弹层（toast / dialog / sheet / 复制） |
-| `data/Data.java` | 模型与内存状态 |
-| `data/Store.java` | 持久化（SharedPreferences 存 JSON） |
+| `data/Data.java` | 模型与内存状态（房产 / 合同 / 证件 / 更新日志） |
+| `data/Store.java` | 持久化：`filesDir/family.json` 单文档 + ZIP 导入导出 + 云端文件夹 |
+| `data/FileBox.java` | 档案原文件：存入 `filesDir/docs/`、图片预览、导出到「下载」 |
+
+## 数据与备份
+
+存储是一个 JSON 文档，不引 Room / SQLite：档案数据量小，单文档才能「拷走即备份、打开即导入」。
+
+- 位置：`filesDir/family.json`；原文件副本放 `filesDir/docs/<8位id>.<ext>`，档案记录里只存相对路径。
+- 结构（字段名固定，新增字段只加不改）：
+
+```json
+{
+  "schema": 2, "app": "home.assistant", "savedAt": 1795964595295, "savedAtText": "2026-11-29 23:03",
+  "property": { "name": "", "room": "", "area": "", "layout": "", "deliver": "", "certNo": "", "address": "" },
+  "contracts": [{ "id": "d1", "name": "商品房买卖合同.pdf", "note": "签署于 2019-03-15 · 36 页",
+                  "date": "2019-03-15", "size": 0, "file": "", "remind": false }],
+  "certs": [], "updates": [{ "who": "李晓", "what": "更新房产信息", "when": "11月29日 23:03", "at": 0 }],
+  "notes": [], "members": [], "reminders": [], "bills": []
+}
+```
+
+- 写入时机：改动即 `Store.save()`，退出（`onPause`）再落一次；先写 `.tmp` 再 rename，断电不会留半个文件。
+- 旧版本（`shared_prefs/family_data.xml`）第一次启动自动迁移进 `family.json`，并把老键删掉。
+- 导出 / 导入：档案首页「数据与备份」。「导出备份」经系统选择器写一个 ZIP（`family.json` + `docs/*` 原文件）；「导入备份」是**合并**：档案按 `id`、笔记/提醒按标题、成员/账单按名字合并，同名以后导入的为准，本机独有的内容保留。`schema` 比本机新则拒绝导入。
+- 云端同步：选一个云端 App 的同步目录（坚果云 / OneDrive / 阿里云盘都支持 SAF）作为「云端备份位置」，App 在该目录写 `family-backup.zip`；「立即备份到云端」覆盖它，目录权限持久化。换机「从云端恢复」是**整份替换**（快照语义）。
+- 自动备份：卡片里的开关打开后，任何一次保存变动都会在后台把 ZIP 推上去，6 小时内最多一次（单线程、不占主线程）；失败原因写在那一行下面（「云端备份文件夹被删了」这类人话），重选目录即清空。
+- 备份包校验：
+
+```bash
+python3 scripts/check_backup.py ~/Downloads/family-backup-*.zip
+```
 
 ## 说明
 
 - 图标、插图、照片均来自设计稿或代码绘制，无网络请求。
-- 编辑（账单缴费状态、笔记、成员、提醒）在 `onPause` 落盘，重启后保留。
+- 编辑（账单缴费状态、笔记、成员、提醒、房产信息、档案文件）改动即 `Store.save()` 落盘，重启后保留。
+- 提醒的日期 / 时间用系统 `DatePickerDialog` / `TimePickerDialog` 选，`date`、`time`、`when`、`tail`（用户备注）分开存，重复规则与推送范围一并保存；删提醒会同步回列表。
+- 笔记可挂真附件：附件同样走系统选择器存进 `filesDir/docs/`，`notes[].attachFile` 存相对路径，随备份包一起走；详情页点附件直接看图片或 PDF 首页。
+- 全局偏好（提前天数、推送方式、按账单设置、指纹锁、档案可见范围、定位开关、头像路径）存在 `family.json` 的 `settings` 对象里，跟数据一起迁移。
+- 指纹锁只调系统 `KeyguardManager`（不引 androidx.biometric）：设备设了锁屏密码/指纹就在打开 App 时验证，没设锁屏则直接进。设置页「退出登录」会清空本机 `family.json` 与 `docs/`，故带二次确认。
+- 档案支持真上传：文件/相册经系统选择器取回，单份上限 20 MB，原文件复制进 App 私有目录。详情页预览：图片直接解码，PDF 用系统 `PdfRenderer` 渲染首页；其它格式只存不发，可下载或分享。
 - `release.jks` 与 `local.properties` 不入库；换机重新 `keytool -genkeypair` 并在 `local.properties` 填 `release.*` 即可。

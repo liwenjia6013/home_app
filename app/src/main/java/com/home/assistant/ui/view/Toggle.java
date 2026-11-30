@@ -26,6 +26,7 @@ public class Toggle extends View {
         knob.setColor(0xFFFFFFFF);
         knob.setStyle(Paint.Style.FILL);
         setLayoutParams(new android.widget.LinearLayout.LayoutParams(Ui.dp(46), Ui.dp(26)));
+        setClickable(true);
     }
 
     public boolean isOn() {

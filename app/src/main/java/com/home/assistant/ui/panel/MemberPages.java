@@ -13,8 +13,10 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.home.assistant.data.Data;
+import com.home.assistant.data.Store;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.IconView;
+import com.home.assistant.ui.view.Motion;
 import com.home.assistant.ui.view.Overlay;
 import com.home.assistant.ui.view.Segment;
 import com.home.assistant.ui.view.Ui;
@@ -69,7 +71,7 @@ public final class MemberPages {
             LinearLayout privacy = Ui.card(0xFFF2EBDF, 12f, 0);
             privacy.setPadding(Ui.dp(10), Ui.dp(11), Ui.dp(12), Ui.dp(11));
             privacy.addView(Ui.text("成员资料仅家人可见", 12f, Ui.INK2, false));
-            TextView note = Ui.text("证件、医保等敏感信息采用端到端加密存储", 11f, Ui.INK3, false);
+            TextView note = Ui.text("证件、医保等敏感信息只存在这台设备，App 不联网", 11f, Ui.INK3, false);
             note.setPadding(0, Ui.dp(3), 0, 0);
             privacy.addView(note);
             add(privacy, 13);
@@ -194,6 +196,8 @@ public final class MemberPages {
         private void confirmRemove(final Data.Member m) {
             Overlay.confirm(act, "移出家庭？", "移出后" + m.name + "将无法查看家庭档案，其创建的笔记与提醒会保留。之后可重新邀请。", "移出家庭", true, () -> {
                 Data.MEMBERS.remove(m);
+                Data.log(Data.ME.name, "移出成员「" + m.name + "」");
+                Store.save(act);
                 jiggling = false;
                 renderGrid();
                 Overlay.toast(act, m.name + " 已移出家庭");
@@ -225,7 +229,8 @@ public final class MemberPages {
 
             LinearLayout col = Ui.col();
             col.addView(Ui.text(m.name, 16f, Ui.INK, true));
-            TextView meta = Ui.text(m.birth + " · " + m.age(), 11f, Ui.INK2, false);
+            String age = m.age();
+            TextView meta = Ui.text(m.birth + (age.isEmpty() ? "" : " · " + age), 11f, Ui.INK2, false);
             meta.setPadding(0, Ui.dp(4), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
@@ -251,27 +256,38 @@ public final class MemberPages {
             }
             add(info, 13);
 
+            List<Data.Doc> docs = Store.allDocs();
             LinearLayout files = Ui.card(Ui.CARD, 16f, 0);
             files.setPadding(Ui.dp(15), Ui.dp(13), Ui.dp(15), Ui.dp(11));
-            files.addView(Ui.text("关联档案", 13f, Ui.INK, false));
-            final String[] names = {"户口本.pdf", "出生证明.jpg"};
-            for (int i = 0; i < names.length; i++) {
+            files.addView(Ui.text("家庭档案 · " + docs.size() + " 份", 13f, Ui.INK, false));
+            int shown = Math.min(3, docs.size());
+            for (int i = 0; i < shown; i++) {
+                final Data.Doc d = docs.get(i);
                 LinearLayout row = Ui.row();
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(27));
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(30));
                 if (i == 0) {
                     rlp.topMargin = Ui.dp(6);
                 }
                 row.setLayoutParams(rlp);
-                row.addView(Ui.text(names[i], 12f, Ui.INK, false), Ui.weight(0, 1f));
+                row.addView(Ui.text(d.name, 12f, Ui.INK, false), Ui.weight(0, 1f));
                 row.addView(Ui.icon("chev", 14, Ui.INK3));
-                final String fname = names[i];
                 Ui.tap(row, v -> {
-                    act.push(new FilePreview(act, fname, "成员档案 · " + m.name));
+                    act.push(new ArchivePages.DocDetail(act, d, null, null));
                 });
                 files.addView(row);
             }
+            LinearLayout all = Ui.row();
+            all.setGravity(Gravity.CENTER_VERTICAL);
+            all.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(30)));
+            all.addView(Ui.text(docs.isEmpty() ? "还没有上传档案" : "查看全部档案", 12f, Ui.BRAND, true), Ui.weight(0, 1f));
+            all.addView(Ui.icon("chev", 14, Ui.BRAND));
+            Ui.tap(all, v -> {
+                act.popToTab();
+                act.showTab(0);
+            });
+            files.addView(all);
             add(files, 13);
 
             TextView edit = Ui.pill("编辑资料", true);
@@ -290,6 +306,8 @@ public final class MemberPages {
             Ui.tap(out, v -> {
                 Overlay.confirm(act, "移出家庭？", "移出后" + m.name + "将无法查看家庭档案，其创建的笔记与提醒会保留。之后可重新邀请。", "移出家庭", true, () -> {
                     Data.MEMBERS.remove(m);
+                    Data.log(Data.ME.name, "移出成员「" + m.name + "」");
+                    Store.save(act);
                     act.pop();
                     Overlay.toast(act, m.name + " 已移出家庭");
                 });
@@ -371,7 +389,7 @@ public final class MemberPages {
             card.addView(Ui.divider());
             idInput = new EditText(Ui.ctx());
             card.addView(Ui.fieldRow("身份证号", m == null ? "" : m.id, "18 位身份证号", idInput));
-            TextView hint = Ui.text("仅家人可见 · 端到端加密存储", 10.5f, Ui.INK3, false);
+            TextView hint = Ui.text("仅家人可见 · 只存本机", 10.5f, Ui.INK3, false);
             hint.setPadding(0, Ui.dp(6), 0, Ui.dp(8));
             card.addView(hint);
             add(card, 4);
@@ -399,9 +417,17 @@ public final class MemberPages {
             phoneCard.addView(addRow);
             add(phoneCard);
 
-            TextView tip = Ui.text("修改后立即对该成员可见；修改身份证号需再次验证指纹。", 10.5f, Ui.INK3, false);
+            TextView tip = Ui.text("修改后立即对该成员可见。", 10.5f, Ui.INK3, false);
             tip.setLineSpacing(Ui.dp(3), 1f);
             add(tip, 14);
+        }
+
+        private void shake(View v) {
+            v.setBackground(Ui.strokeBg(0x00000000, 8, Ui.DANGER, 1));
+            v.animate().translationX(Ui.dp(6)).setDuration(60).withEndAction(() -> {
+                v.animate().translationX(0f).setDuration(160).setInterpolator(Motion.EASE).start();
+            }).start();
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
         }
 
         private void addPhoneRow(String value) {
@@ -432,7 +458,13 @@ public final class MemberPages {
             String name = nameInput.getText().toString().trim();
             if (name.isEmpty()) {
                 Overlay.toast(act, "姓名不能为空");
-                nameInput.setBackground(Ui.strokeBg(0x00000000, 8, Ui.DANGER, 1));
+                shake(nameInput);
+                return;
+            }
+            String birth = birthInput.getText().toString().trim();
+            if (!birth.isEmpty() && !birth.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                Overlay.toast(act, "出生日期按 2017-04-12 填写");
+                shake(birthInput);
                 return;
             }
             String[] roles = {"户主", "配偶", "子女", "长辈"};
@@ -444,94 +476,25 @@ public final class MemberPages {
                 }
             }
             if (m == null) {
-                Data.Member nm = new Data.Member(name, roles[roleSegment.selected()],
-                        birthInput.getText().toString().trim(), idInput.getText().toString().trim());
+                Data.Member nm = new Data.Member(name, roles[roleSegment.selected()], birth,
+                        idInput.getText().toString().trim());
                 nm.phones.addAll(phones);
                 Data.MEMBERS.add(nm);
             } else {
                 m.name = name;
                 m.role = roles[roleSegment.selected()];
-                m.birth = birthInput.getText().toString().trim();
+                m.birth = birth;
                 m.id = idInput.getText().toString().trim();
                 m.phones.clear();
                 m.phones.addAll(phones);
             }
+            Data.log(Data.ME.name, (m == null ? "添加成员「" : "修改成员「") + name + "」");
+            Store.save(act);
             if (after != null) {
                 after.run();
             }
             act.pop();
             Overlay.toast(act, "成员资料已保存");
-        }
-    }
-
-    public static class FilePreview extends Page {
-        private final String fileName;
-        private final String meta;
-
-        public FilePreview(HomeActivity a, String fileName, String meta) {
-            super(a, fileName, null, null);
-            this.fileName = fileName;
-            this.meta = meta;
-        }
-
-        @Override
-        protected void build() {
-            FrameLayout preview = new FrameLayout(Ui.ctx());
-            preview.setBackground(Ui.bg(Ui.TINT_SAND, 18));
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(360));
-            preview.setLayoutParams(plp);
-            IconView doc = Ui.icon("file", 60, Ui.INK3);
-            prefix(preview, doc);
-            TextView page = Ui.text("第 1 页 / 共 4 页", 11f, Ui.INK3, false);
-            FrameLayout.LayoutParams plp2 = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            plp2.bottomMargin = Ui.dp(20);
-            preview.addView(page, plp2);
-            Ui.tap(preview, v -> {
-                Overlay.toast(act, "轻点放大 · 支持双指缩放");
-            });
-            add(preview, 4);
-
-            TextView hint = Ui.text("轻点放大，双指缩放查看细节 · " + meta, 10.5f, Ui.INK3, false);
-            hint.setGravity(Gravity.CENTER);
-            hint.setPadding(0, Ui.dp(12), 0, Ui.dp(4));
-            add(hint);
-
-            LinearLayout actions = Ui.row();
-            String[] labels = {"下载", "分享", "删除"};
-            String[] icons = {"download", "share", "trash"};
-            for (int i = 0; i < labels.length; i++) {
-                LinearLayout cell = Ui.card(Ui.CARD, 14, 12);
-                cell.setGravity(Gravity.CENTER);
-                IconView ic = Ui.icon(icons[i], 20, i == 2 ? Ui.DANGER : Ui.INK2);
-                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20));
-                ilp.gravity = Gravity.CENTER_HORIZONTAL;
-                cell.addView(ic, ilp);
-                TextView t = Ui.text(labels[i], 11f, i == 2 ? Ui.DANGER : Ui.INK2, false);
-                t.setGravity(Gravity.CENTER);
-                t.setPadding(0, Ui.dp(7), 0, 0);
-                cell.addView(t);
-                final String label = labels[i];
-                Ui.tap(cell, v -> {
-                    if (label.equals("删除")) {
-                        Overlay.confirm(act, "删除这份档案？", "文件删除后无法恢复，其他人的档案里也会一起消失。", "删除", true, () -> {
-                            act.pop();
-                            Overlay.toast(act, "档案已删除");
-                        });
-                    } else {
-                        Overlay.toast(act, "已" + label + "「" + fileName + "」");
-                    }
-                });
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                if (i > 0) {
-                    lp.leftMargin = Ui.dp(10);
-                }
-                actions.addView(cell, lp);
-            }
-            add(actions, 18);
-        }
-
-        private void prefix(FrameLayout parent, View child) {
-            parent.addView(child, new FrameLayout.LayoutParams(Ui.dp(60), Ui.dp(60), Gravity.CENTER));
         }
     }
 }

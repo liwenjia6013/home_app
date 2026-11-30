@@ -1,0 +1,223 @@
+package com.home.assistant.data;
+
+import android.content.ContentResolver;
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.net.Uri;
+import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.webkit.MimeTypeMap;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.UUID;
+
+public final class FileBox {
+    public static final long LIMIT = 20L * 1024 * 1024;
+
+    private FileBox() {
+    }
+
+    public static File docsDir(Context c) {
+        File dir = new File(c.getFilesDir(), "docs");
+        if (!dir.isDirectory() && !dir.mkdirs()) {
+            throw new IllegalStateException("无法创建档案目录");
+        }
+        return dir;
+    }
+
+    public static File file(Context c, Data.Doc d) {
+        return d == null || !d.hasFile() ? null : file(c, d.file);
+    }
+
+    public static File file(Context c, String rel) {
+        return rel == null || rel.isEmpty() ? null : new File(c.getFilesDir(), rel);
+    }
+
+    public static long size(Context c, String rel) {
+        File f = file(c, rel);
+        return f != null && f.isFile() ? f.length() : 0L;
+    }
+
+    public static String saveAvatar(Context c, Uri uri) throws Exception {
+        File out = new File(c.getFilesDir(), "avatar.jpg");
+        try (InputStream in = c.getContentResolver().openInputStream(uri);
+             FileOutputStream os = new FileOutputStream(out)) {
+            if (in == null) {
+                throw new IllegalStateException("读不到这张图片");
+            }
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+            }
+        }
+        return out.getName();
+    }
+
+    public static Data.Doc add(Context c, Uri uri, boolean cert) throws Exception {
+        String name = displayName(c, uri);
+        File out = new File(docsDir(c), UUID.randomUUID().toString().substring(0, 8) + ext(name));
+        long total = 0;
+        ContentResolver cr = c.getContentResolver();
+        try (InputStream in = cr.openInputStream(uri); FileOutputStream os = new FileOutputStream(out)) {
+            if (in == null) {
+                throw new IllegalStateException("读不到这个文件");
+            }
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > LIMIT) {
+                    throw new IllegalStateException("文件超过 20 MB");
+                }
+                os.write(buf, 0, n);
+            }
+        } catch (Exception e) {
+            out.delete();
+            throw e;
+        }
+        String date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
+        Data.Doc d = new Data.Doc(out.getName().substring(0, 8), name,
+                "添加于 " + date + " · " + Data.sizeText(total), date, total, "docs/" + out.getName());
+        d.remind = cert;
+        return d;
+    }
+
+    public static void delete(Context c, Data.Doc d) {
+        delete(c, d == null ? "" : d.file);
+    }
+
+    public static void delete(Context c, String rel) {
+        File f = file(c, rel);
+        if (f != null) {
+            f.delete();
+        }
+    }
+
+    public static boolean isPdf(String name) {
+        return ".pdf".equals(ext(name));
+    }
+
+    public static Bitmap image(Context c, Data.Doc d, int maxPx) {
+        return d == null ? null : image(c, d.file, d.name, maxPx);
+    }
+
+    public static Bitmap image(Context c, String rel, String name, int maxPx) {
+        File f = file(c, rel);
+        if (f == null || !f.isFile()) {
+            return null;
+        }
+        if (isPdf(name)) {
+            return firstPage(f, maxPx);
+        }
+        BitmapFactory.Options probe = new BitmapFactory.Options();
+        probe.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(f.getAbsolutePath(), probe);
+        if (probe.outWidth <= 0 || probe.outHeight <= 0) {
+            return null;
+        }
+        int sample = 1;
+        while (Math.max(probe.outWidth, probe.outHeight) / sample > maxPx) {
+            sample *= 2;
+        }
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        return BitmapFactory.decodeFile(f.getAbsolutePath(), opts);
+    }
+
+    private static Bitmap firstPage(File f, int maxPx) {
+        try (android.os.ParcelFileDescriptor pfd = android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+             android.graphics.pdf.PdfRenderer r = new android.graphics.pdf.PdfRenderer(pfd)) {
+            if (r.getPageCount() < 1) {
+                return null;
+            }
+            try (android.graphics.pdf.PdfRenderer.Page page = r.openPage(0)) {
+                float scale = Math.min(1f, (float) maxPx / Math.max(page.getWidth(), page.getHeight()));
+                Bitmap bmp = Bitmap.createBitmap(Math.max(1, (int) (page.getWidth() * scale)),
+                        Math.max(1, (int) (page.getHeight() * scale)), Bitmap.Config.ARGB_8888);
+                bmp.eraseColor(0xFFFFFFFF);
+                page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+                return bmp;
+            }
+        } catch (Exception e) {
+            android.util.Log.w("FileBox", "pdf page failed", e);
+            return null;
+        }
+    }
+
+    public static Uri saveToDownloads(Context c, Data.Doc d) throws Exception {
+        File f = file(c, d);
+        if (f == null || !f.isFile()) {
+            throw new IllegalStateException("这份档案没有原文件，重新上传后才能导出");
+        }
+        if (android.os.Build.VERSION.SDK_INT < 29) {
+            throw new IllegalStateException("当前系统不支持导出到「下载」，可直接分享");
+        }
+        ContentValues cv = new ContentValues();
+        cv.put(MediaStore.Downloads.DISPLAY_NAME, d.name);
+        cv.put(MediaStore.Downloads.MIME_TYPE, mime(d.name));
+        cv.put(MediaStore.Downloads.IS_PENDING, 1);
+        ContentResolver cr = c.getContentResolver();
+        Uri target = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+        if (target == null) {
+            throw new IllegalStateException("无法写入「下载」");
+        }
+        try (InputStream in = new java.io.FileInputStream(f);
+             OutputStream out = cr.openOutputStream(target)) {
+            if (out == null) {
+                throw new IllegalStateException("无法写入「下载」");
+            }
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+        }
+        ContentValues done = new ContentValues();
+        done.put(MediaStore.Downloads.IS_PENDING, 0);
+        cr.update(target, done, null, null);
+        return target;
+    }
+
+    public static String mime(String name) {
+        String ext = ext(name);
+        if (ext.isEmpty()) {
+            return "application/octet-stream";
+        }
+        String m = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.substring(1));
+        return m == null ? "application/octet-stream" : m;
+    }
+
+    public static boolean isImage(String name) {
+        return mime(name).startsWith("image/");
+    }
+
+    public static String ext(String name) {
+        int i = name == null ? -1 : name.lastIndexOf('.');
+        return i <= 0 ? "" : name.substring(i).toLowerCase(Locale.CHINA);
+    }
+
+    private static String displayName(Context c, Uri uri) {
+        try (Cursor cur = c.getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (cur != null && cur.moveToFirst()) {
+                String n = cur.getString(0);
+                if (n != null && !n.trim().isEmpty()) {
+                    return n;
+                }
+            }
+        } catch (Exception e) {
+            android.util.Log.w("FileBox", "display name failed", e);
+        }
+        String last = uri.getLastPathSegment();
+        return last == null || last.trim().isEmpty() ? "未命名文件" : last;
+    }
+}

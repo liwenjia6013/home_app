@@ -246,6 +246,28 @@ public final class Ui {
         return iv;
     }
 
+    public static View familyAvatar(float sizeDp) {
+        String rel = Data.str("avatar", "");
+        java.io.File f = rel.isEmpty() ? null : new java.io.File(ctx.getFilesDir(), rel);
+        android.graphics.Bitmap bmp = f != null && f.isFile() ? android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath()) : null;
+        if (bmp == null) {
+            return circle(R.drawable.family, sizeDp);
+        }
+        ImageView iv = new ImageView(ctx);
+        iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        iv.setImageBitmap(bmp);
+        iv.setClipToOutline(true);
+        iv.setOutlineProvider(new android.view.ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, android.graphics.Outline outline) {
+                outline.setOval(0, 0, view.getWidth(), view.getHeight());
+            }
+        });
+        int s = dp(sizeDp);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(s, s));
+        return iv;
+    }
+
     public static TextView initials(String name, float sizeDp) {
         int[] fills = {c(R.color.tint_warm), c(R.color.tint_sage), c(R.color.tint_sand), c(R.color.tint_clay)};
         int[] inks = {BRAND, c(R.color.ok), 0xFF9A7B4F, 0xFFB07A62};

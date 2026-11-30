@@ -81,4 +81,16 @@ expect "加粗"; expect "斜体"; expect "列表"; expect "标题"; expect "附�
 tap_text "返回"; expect "家庭备忘"
 tap_text "返回"; expect "家庭档案"
 
+echo "== 成员出生日期校验：非法输入不崩溃、不离开表单"
+tap_text "成员"; tap_text "添加"
+tap_text "成员姓名"; "$ADB" shell input text "Smoke"; sleep 1
+tap_text "2017-04-12"
+"$ADB" shell input keycombination 113 29   # 全选
+"$ADB" shell input text "abcd"; sleep 1
+tap_text "保存"; sleep 1
+expect "添加成员"
+expect "出生日期"
+[ -n "$("$ADB" shell pidof "$PKG")" ] || { echo "FAIL 进程崩了"; exit 1; }
+echo "ok  非法生日被拦，进程存活"
+
 echo "ALL PASS"

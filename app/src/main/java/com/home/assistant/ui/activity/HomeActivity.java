@@ -10,6 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.home.assistant.R;
+import com.home.assistant.data.Data;
 import com.home.assistant.data.Store;
 import com.home.assistant.ui.panel.ArchivePages;
 import com.home.assistant.ui.panel.MemberPages;
@@ -26,6 +27,7 @@ import java.util.ArrayList;
 public class HomeActivity extends Activity {
     private static final String[] NAV_LABEL = {"档案", "提醒", "成员", "设置"};
     private static final String[] NAV_ICON = {"folder", "bell", "people", "settings"};
+    private static final int REQ_LOCK = 4000;
 
     private FrameLayout content;
     private FrameLayout navBar;
@@ -57,6 +59,20 @@ public class HomeActivity extends Activity {
 
         setContentView(root);
         showTab(0);
+        lockGate();
+    }
+
+    // ponytail: 只用系统 KeyguardManager，不引 androidx.biometric；没设锁屏的设备直接跳过
+    private void lockGate() {
+        if (!Data.on("fingerprint", true)) {
+            return;
+        }
+        android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        android.content.Intent i = km != null && km.isKeyguardSecure()
+                ? km.createConfirmDeviceCredentialIntent("家庭小管家", "验证指纹或锁屏密码") : null;
+        if (i != null) {
+            startActivityForResult(i, REQ_LOCK);
+        }
     }
 
     private FrameLayout buildNav() {
@@ -241,6 +257,21 @@ public class HomeActivity extends Activity {
     protected void onPause() {
         super.onPause();
         Store.save(this);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_LOCK) {
+            if (resultCode != RESULT_OK) {
+                finishAffinity();
+            }
+            return;
+        }
+        View top = content.getChildAt(content.getChildCount() - 1);
+        if (top instanceof Page) {
+            ((Page) top).onResult(requestCode, resultCode, data);
+        }
     }
 
     @Override

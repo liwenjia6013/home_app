@@ -117,6 +117,10 @@ public abstract class Page extends FrameLayout {
         build();
     }
 
+    public boolean onResult(int requestCode, int resultCode, android.content.Intent data) {
+        return false;
+    }
+
     protected abstract void build();
 
     protected void add(View v) {

@@ -1,5 +1,7 @@
 package com.home.assistant.ui.panel;
 
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
 import android.graphics.Typeface;
 import android.text.InputType;
 import android.util.TypedValue;
@@ -12,6 +14,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.home.assistant.data.Data;
+import com.home.assistant.data.Store;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.IconView;
 import com.home.assistant.ui.view.Motion;
@@ -22,9 +25,14 @@ import com.home.assistant.ui.view.Ui;
 
 import java.util.Calendar;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class ReminderPages {
+    static final String[] AHEAD = {"当天", "提前 1 天", "提前 3 天", "提前 7 天"};
+
     private ReminderPages() {
     }
 
@@ -38,10 +46,19 @@ public final class ReminderPages {
         return row;
     }
 
+    static String two(int v) {
+        return v < 10 ? "0" + v : String.valueOf(v);
+    }
+
+    static String when(int y, int m, int d, int hh, int mm) {
+        return String.format(Locale.CHINA, "%04d-%02d-%02d %s:%s", y, m, d, two(hh), two(mm));
+    }
+
     public static class Reminders extends Page {
         private int month = Data.MONTH;
         private int selectedDay = 18;
         private LinearLayout grid;
+        private TextView monthLabel;
         private final Map<Integer, LinearLayout> billRows = new HashMap<>();
 
         public Reminders(HomeActivity a) {
@@ -55,16 +72,15 @@ public final class ReminderPages {
 
             LinearLayout head = Ui.row();
             LinearLayout left = Ui.col();
-            TextView t = Ui.title("家庭提醒", 24f);
-            left.addView(t);
-            TextView sub = Ui.text("6月 · 3 个待办 · 2 个自定义提醒", 11f, Ui.INK3, false);
+            left.addView(Ui.title("家庭提醒", 24f));
+            TextView sub = Ui.text(unpaid() + " 笔待缴 · " + Data.REMINDERS.size() + " 个自定义提醒", 11f, Ui.INK3, false);
             sub.setPadding(0, Ui.dp(6), 0, 0);
             left.addView(sub);
             head.addView(left, Ui.weight(0, 1f));
 
             TextView add = Ui.headerAction("＋ 新增提醒");
             Ui.tap(add, v -> {
-                act.push(new ReminderEdit(act, null));
+                act.push(new ReminderEdit(act, null, this::reload));
             });
             head.addView(add);
 
@@ -83,12 +99,15 @@ public final class ReminderPages {
             dlp.rightMargin = Ui.dp(11);
             bell.addView(dot, dlp);
             Ui.tap(bell, v -> {
-                act.push(new Notice(act));
+                act.push(new Notice(act, this::reload));
             });
             head.addView(bell);
             add(head, 12);
 
             LinearLayout customs = Ui.card();
+            if (Data.REMINDERS.isEmpty()) {
+                customs.addView(Ui.text("还没有自定义提醒，点右上角新增", 12f, Ui.INK3, false));
+            }
             for (int i = 0; i < Data.REMINDERS.size(); i++) {
                 final Data.Reminder r = Data.REMINDERS.get(i);
                 LinearLayout row = Ui.row();
@@ -104,7 +123,7 @@ public final class ReminderPages {
                 row.addView(col, lp);
                 row.addView(Ui.icon("chev", 14, Ui.INK3));
                 Ui.tap(row, v -> {
-                    act.push(new ReminderEdit(act, r));
+                    act.push(new ReminderEdit(act, r, this::reload));
                 });
                 customs.addView(row);
                 if (i < Data.REMINDERS.size() - 1) {
@@ -115,10 +134,12 @@ public final class ReminderPages {
 
             LinearLayout cal = Ui.card();
             LinearLayout calHead = Ui.row();
-            TextView monthText = Ui.text(Data.YEAR + "年" + month + "月", 14f, Ui.INK, true);
-            calHead.addView(monthText, Ui.weight(0, 1f));
+            monthLabel = Ui.text(Data.YEAR + "年" + month + "月", 14f, Ui.INK, true);
+            calHead.addView(monthLabel, Ui.weight(0, 1f));
             IconView prev = Ui.icon("back", 16, Ui.INK2);
             IconView next = Ui.icon("chev", 16, Ui.INK2);
+            prev.setContentDescription("上一月");
+            next.setContentDescription("下一月");
             calHead.addView(prev, sizeLp(16, 12));
             calHead.addView(next, sizeLp(16, 8));
             cal.addView(calHead);
@@ -157,6 +178,16 @@ public final class ReminderPages {
             add(bills);
         }
 
+        private int unpaid() {
+            int n = 0;
+            for (Data.Bill b : Data.BILLS) {
+                if (!b.paid) {
+                    n++;
+                }
+            }
+            return n;
+        }
+
         private LinearLayout.LayoutParams sizeLp(int sizeDp, int rightMargin) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(sizeDp), Ui.dp(sizeDp));
             lp.rightMargin = Ui.dp(rightMargin);
@@ -171,7 +202,9 @@ public final class ReminderPages {
             final float dir = delta > 0 ? -1 : 1;
             grid.animate().translationX(dir * Ui.dp(60)).alpha(0f).setDuration(130).setInterpolator(Motion.EASE)
                     .withEndAction(() -> {
-                        month = month + (dir > 0 ? -1 : 1);
+                        month += delta;
+                        selectedDay = 1;
+                        monthLabel.setText(Data.YEAR + "年" + month + "月");
                         renderCalendar();
                         grid.setTranslationX(-dir * Ui.dp(60));
                         grid.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(Motion.EASE).start();
@@ -197,7 +230,7 @@ public final class ReminderPages {
                     weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
                     continue;
                 }
-                boolean isSelected = month == Data.MONTH && day == selectedDay;
+                boolean isSelected = day == selectedDay;
                 boolean hasBill = month == Data.MONTH && billOn(day);
                 if (isSelected) {
                     View circle = new View(Ui.ctx());
@@ -219,6 +252,7 @@ public final class ReminderPages {
                     dlp.bottomMargin = Ui.dp(6);
                     cell.addView(dot, dlp);
                 }
+                cell.setContentDescription(day + "日");
                 final int dayIndex = day;
                 cell.setOnClickListener(v -> {
                     selectedDay = dayIndex;
@@ -274,7 +308,8 @@ public final class ReminderPages {
             LinearLayout col = Ui.col();
             LinearLayout nameRow = Ui.row();
             nameRow.addView(Ui.text(b.name, 13f, Ui.INK, true));
-            TextView status = Ui.smallPill(b.status, b.paid ? Ui.TINT_SAGE : (b.status.equals("出账中") ? Ui.TINT_WARM : Ui.TINT_SAND),
+            final TextView status = Ui.smallPill(b.paid ? "已缴费" : b.status,
+                    b.paid ? Ui.TINT_SAGE : (b.status.equals("出账中") ? Ui.TINT_WARM : Ui.TINT_SAND),
                     b.paid ? Ui.OK : Ui.INK2);
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             slp.leftMargin = Ui.dp(8);
@@ -291,19 +326,30 @@ public final class ReminderPages {
             }
             Ui.tap(pay, v -> {
                 if (b.paid) {
-                    Overlay.toast(act, b.name + " 已完成缴费");
+                    Overlay.confirm(act, "撤销「" + b.name + "」的缴费？", "撤销后这一笔会重新记入待缴。", "撤销", true, () -> {
+                        b.paid = false;
+                        Data.log(Data.ME.name, "撤销「" + b.name + "」缴费");
+                        Store.save(act);
+                        reload();
+                    });
                     return;
                 }
                 pay.setText("处理中…");
                 pay.setEnabled(false);
                 pay.postDelayed(() -> {
                     b.paid = true;
-                    pay.setText("✓ 已缴费");
+                    b.status = "已缴费";
+                    status.setText("已缴费");
+                    status.setBackground(Ui.bg(Ui.TINT_SAGE, 8));
+                    status.setTextColor(Ui.OK);
+                    pay.setText("已缴费");
                     pay.setTextColor(Ui.OK);
                     pay.setBackground(Ui.bg(Ui.TINT_SAGE, 12));
                     pay.setEnabled(true);
-                    Overlay.toast(act, "已发起缴费");
-                }, 600L);
+                    Data.log(Data.ME.name, "标记「" + b.name + "」已缴费");
+                    Store.save(act);
+                    Overlay.toast(act, b.name + " 已记入本月缴费记录");
+                }, 500L);
             });
             row.addView(pay);
             return row;
@@ -312,33 +358,46 @@ public final class ReminderPages {
 
     public static class ReminderEdit extends Page {
         private final Data.Reminder editing;
+        private final Runnable after;
         private EditText titleInput;
         private EditText noteInput;
         private LinearLayout customBox;
         private Segment segment;
+        private TextView dateLabel;
+        private TextView clockLabel;
+        private int year = Data.YEAR;
+        private int month = 3;
+        private int day = 15;
+        private int hour = 9;
+        private int minute = 0;
 
-        public ReminderEdit(HomeActivity a, Data.Reminder editing) {
-            super(a, "自定义提醒", "保存", null);
+        public ReminderEdit(HomeActivity a, Data.Reminder editing, Runnable after) {
+            super(a, editing == null ? "新增提醒" : "编辑提醒", "保存", null);
             this.editing = editing;
+            this.after = after;
         }
 
         @Override
         protected void build() {
-            setRightAction(() -> {
-                save();
-            });
+            setRightAction(this::save);
+
+            if (editing != null) {
+                parse(editing.date, editing.time);
+            }
 
             LinearLayout card = Ui.card();
             TextView label = Ui.text("提醒事项", 10.5f, Ui.INK3, false);
             card.addView(label);
-            titleInput = inputField(editing == null ? "续宽带年费" : editing.title.replace("自定义提醒 · ", ""));
+            titleInput = inputField(editing == null ? "" : editing.title.replace("自定义提醒 · ", ""));
+            titleInput.setHint("例如：续宽带年费");
+            titleInput.setHintTextColor(Ui.INK3);
             card.addView(titleInput);
             card.addView(Ui.divider());
             TextView noteLabel = Ui.text("备注", 10.5f, Ui.INK3, false);
             noteLabel.setPadding(0, Ui.dp(12), 0, 0);
             card.addView(noteLabel);
             noteInput = new EditText(Ui.ctx());
-            noteInput.setHint("从备忘「宽带与电视账号」里复制账号，运营商客服 10010");
+            noteInput.setHint("宽带账号、客服电话这类要一起想起来的信息");
             noteInput.setHintTextColor(Ui.INK3);
             noteInput.setTextColor(Ui.INK);
             noteInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
@@ -348,42 +407,40 @@ public final class ReminderPages {
             noteInput.setMinLines(2);
             noteInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
             if (editing != null) {
-                noteInput.setText(editing.note);
+                noteInput.setText(editing.tail);
             }
             card.addView(noteInput);
-            card.addView(Ui.divider());
-            LinearLayout link = Ui.row();
-            link.setPadding(0, Ui.dp(12), 0, Ui.dp(4));
-            link.addView(Ui.icon("pin", 15, Ui.INK3));
-            TextView linkText = Ui.text("已关联笔记：宽带与电视账号", 12f, Ui.INK2, false);
-            linkText.setPadding(Ui.dp(6), 0, 0, 0);
-            link.addView(linkText);
-            Ui.tap(link, v -> {
-                Overlay.toast(act, "打开笔记选择列表");
-            });
-            card.addView(link);
             add(card, 4);
 
             add(Ui.section("提醒时间", null), 8);
             LinearLayout time = Ui.card();
             LinearLayout timeRow = Ui.row();
             timeRow.addView(Ui.text("日期", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
-            TextView date = Ui.text(editing == null ? "2026年3月15日" : editing.date, 13.5f, Ui.INK, true);
-            timeRow.addView(date);
-            timeRow.addView(Ui.icon("chevDown", 14, Ui.INK3));
+            dateLabel = Ui.text(year + "年" + month + "月" + day + "日", 13.5f, Ui.INK, true);
+            timeRow.addView(dateLabel);
+            timeRow.addView(Ui.icon("chev", 14, Ui.INK3));
             Ui.tap(timeRow, v -> {
-                Overlay.toast(act, "滚轮日期选择器（演示）");
+                new DatePickerDialog(act, (picker, y, m, d) -> {
+                    year = y;
+                    month = m + 1;
+                    day = d;
+                    dateLabel.setText(year + "年" + month + "月" + day + "日");
+                }, year, month - 1, day).show();
             });
             time.addView(timeRow);
             time.addView(Ui.divider());
             LinearLayout clockRow = Ui.row();
             clockRow.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
             clockRow.addView(Ui.text("时间", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
-            TextView clock = Ui.text(editing == null ? "09:00" : editing.time, 13.5f, Ui.INK, true);
-            clockRow.addView(clock);
-            clockRow.addView(Ui.icon("chevDown", 14, Ui.INK3));
+            clockLabel = Ui.text(two(hour) + ":" + two(minute), 13.5f, Ui.INK, true);
+            clockRow.addView(clockLabel);
+            clockRow.addView(Ui.icon("chev", 14, Ui.INK3));
             Ui.tap(clockRow, v -> {
-                Overlay.toast(act, "滚轮时间选择器（演示）");
+                new TimePickerDialog(act, (picker, h, m) -> {
+                    hour = h;
+                    minute = m;
+                    clockLabel.setText(two(hour) + ":" + two(minute));
+                }, hour, minute, true).show();
             });
             time.addView(clockRow);
             add(time);
@@ -400,10 +457,48 @@ public final class ReminderPages {
 
             add(Ui.section("提醒设置", null), 8);
             LinearLayout switches = Ui.card();
-            switches.addView(switchRow("提前 3 天再次提醒", true, null));
-            switches.addView(Ui.divider());
-            switches.addView(switchRow("同时推送给全家人", true, null));
+            switches.addView(switchRow("同时推送给全家人", Data.on("pushFamily", true), on -> {
+                Data.set("pushFamily", on);
+                Store.save(act);
+            }));
             add(switches);
+
+            TextView tip = Ui.text("提醒时间按本机时间生效，提前天数在「提醒设置」里统一调整。", 10.5f, Ui.INK3, false);
+            tip.setLineSpacing(Ui.dp(3), 1f);
+            add(tip, 12);
+
+            if (editing != null) {
+                TextView del = Ui.ghost("删除这条提醒");
+                del.setTextColor(Ui.DANGER);
+                del.setGravity(Gravity.CENTER);
+                Ui.tap(del, v -> {
+                    Overlay.confirm(act, "删除「" + editing.title + "」？", "删掉后不会再提醒。", "删除", true, () -> {
+                        Data.REMINDERS.remove(editing);
+                        Data.log(Data.ME.name, "删除提醒「" + editing.title.replace("自定义提醒 · ", "") + "」");
+                        Store.save(act);
+                        if (after != null) {
+                            after.run();
+                        }
+                        act.pop();
+                        Overlay.toast(act, "提醒已删除");
+                    });
+                });
+                add(del, 12);
+            }
+        }
+
+        private void parse(String date, String time) {
+            Matcher dm = Pattern.compile("(?:(\\d{4})年)?(\\d{1,2})月(\\d{1,2})日").matcher(date == null ? "" : date);
+            if (dm.find()) {
+                year = dm.group(1) == null ? Data.YEAR : Integer.parseInt(dm.group(1));
+                month = Integer.parseInt(dm.group(2));
+                day = Integer.parseInt(dm.group(3));
+            }
+            Matcher tm = Pattern.compile("(\\d{1,2}):(\\d{2})").matcher(time == null ? "" : time);
+            if (tm.find()) {
+                hour = Integer.parseInt(tm.group(1));
+                minute = Integer.parseInt(tm.group(2));
+            }
         }
 
         private EditText inputField(String value) {
@@ -438,49 +533,85 @@ public final class ReminderPages {
                 return;
             }
             String[] repeats = {"不重复", "每年", "每月", "自定义"};
-            String when = "2026年3月15日 09:00";
+            String when = when(year, month, day, hour, minute);
+            String date = year + "年" + month + "月" + day + "日";
+            String clock = two(hour) + ":" + two(minute);
+            String tail = noteInput.getText().toString().trim();
+            String note = when + " · " + repeats[segment.selected()] + " · " + (Data.on("pushFamily", true) ? "推送给全家人" : "只提醒我") + (tail.isEmpty() ? "" : " · " + tail);
             if (editing == null) {
-                Data.REMINDERS.add(0, new Data.Reminder("自定义提醒 · " + text, noteInput.getText().toString().trim() + " · " + repeats[segment.selected()] + " · 推送给全家人", when, repeats[segment.selected()], segment.selected()));
+                Data.Reminder r = new Data.Reminder("自定义提醒 · " + text, note, when, repeats[segment.selected()], segment.selected());
+                r.date = date;
+                r.time = clock;
+                r.tail = tail;
+                Data.REMINDERS.add(0, r);
             } else {
                 editing.title = "自定义提醒 · " + text;
-                editing.note = noteInput.getText().toString().trim() + " · " + repeats[segment.selected()] + " · 推送给全家人";
+                editing.note = note;
+                editing.tail = tail;
+                editing.when = when;
+                editing.date = date;
+                editing.time = clock;
                 editing.repeat = repeats[segment.selected()];
                 editing.repeatIndex = segment.selected();
             }
+            Data.log(Data.ME.name, (editing == null ? "新增" : "修改") + "提醒「" + text + "」");
+            Store.save(act);
+            if (after != null) {
+                after.run();
+            }
             act.pop();
-            Overlay.toast(act, "提醒已保存");
+            Overlay.toast(act, "提醒已保存 · " + date + " " + clock);
         }
     }
 
     public static class Notice extends Page {
-        private static final String[] AHEAD = {"当天", "提前 1 天", "提前 3 天", "提前 7 天"};
+        private final Runnable after;
 
-        public Notice(HomeActivity a) {
+        public Notice(HomeActivity a, Runnable after) {
             super(a, "提醒设置", null, null);
+            this.after = after;
         }
 
         @Override
         protected void build() {
             add(Ui.section("提前提醒", null), 2);
-            Segment seg = new Segment(Ui.ctx(), AHEAD, 2);
+            Segment seg = new Segment(Ui.ctx(), AHEAD, Data.num("ahead", 2));
             add(seg, 2);
             seg.onSelect(index -> {
+                Data.set("ahead", index);
+                Store.save(act);
                 Overlay.toast(act, "默认" + AHEAD[index] + "提醒");
+                if (after != null) {
+                    after.run();
+                }
             });
 
             add(Ui.section("推送方式", null), 10);
             LinearLayout push = Ui.card();
-            push.addView(switchRow("微信通知", true, null));
+            push.addView(switchRow("微信通知", Data.on("pushWechat", true), on -> {
+                Data.set("pushWechat", on);
+                Store.save(act);
+            }));
             push.addView(Ui.divider());
-            push.addView(switchRow("短信提醒", false, null));
+            push.addView(switchRow("短信提醒", Data.on("pushSms", false), on -> {
+                Data.set("pushSms", on);
+                Store.save(act);
+            }));
             push.addView(Ui.divider());
-            push.addView(switchRow("同时推送给全家人", true, null));
+            push.addView(switchRow("同时推送给全家人", Data.on("pushFamily", true), on -> {
+                Data.set("pushFamily", on);
+                Store.save(act);
+            }));
             add(push);
 
             add(Ui.section("按账单设置", null), 10);
-            LinearLayout per = Ui.card();
-            per.addView(switchRow("按账单单独设置", false, null));
-            TextView hint = Ui.text("开启后每笔账单可单独设提前天数与推送范围。", 11f, Ui.INK3, false);
+            final LinearLayout per = Ui.card();
+            per.addView(switchRow("按账单单独设置", Data.on("perBill", false), on -> {
+                Data.set("perBill", on);
+                Store.save(act);
+                reload();
+            }));
+            TextView hint = Ui.text(Data.on("perBill", false) ? "已开启：每笔账单可在到期列表里点「去缴费」时单独调整。" : "开启后每笔账单可单独设提前天数与推送范围。", 11f, Ui.INK3, false);
             hint.setLineSpacing(Ui.dp(4), 1f);
             hint.setPadding(0, Ui.dp(8), 0, 0);
             per.addView(hint);

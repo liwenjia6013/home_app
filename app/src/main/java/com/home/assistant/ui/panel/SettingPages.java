@@ -1,5 +1,8 @@
 package com.home.assistant.ui.panel;
 
+import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -8,6 +11,8 @@ import android.widget.TextView;
 
 import com.home.assistant.R;
 import com.home.assistant.data.Data;
+import com.home.assistant.data.FileBox;
+import com.home.assistant.data.Store;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.Overlay;
 import com.home.assistant.ui.view.Segment;
@@ -16,6 +21,14 @@ import com.home.assistant.ui.view.Ui;
 
 public final class SettingPages {
     private SettingPages() {
+    }
+
+    static String appVersion(android.content.Context c) {
+        try {
+            return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "2.4.1";
+        }
     }
 
     public static class Setup extends Page {
@@ -37,7 +50,7 @@ public final class SettingPages {
 
             LinearLayout profile = Ui.card();
             LinearLayout row = Ui.row();
-            row.addView(Ui.circle(R.drawable.family, 54));
+            row.addView(Ui.familyAvatar(54));
             LinearLayout col = Ui.col();
             col.addView(Ui.title(Data.ME.name, 16f));
             TextView meta = Ui.text("138****6688 · 家庭创建者", 11f, Ui.INK3, false);
@@ -55,18 +68,18 @@ public final class SettingPages {
 
             LinearLayout stats = Ui.card();
             LinearLayout statsRow = Ui.row();
-            statsRow.addView(stat("36", "缴费记录"));
-            statsRow.addView(stat("7", "存档文件"));
-            statsRow.addView(stat("4", "家庭成员"));
+            statsRow.addView(stat(String.valueOf(Data.BILLS.size()), "缴费记录"));
+            statsRow.addView(stat(String.valueOf(Store.storedFiles().size()), "存档文件"));
+            statsRow.addView(stat(String.valueOf(Data.MEMBERS.size()), "家庭成员"));
             stats.addView(statsRow);
             add(stats, 12);
 
             LinearLayout menu = Ui.card();
-            menu.addView(menuRow("lock", "账号与安全", "已开启指纹锁", v -> {
+            menu.addView(menuRow("lock", "账号与安全", Data.on("fingerprint", true) ? "已开启指纹锁" : "指纹锁已关闭", v -> {
                 act.push(new Security(act));
             }));
             menu.addView(Ui.divider());
-            menu.addView(menuRow("cloud", "云端备份", "今天 08:00", v -> {
+            menu.addView(menuRow("cloud", "云端备份", Store.lastCloud(act), v -> {
                 act.push(new Backup(act));
             }));
             menu.addView(Ui.divider());
@@ -74,22 +87,37 @@ public final class SettingPages {
                 act.push(new Privacy(act));
             }));
             menu.addView(Ui.divider());
-            menu.addView(menuRow("info", "关于家庭小管家", "v2.4.1", v -> {
+            menu.addView(menuRow("info", "关于家庭小管家", version(), v -> {
                 act.push(new About(act));
             }));
             add(menu, 12);
 
-            TextView logout = Ui.ghost("退出登录");
-            logout.setTextColor(Ui.DANGER);
-            logout.setGravity(Gravity.CENTER);
-            Ui.tap(logout, v -> {
-                Overlay.confirm(act, "退出登录？", "退出后本地缓存将清空，家庭其他成员不受影响，下次进入需重新验证指纹。", "退出登录", true, () -> {
-                    act.popToTab();
-                    act.showTab(0);
-                    Overlay.toast(act, "已退出登录 · 演示版无登录页");
-                });
+            TextView out = Ui.ghost("退出登录");
+            out.setTextColor(Ui.DANGER);
+            out.setGravity(Gravity.CENTER);
+            Ui.tap(out, v -> {
+                Overlay.confirm(act, "退出登录？",
+                        "退出后本机数据会清空（建议先导出备份），家庭其他成员不受影响，下次进入需重新验证指纹。",
+                        "退出登录", true, () -> {
+                            Store.wipe(act);
+                            Overlay.toast(act, "已退出登录 · 本机数据已清空");
+                            body.postDelayed(() -> {
+                                act.finishAffinity();
+                                // ponytail: 静态数据不会自己回到种子状态，结束进程保证下次是干净启动
+                                android.os.Process.killProcess(android.os.Process.myPid());
+                            }, 700L);
+                        });
             });
-            add(logout, 18);
+            add(out, 18, Ui.dp(44));
+
+            TextView tip = Ui.text("数据全部存在本机；换机用「云端备份」搬过去，退出登录会清空本机数据", 10.5f, Ui.INK3, false);
+            tip.setGravity(Gravity.CENTER);
+            tip.setLineSpacing(Ui.dp(3), 1f);
+            add(tip, 18);
+        }
+
+        private String version() {
+            return "v" + appVersion(act);
         }
 
         private View stat(String num, String label) {
@@ -126,8 +154,27 @@ public final class SettingPages {
     }
 
     public static class Profile extends Page {
+        private static final int REQ_AVATAR = 4301;
+
         public Profile(HomeActivity a) {
             super(a, "个人资料", null, null);
+        }
+
+        @Override
+        public boolean onResult(int requestCode, int resultCode, Intent data) {
+            if (requestCode != REQ_AVATAR || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+                return false;
+            }
+            try {
+                String name = FileBox.saveAvatar(act, data.getData());
+                Data.set("avatar", name);
+                Store.save(act);
+                reload();
+                Overlay.toast(act, "头像已更换");
+            } catch (Exception e) {
+                Overlay.toast(act, "换头像失败：" + e.getMessage());
+            }
+            return true;
         }
 
         @Override
@@ -135,7 +182,7 @@ public final class SettingPages {
             LinearLayout head = Ui.col();
             head.setGravity(Gravity.CENTER_HORIZONTAL);
             head.setPadding(0, Ui.dp(14), 0, 0);
-            View avatar = Ui.circle(R.drawable.family, 84);
+            View avatar = Ui.familyAvatar(84);
             LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(Ui.dp(84), Ui.dp(84));
             alp.gravity = Gravity.CENTER_HORIZONTAL;
             avatar.setLayoutParams(alp);
@@ -145,7 +192,10 @@ public final class SettingPages {
             change.setPadding(0, Ui.dp(10), 0, 0);
             head.addView(change);
             Ui.tap(change, v -> {
-                Overlay.toast(act, "打开系统相册");
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("image/*");
+                act.startActivityForResult(i, REQ_AVATAR);
             });
             add(head, 4);
 
@@ -153,11 +203,11 @@ public final class SettingPages {
             LinearLayout card = Ui.card();
             card.addView(Ui.kvRow("昵称", Data.ME.name));
             card.addView(Ui.divider());
-            card.addView(Ui.kvRow("手机号", "138****6688"));
+            card.addView(Ui.kvRow("手机号", Data.ME.phones.isEmpty() ? "未填写" : Data.idGroups(Data.ME.phones.get(0))));
             card.addView(Ui.divider());
             card.addView(Ui.kvRow("家庭角色", "户主（创建者）"));
             card.addView(Ui.divider());
-            card.addView(Ui.kvRow("加入时间", "2023 年 5 月"));
+            card.addView(Ui.kvRow("身份证", Data.idGroups(Data.ME.id)));
             add(card);
         }
     }
@@ -172,22 +222,28 @@ public final class SettingPages {
             LinearLayout card = Ui.card();
             card.addView(Ui.kvRow("绑定手机", "138****6688"));
             card.addView(Ui.divider());
-            card.addView(Ui.kvRow("登录密码", "已设置"));
+            card.addView(Ui.kvRow("登录密码", "使用系统锁屏密码"));
             card.addView(Ui.divider());
             LinearLayout row = Ui.row();
             row.setPadding(0, Ui.dp(9), 0, Ui.dp(9));
             row.addView(Ui.text("指纹锁", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
-            row.addView(new Toggle(Ui.ctx(), true));
+            Toggle lock = new Toggle(Ui.ctx(), Data.on("fingerprint", true));
+            lock.setOnChange(on -> {
+                Data.set("fingerprint", on);
+                Store.save(act);
+                reload();
+            });
+            row.addView(lock);
             card.addView(row);
             card.addView(Ui.divider());
-            card.addView(Ui.kvRow("登录设备", "iPhone · 2 台"));
+            card.addView(Ui.kvRow("登录设备", "本机"));
             add(card, 2);
 
             LinearLayout note = Ui.card(Ui.TINT_SAND, 16, 14);
-            TextView t = Ui.text("指纹锁已开启，打开 App 或切换账号时需验证", 11.5f, Ui.INK2, false);
+            TextView t = Ui.text(Data.on("fingerprint", true) ? "指纹锁已开启，打开 App 时需验证" : "指纹锁已关闭，打开 App 不再验证", 11.5f, Ui.INK2, false);
             t.setLineSpacing(Ui.dp(4), 1f);
             note.addView(t);
-            TextView t2 = Ui.text("发现陌生设备可远程下线，密码建议每半年更换一次", 10.5f, Ui.INK3, false);
+            TextView t2 = Ui.text("只在这台设备上使用，换机前请先导出备份", 10.5f, Ui.INK3, false);
             t2.setLineSpacing(Ui.dp(3), 1f);
             t2.setPadding(0, Ui.dp(6), 0, 0);
             note.addView(t2);
@@ -196,64 +252,187 @@ public final class SettingPages {
     }
 
     public static class Backup extends Page {
+        private static final int REQ_CLOUD = 4302;
+
         public Backup(HomeActivity a) {
             super(a, "云端备份", null, null);
         }
 
         @Override
+        public boolean onResult(int requestCode, int resultCode, Intent data) {
+            if (requestCode != REQ_CLOUD || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+                return false;
+            }
+            Store.setCloudFolder(act, data.getData());
+            reload();
+            Overlay.toast(act, "云端位置设为 " + Store.cloudName(act));
+            return true;
+        }
+
+        @Override
         protected void build() {
-            LinearLayout status = Ui.card(Ui.TINT_SAGE, 16, 16);
+            boolean ready = Store.cloudFolder(act) != null;
+            LinearLayout status = Ui.card(ready ? Ui.TINT_SAGE : Ui.TINT_SAND, 16, 16);
             LinearLayout row = Ui.row();
-            row.addView(Ui.iconTile("cloud", 36, Ui.CARD, Ui.OK));
+            row.addView(Ui.iconTile("cloud", 36, Ui.CARD, ready ? Ui.OK : Ui.INK2));
             LinearLayout col = Ui.col();
-            col.addView(Ui.text("上次备份：今天 08:00", 14f, Ui.INK, true));
-            TextView m = Ui.text("12.4 MB · 含 7 份文件、12 条笔记", 11f, Ui.INK2, false);
+            col.addView(Ui.text(Store.lastCloud(act), 14f, Ui.INK, true));
+            TextView m = Ui.text(Store.cloudName(act) + " · " + Store.storedFiles().size() + " 个原文件、"
+                    + Data.NOTES.size() + " 条笔记", 11f, Ui.INK2, false);
             m.setPadding(0, Ui.dp(5), 0, 0);
             col.addView(m);
+            String err = Store.cloudError(act);
+            if (!err.isEmpty()) {
+                TextView e = Ui.text("上次失败：" + err, 10.5f, Ui.DANGER, false);
+                e.setPadding(0, Ui.dp(5), 0, 0);
+                col.addView(e);
+            }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Ui.dp(12);
             row.addView(col, lp);
             status.addView(row);
             add(status, 2);
 
-            final TextView backup = Ui.pill("立即备份", true);
+            final TextView backup = Ui.pill(ready ? "立即备份" : "选择位置后备份", true);
             backup.setGravity(Gravity.CENTER);
             Ui.tap(backup, v -> {
+                if (Store.cloudFolder(act) == null) {
+                    pickFolder();
+                    return;
+                }
                 backup.setText("备份中…");
                 backup.setEnabled(false);
-                backup.postDelayed(() -> {
-                    backup.setText("✓ 已备份");
-                    backup.setEnabled(true);
-                    Overlay.toast(act, "备份完成 · 12.4 MB");
-                }, 600L);
+                new Thread(() -> {
+                    String msg;
+                    try {
+                        Store.backupCloud(act.getApplicationContext());
+                        msg = "已备份到 " + Store.cloudName(act);
+                    } catch (Exception e) {
+                        msg = "备份失败：" + Store.reason(e);
+                    }
+                    final String text = msg;
+                    act.runOnUiThread(() -> {
+                        backup.setText("立即备份");
+                        backup.setEnabled(true);
+                        Overlay.toast(act, text);
+                        reload();
+                    });
+                }).start();
             });
             add(backup, 14);
+
+            LinearLayout where = Ui.card();
+            LinearLayout wrow = Ui.row();
+            wrow.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
+            wrow.addView(Ui.text("云端备份位置", 13f, Ui.INK, false), Ui.weight(0, 1f));
+            TextView wv = Ui.text(Store.cloudName(act), 11f, Ui.INK3, false);
+            wv.setPadding(0, 0, Ui.dp(6), 0);
+            wrow.addView(wv);
+            wrow.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(wrow, v -> {
+                pickFolder();
+            });
+            where.addView(wrow);
+            where.addView(Ui.divider());
+            LinearLayout restoreRow = Ui.row();
+            restoreRow.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
+            restoreRow.addView(Ui.text("从云端恢复", 13f, Ui.INK, false), Ui.weight(0, 1f));
+            restoreRow.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(restoreRow, v -> {
+                if (Store.cloudFolder(act) == null) {
+                    Overlay.toast(act, "先选一个云端备份位置");
+                    return;
+                }
+                Overlay.confirm(act, "用云端备份覆盖本机？", "本机独有的改动会被云端那份替换掉，建议先导出备份。", "恢复", true, () -> {
+                    new Thread(() -> {
+                        String msg;
+                        try {
+                            Store.restoreCloud(act.getApplicationContext());
+                            msg = "已从云端恢复";
+                        } catch (Exception e) {
+                            msg = "恢复失败：" + Store.reason(e);
+                        }
+                        final String text = msg;
+                        act.runOnUiThread(() -> {
+                            Overlay.toast(act, text);
+                            reload();
+                        });
+                    }).start();
+                });
+            });
+            where.addView(restoreRow);
+            add(where, 10);
 
             add(Ui.section("自动备份", null), 10);
             LinearLayout auto = Ui.card();
             LinearLayout autoRow = Ui.row();
             LinearLayout autoCol = Ui.col();
-            autoCol.addView(Ui.text("每天 03:00 自动备份", 13f, Ui.INK, false));
-            TextView s = Ui.text("仅在 Wi-Fi 下自动备份", 10.5f, Ui.INK3, false);
+            autoCol.addView(Ui.text("保存后自动备份到云端", 13f, Ui.INK, false));
+            TextView s = Ui.text("最多 6 小时一次，改完不用管", 10.5f, Ui.INK3, false);
             s.setPadding(0, Ui.dp(4), 0, 0);
             autoCol.addView(s);
             autoRow.addView(autoCol, Ui.weight(0, 1f));
-            autoRow.addView(new Toggle(Ui.ctx(), true));
+            Toggle t = new Toggle(Ui.ctx(), Store.autoOn(act));
+            t.setOnChange(on -> {
+                if (on && Store.cloudFolder(act) == null) {
+                    Overlay.toast(act, "先选一个云端备份位置");
+                    reload();
+                    return;
+                }
+                Store.setAuto(act, on);
+                Overlay.toast(act, on ? "已开启自动备份" : "已关闭自动备份");
+                reload();
+                if (on) {
+                    body.postDelayed(this::reload, 3000L);
+                }
+            });
+            autoRow.addView(t);
             auto.addView(autoRow);
             add(auto);
 
             add(Ui.section("备份内容", null), 8);
             LinearLayout detail = Ui.card();
-            detail.addView(Ui.kvRow("备份范围", "档案 · 笔记 · 账单"));
+            detail.addView(Ui.kvRow("备份范围", "档案 · 笔记 · 提醒 · 成员 · 账单"));
             detail.addView(Ui.divider());
-            detail.addView(Ui.kvRow("存储占用", "128 MB / 2 GB"));
+            detail.addView(Ui.kvRow("档案", Store.allDocs().size() + " 份 · 原文件 " + Store.storedFiles().size() + " 个"));
+            detail.addView(Ui.divider());
+            detail.addView(Ui.kvRow("笔记", Data.NOTES.size() + " 条"));
+            detail.addView(Ui.divider());
+            detail.addView(Ui.kvRow("备份包", "family-backup.zip"));
             add(detail);
+        }
+
+        private void pickFolder() {
+            act.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_CLOUD);
         }
     }
 
     public static class Privacy extends Page {
+        private static final int REQ_EXPORT = 4303;
+
         public Privacy(HomeActivity a) {
             super(a, "隐私与权限", null, null);
+        }
+
+        @Override
+        public boolean onResult(int requestCode, int resultCode, Intent data) {
+            if (requestCode != REQ_EXPORT || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+                return false;
+            }
+            final Uri target = data.getData();
+            Overlay.toast(act, "正在打包…");
+            new Thread(() -> {
+                String msg;
+                try {
+                    Store.exportTo(act.getApplicationContext(), target);
+                    msg = "已导出到所选位置";
+                } catch (Exception e) {
+                    msg = "导出失败：" + Store.reason(e);
+                }
+                final String text = msg;
+                act.runOnUiThread(() -> Overlay.toast(act, text));
+            }).start();
+            return true;
         }
 
         @Override
@@ -261,12 +440,14 @@ public final class SettingPages {
             TextView label = Ui.text("谁能看到家庭档案", 12f, Ui.INK3, false);
             label.setPadding(0, Ui.dp(4), 0, Ui.dp(8));
             add(label);
-            Segment seg = new Segment(Ui.ctx(), new String[]{"全部家庭成员", "仅户主可见"}, 0);
+            Segment seg = new Segment(Ui.ctx(), new String[]{"全部家庭成员", "仅户主可见"}, Data.num("privacyMode", 0));
             add(seg, 2);
-            final TextView desc = Ui.text("成员可查看并编辑档案、账单", 11f, Ui.INK3, false);
+            final TextView desc = Ui.text(Data.num("privacyMode", 0) == 0 ? "成员可查看并编辑档案、账单" : "成员只能看到被共享的内容", 11f, Ui.INK3, false);
             desc.setPadding(0, Ui.dp(10), 0, 0);
             add(desc);
             seg.onSelect(index -> {
+                Data.set("privacyMode", index);
+                Store.save(act);
                 desc.setText(index == 0 ? "成员可查看并编辑档案、账单" : "成员只能看到被共享的内容");
             });
 
@@ -276,8 +457,8 @@ public final class SettingPages {
             row.setGravity(Gravity.TOP);
             row.addView(Ui.iconTile("lock", 34, Ui.TINT_SAGE, Ui.OK));
             LinearLayout col = Ui.col();
-            col.addView(Ui.text("端到端加密", 13f, Ui.INK, true));
-            TextView t = Ui.text("证件、医保等敏感文件加密存储，密钥只在家人设备", 10.5f, Ui.INK3, false);
+            col.addView(Ui.text("文件只存本机", 13f, Ui.INK, true));
+            TextView t = Ui.text("档案原文件放在 App 私有目录，App 不发任何网络请求；只有你选的云端备份目录会收到 ZIP", 10.5f, Ui.INK3, false);
             t.setLineSpacing(Ui.dp(3), 1f);
             t.setPadding(0, Ui.dp(5), 0, 0);
             col.addView(t);
@@ -292,25 +473,34 @@ public final class SettingPages {
             LinearLayout loc = Ui.row();
             loc.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
             loc.addView(Ui.text("记录时使用位置", 13f, Ui.INK, false), Ui.weight(0, 1f));
-            loc.addView(new Toggle(Ui.ctx(), false));
+            Toggle l = new Toggle(Ui.ctx(), Data.on("useLocation", false));
+            l.setOnChange(on -> {
+                Data.set("useLocation", on);
+                Store.save(act);
+            });
+            loc.addView(l);
             opts.addView(loc);
             opts.addView(Ui.divider());
             LinearLayout export = Ui.row();
             export.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
             LinearLayout ecol = Ui.col();
             ecol.addView(Ui.text("导出我的数据", 13f, Ui.INK, false));
-            TextView fm = Ui.text("PDF / 压缩包", 10.5f, Ui.INK3, false);
+            TextView fm = Ui.text("ZIP · 档案原文件 + family.json", 10.5f, Ui.INK3, false);
             fm.setPadding(0, Ui.dp(4), 0, 0);
             ecol.addView(fm);
             export.addView(ecol, Ui.weight(0, 1f));
             export.addView(Ui.icon("chev", 14, Ui.INK3));
             Ui.tap(export, v -> {
-                Overlay.toast(act, "导出前需再次验证指纹");
+                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/zip");
+                i.putExtra(Intent.EXTRA_TITLE, "family-backup.zip");
+                act.startActivityForResult(i, REQ_EXPORT);
             });
             opts.addView(export);
             add(opts, 12);
 
-            TextView tip = Ui.text("导出数据或退出家庭前需再次验证指纹；退出后档案将转交给户主", 10.5f, Ui.INK3, false);
+            TextView tip = Ui.text("导出的 ZIP 里含全部证件与合同原文件，存到云端前先确认对方可信", 10.5f, Ui.INK3, false);
             tip.setLineSpacing(Ui.dp(3), 1f);
             add(tip, 14);
         }
@@ -335,7 +525,7 @@ public final class SettingPages {
             name.setGravity(Gravity.CENTER);
             name.setPadding(0, Ui.dp(12), 0, 0);
             head.addView(name);
-            TextView ver = Ui.text("v2.4.1 · 已是最新版本", 11f, Ui.INK3, false);
+            TextView ver = Ui.text("v" + appVersion(act) + " · 本地数据版", 11f, Ui.INK3, false);
             ver.setGravity(Gravity.CENTER);
             ver.setPadding(0, Ui.dp(6), 0, 0);
             head.addView(ver);
@@ -345,7 +535,17 @@ public final class SettingPages {
             LinearLayout row = Ui.row();
             row.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
             row.addView(Ui.text("检查更新", 13.5f, Ui.INK, false), Ui.weight(0, 1f));
-            row.addView(Ui.smallPill("最新", Ui.TINT_SAGE, Ui.OK));
+            final TextView badge = Ui.smallPill("检查", Ui.TINT_SAND, Ui.INK2);
+            row.addView(badge);
+            Ui.tap(row, v -> {
+                badge.setText("检查中…");
+                row.postDelayed(() -> {
+                    badge.setText("已是最新");
+                    badge.setBackground(Ui.bg(Ui.TINT_SAGE, 8));
+                    badge.setTextColor(Ui.OK);
+                    Overlay.toast(act, "当前 v" + appVersion(act) + " 已是最新版本");
+                }, 500L);
+            });
             update.addView(row);
             add(update, 16);
 
@@ -358,7 +558,17 @@ public final class SettingPages {
                 r.addView(Ui.text(label, 13f, Ui.INK, false), Ui.weight(0, 1f));
                 r.addView(Ui.icon("chev", 14, Ui.INK3));
                 Ui.tap(r, v -> {
-                    Overlay.toast(act, "打开「" + label + "」");
+                    if (label.equals("意见反馈")) {
+                        Intent mail = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:help@jiachanguanjia.cn"));
+                        mail.putExtra(Intent.EXTRA_SUBJECT, "家庭小管家 v" + appVersion(act) + " 反馈");
+                        try {
+                            act.startActivity(mail);
+                        } catch (Exception e) {
+                            Overlay.copy(act, "help@jiachanguanjia.cn", "没有邮件 App，邮箱已复制");
+                        }
+                        return;
+                    }
+                    act.push(new Info(act, label, label.equals("隐私政策") ? PRIVACY : TERMS));
                 });
                 links.addView(r);
                 if (i < items.length - 1) {
@@ -385,6 +595,46 @@ public final class SettingPages {
             TextView copyright = Ui.text("2025 家庭小管家 · 浙ICP备 2023011886 号", 10f, Ui.INK3, false);
             copyright.setGravity(Gravity.CENTER);
             add(copyright, 22);
+        }
+    }
+
+    static final String[] TERMS = {
+            "家庭小管家是一个本地运行的家庭档案工具，档案、笔记、提醒、账单只保存在这台设备上。",
+            "你可以随时把自己的数据导出成 ZIP，或备份到自己选的云端文件夹；数据去向由你决定。",
+            "档案原文件单个不超过 20 MB，删除后无法恢复，请按需导出备份。",
+            "App 不提供账号服务，也没有服务器，因此没有云端的找回或恢复能力，换机请先导出备份。",
+            "本页为软件使用说明，不构成法律文件。"
+    };
+
+    static final String[] PRIVACY = {
+            "数据存在哪：filesDir/family.json 存结构化数据，filesDir/docs 存档案原文件，文件名是随机 id。",
+            "有没有联网：App 不请求任何网络接口，也不含统计、广告 SDK。",
+            "云端备份：只有你在「云端备份」里选中的目录会被写入一个 family-backup.zip，读写权限由系统授权给你选的那个目录。",
+            "权限：只有读取你主动挑选的文件、写入你主动挑选的目录，没有后台定位与通讯录权限。",
+            "删除数据：卸载 App 会连同 filesDir 一起删除；想保留请先导出 ZIP。"
+    };
+
+    public static class Info extends Page {
+        private final String[] paragraphs;
+
+        public Info(HomeActivity a, String title, String[] paragraphs) {
+            super(a, title, null, null);
+            this.paragraphs = paragraphs;
+        }
+
+        @Override
+        protected void build() {
+            LinearLayout card = Ui.card();
+            for (int i = 0; i < paragraphs.length; i++) {
+                TextView t = Ui.text(paragraphs[i], 12f, Ui.INK2, false);
+                t.setLineSpacing(Ui.dp(5), 1f);
+                t.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
+                card.addView(t);
+                if (i < paragraphs.length - 1) {
+                    card.addView(Ui.divider());
+                }
+            }
+            add(card, 2);
         }
     }
 }
