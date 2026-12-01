@@ -83,6 +83,36 @@ public final class Notify {
         return false;
     }
 
+    /**
+     * 首装 / 首次有东西要排期时主动问一次通知权限（需求 §5：首次启动 API 33+ 在首次排期时弹系统弹窗）。
+     * 只主动问一次：已授予、已经问过（含拒绝）、或当前没有任何会触发的提醒，都不再打扰。
+     * 拒绝后不影响使用，重开入口仍在设置页「提醒通知」与提醒页横条（走 {@link #ask}）。
+     */
+    public static void askOnFirstRun(Activity a) {
+        if (Build.VERSION.SDK_INT < 33 || allowed(a)) {
+            return;
+        }
+        if (prefs(a).getBoolean(KEY_ASKED, false)) {
+            return;
+        }
+        if (!hasPending()) {
+            return;
+        }
+        prefs(a).edit().putBoolean(KEY_ASKED, true).apply();
+        a.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+    }
+
+    /** 是否还有会触发的提醒（不重复且已过期的不算），首次启动据此决定要不要弹权限框。 */
+    public static boolean hasPending() {
+        long now = System.currentTimeMillis();
+        for (Data.Reminder r : Data.REMINDERS) {
+            if (nextAt(r, now) > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** 跳系统的本 App 通知设置；个别定制系统没有这一页时退到应用详情。 */
     public static void openSettings(Context c) {
         if (!(c instanceof Activity)) {

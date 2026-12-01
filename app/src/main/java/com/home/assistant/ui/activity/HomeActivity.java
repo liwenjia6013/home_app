@@ -44,6 +44,8 @@ public class HomeActivity extends Activity {
     // 验证界面正在前台时不要再发一次，否则从验证页回来会自我循环。
     private boolean gatePending = false;
     private boolean firstResume = true;
+    // 通知权限的「主动问一次」每个进程只检查一次，避免冒烟/切页过程中突然弹系统框
+    private boolean notifyAskChecked = false;
     // 记录上一次看到的通知可用状态，只在真的变了才刷新当前页（避免每次回前台都重建列表）。
     private boolean notifyAllowed;
 
@@ -275,6 +277,7 @@ public class HomeActivity extends Activity {
         // 首次启动由 onCreate 里的 lockGate() 负责，这里跳过，避免一进来就弹两次。
         if (firstResume) {
             firstResume = false;
+            askNotifyOnce();
             return;
         }
         boolean now = Notify.allowed(this);
@@ -289,7 +292,18 @@ public class HomeActivity extends Activity {
         }
         if (!unlocked && Data.on("fingerprint", true)) {
             lockGate();
+            return;
         }
+        askNotifyOnce();
+    }
+
+    /** 首次进入（或过完锁屏门禁）时，有可排期提醒就主动申请一次通知权限；本进程只查一次，跨进程靠 Notify 的 asked 标记。 */
+    private void askNotifyOnce() {
+        if (notifyAskChecked || gatePending) {
+            return;
+        }
+        notifyAskChecked = true;
+        Notify.askOnFirstRun(this);
     }
 
     @Override
