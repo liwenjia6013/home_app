@@ -716,7 +716,8 @@ public final class Store {
                     .put("repeatIndex", r.repeatIndex)
                     .put("date", r.date == null ? "" : r.date)
                     .put("time", r.time == null ? "" : r.time)
-                    .put("tail", r.tail == null ? "" : r.tail));
+                    .put("tail", r.tail == null ? "" : r.tail)
+                    .put("member", r.member == null ? "" : r.member));
         }
         return out;
     }
@@ -905,6 +906,7 @@ public final class Store {
             r.date = str(o, "date", base == null ? r.date : base.date);
             r.time = str(o, "time", base == null ? r.time : base.time);
             r.tail = str(o, "tail", base == null ? "" : base.tail);
+            r.member = str(o, "member", base == null ? "" : base.member);
             if (base == null) {
                 Data.REMINDERS.add(r);
             } else {

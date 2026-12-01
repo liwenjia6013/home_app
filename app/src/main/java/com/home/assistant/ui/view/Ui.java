@@ -132,10 +132,14 @@ public final class Ui {
         return card(c(R.color.card), 16, 18);
     }
 
-    /** 列表页数据卡内边距（密排，v1.2 设计）：日历条 / 账单 / 生日 / 我的提醒。全局 card() 的 18 不动。 */
-    public static final float CARD_TIGHT = 14f;
-    /** 列表页卡片间距（v1.2 密排；编辑页卡片之间仍是 8）。 */
-    public static final float GAP_LIST = 10f;
+    /** 列表页数据卡内边距（v1.3.2 密排）：日历 / 账单 / 生日 / 我的提醒。全局 card() 的 18 不动。 */
+    public static final float CARD_TIGHT = 12f;
+    /** 编辑页卡片内边距（v1.3.2）。 */
+    public static final float CARD_EDIT = 14f;
+    /** 列表页卡片间距（v1.3.2 密排）。 */
+    public static final float GAP_LIST = 8f;
+    /** 编辑页卡片间距。 */
+    public static final float GAP_EDIT = 8f;
 
     /**
      * 列表页数据卡：内边距取参数（设计写 cardTight(14)），圆角与底色同全局卡片。

@@ -308,7 +308,8 @@ public final class Notify {
         String body = text.length() > TEXT_MAX ? text.substring(0, TEXT_MAX) + "…" : text;
         Notification.Builder b = new Notification.Builder(c, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notify_bell)
-                .setContentTitle(title)
+                // 提醒标题里的「自定义提醒 · 」是内部前缀（识别/去重用），通知栏只展示用户语义
+                .setContentTitle(title == null ? "" : title.replaceFirst("^自定义提醒 · ", ""))
                 .setContentText(body)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setCategory(Notification.CATEGORY_REMINDER)

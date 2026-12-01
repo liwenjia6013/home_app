@@ -153,6 +153,8 @@ public final class Data {
         public String date = year() + "年" + month() + "月" + day() + "日";
         public String time = "09:00";
         public String tail = "";
+        /** 关联成员名（空 = 未关联）；只加不改，老数据读不到就是空。 */
+        public String member = "";
         public int repeatIndex;
 
         public Reminder(String title, String note, String when, String repeat, int repeatIndex) {

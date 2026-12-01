@@ -39,6 +39,11 @@ public final class Overlay {
     }
 
     public static void toast(Activity a, String msg) {
+        toast(a, msg, Ui.dp(104));
+    }
+
+    /** 指定 toast 底距（像素）：编辑页有吸底 CTA 时按「CTA 顶 + 20」传，别压按钮。 */
+    public static void toast(Activity a, String msg, int bottomMarginPx) {
         final FrameLayout root = root(a);
         if (root == null) {
             return;
@@ -49,7 +54,7 @@ public final class Overlay {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        lp.bottomMargin = Ui.dp(104);
+        lp.bottomMargin = bottomMarginPx;
         root.addView(t, lp);
         t.setAlpha(0f);
         t.setTranslationY(Ui.dp(10));
@@ -167,9 +172,13 @@ public final class Overlay {
             final int idx = i;
             LinearLayout r = Ui.row();
             r.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
-            r.addView(Ui.iconTile(icons[i], 36, Ui.TINT_WARM, Ui.BRAND));
+            // icons 可以整个不传（新增账单的缴费方式就是这么用的）：不传就不画图标块，别直接下标取
+            String glyph = icons == null || i >= icons.length ? null : icons[i];
+            if (glyph != null && !glyph.isEmpty()) {
+                r.addView(Ui.iconTile(glyph, 36, Ui.TINT_WARM, Ui.BRAND));
+            }
             TextView lab = Ui.text(labels[i], 14f, Ui.INK, false);
-            lab.setPadding(Ui.dp(14), 0, 0, 0);
+            lab.setPadding(glyph == null || glyph.isEmpty() ? 0 : Ui.dp(14), 0, 0, 0);
             r.addView(lab, Ui.weight(0, 1f));
             r.addView(Ui.icon("chev", 15, Ui.INK3));
             r.setOnClickListener(v -> {

@@ -206,6 +206,17 @@ print(f'{y}年{m}月')
 tap_text "下一月"; expect "$NEXT_YM"
 tap_text "回到今天"; expect "$YM"
 tap_text "提醒"
+echo "== 新增提醒编辑页（C/D 屏）"
+tap_text "＋ 新增提醒"
+expect "关联成员"; expect "提前提醒（只读）"; expect "保存提醒"
+# D 屏：空标题点吸底 CTA → 红框 + 红字 + toast，不离开页面、不崩溃
+tap_text "保存提醒"; sleep 1
+expect "提醒事项不能为空"
+expect "关联成员"
+tap_class "EditText"; fill_text "SmokeReminder"
+tap_text "保存提醒"
+sleep 1
+expect "我的提醒"; expect "SmokeReminder"
 echo "== 新增账单"
 # 演示数据清掉后账单没有任何新增入口，这里守住这条链路，顺便验证日期计算用的是真实时间。
 # 通知未开启态（S7 白卡）下账单卡头会被顶到导航条下方，先上滑一下再点；已开启态无副作用。
