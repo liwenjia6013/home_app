@@ -21,9 +21,11 @@ import com.home.assistant.ui.view.Motion;
 import com.home.assistant.ui.view.Overlay;
 import com.home.assistant.ui.view.Segment;
 import com.home.assistant.ui.view.Ui;
+import com.home.assistant.ui.view.Wheel;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public final class MemberPages {
     private MemberPages() {
@@ -370,11 +372,114 @@ public final class MemberPages {
         return ganzhi + m.lunarText() + tail;
     }
 
+    /** 生日选择器状态：公历/农历各存一份，切换时互相换算；未点「确定」前不回写成员。 */
+    private static final class BirthPick {
+        int mode;              // 0 公历 / 1 农历
+        int sy, sm, sd;        // 公历
+        int ly, lm, ld;        // 农历（月为平月号 1–12）
+        boolean leap;          // 闰月出生
+        boolean bad;           // 原农历值无法识别
+        boolean empty;         // 成员原本没有生日
+
+        static BirthPick of(Data.Member m) {
+            BirthPick p = new BirthPick();
+            String birth = m == null || m.birth == null ? "" : m.birth.trim();
+            boolean hasSolar = birth.matches("\\d{4}-\\d{2}-\\d{2}");
+            int[] l = m == null ? null : m.lunarParts();
+            if (l != null) {
+                p.mode = 1;
+                p.ly = m.lunarBirthYear();
+                p.lm = l[0];
+                p.ld = l[1];
+                p.leap = l[2] == 1;
+                int[] solar = Lunar.lunarToSolar(p.ly, p.lm, p.ld, p.leap);
+                if (solar == null) {
+                    p.bad = true;
+                    p.mode = 0;
+                } else {
+                    p.sy = solar[0];
+                    p.sm = solar[1];
+                    p.sd = solar[2];
+                    return p;
+                }
+            } else if (m != null && "lunar".equals(m.birthCal)) {
+                p.bad = true;   // 标了农历但值非法 → 降级当公历，弹层提示重选
+            }
+            if (hasSolar) {
+                p.mode = 0;
+                p.sy = Integer.parseInt(birth.substring(0, 4));
+                p.sm = Integer.parseInt(birth.substring(5, 7));
+                p.sd = Integer.parseInt(birth.substring(8, 10));
+            } else {
+                p.empty = true;
+                p.mode = 0;
+                p.sy = Data.year();
+                p.sm = Data.month();
+                p.sd = Data.day();
+            }
+            p.syncLunarFromSolar();
+            return p;
+        }
+
+        void syncLunarFromSolar() {
+            int[] t = Lunar.solarToLunar(sy, sm, sd);
+            if (t != null) {
+                ly = t[0];
+                lm = t[1];
+                ld = t[2];
+                leap = t[3] == 1;
+            }
+        }
+
+        void syncSolarFromLunar() {
+            int[] s = Lunar.lunarToSolar(ly, lm, ld, leap);
+            if (s == null) {
+                // 该农历月没有这一天（小月三十）→ 取该月最后一天
+                int max = Lunar.monthDays(ly, lm, leap);
+                s = Lunar.lunarToSolar(ly, lm, Math.max(1, max), leap);
+            }
+            if (s != null) {
+                sy = s[0];
+                sm = s[1];
+                sd = s[2];
+            }
+        }
+
+        String solarText() {
+            return String.format(Locale.CHINA, "%04d-%02d-%02d", sy, sm, sd);
+        }
+
+        boolean empty() {
+            return empty;
+        }
+
+        String display() {
+            if (empty && mode == 0) {
+                return "未填写";
+            }
+            return mode == 1 ? "农历 " + Lunar.lunarText(lm, ld, leap) : solarText();
+        }
+
+        void applyTo(Data.Member target) {
+            target.birth = solarText();
+            if (mode == 1) {
+                target.birthCal = "lunar";
+                target.birthLunar = String.format(Locale.CHINA, "%04d-%02d-%02d", ly, lm, ld);
+                target.birthLeap = leap ? "1" : "0";
+            } else {
+                target.birthCal = "";
+                target.birthLunar = "";
+                target.birthLeap = "";
+            }
+        }
+    }
+
     public static class MemberEdit extends Page {
         private final Data.Member m;
         private final Runnable after;
         private EditText nameInput;
-        private EditText birthInput;
+        private TextView birthValue;
+        private BirthPick pick = new BirthPick();
         private EditText idInput;
         private Segment roleSegment;
         private LinearLayout phoneBox;
@@ -415,8 +520,20 @@ public final class MemberPages {
             roleSegment = new Segment(Ui.ctx(), roles, idx);
             card.addView(roleSegment);
             card.addView(Ui.divider());
-            birthInput = new EditText(Ui.ctx());
-            card.addView(Ui.fieldRow("出生日期", m == null ? "" : m.birth, "2017-04-12", birthInput));
+            pick = BirthPick.of(m);
+            LinearLayout birthRow = Ui.row();
+            birthRow.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            birthRow.setContentDescription("出生日期");
+            birthRow.addView(Ui.text("出生日期", 12.5f, Ui.INK2, false),
+                    new LinearLayout.LayoutParams(Ui.dp(86), ViewGroup.LayoutParams.WRAP_CONTENT));
+            birthValue = Ui.text(pick.display(), 13.5f, pick.empty() ? Ui.INK3 : Ui.INK, true);
+            birthValue.setSingleLine(true);
+            birthValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            birthValue.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            birthRow.addView(birthValue, Ui.weight(0, 1f));
+            birthRow.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(birthRow, v -> openBirthSheet());
+            card.addView(birthRow);
             card.addView(Ui.divider());
             idInput = new EditText(Ui.ctx());
             card.addView(Ui.fieldRow("身份证号", m == null ? "" : m.id, "18 位身份证号", idInput));
@@ -485,6 +602,246 @@ public final class MemberPages {
             phoneInputs.add(e);
         }
 
+        /** 出生日期选择弹层：350×436、上圆角 22、40% 遮罩；公历/农历分段 + 三列滚轮 + 提示行 + 310×48 确定。 */
+        private void openBirthSheet() {
+            final FrameLayout root = act.findViewById(android.R.id.content);
+            if (root == null) {
+                return;
+            }
+            final FrameLayout layer = new FrameLayout(act);
+            layer.setTag("overlay");
+            layer.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            View scrim = new View(act);
+            scrim.setBackgroundColor(0x66000000);
+            layer.addView(scrim, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+
+            final LinearLayout sheet = Ui.col();
+            sheet.setBackground(Ui.topRounded(Ui.CARD, 22));
+            sheet.setPadding(Ui.dp(20), Ui.dp(20), Ui.dp(20), Ui.dp(20));
+            FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(Ui.dp(350), Ui.dp(436),
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            slp.bottomMargin = Ui.dp(10);
+            layer.addView(sheet, slp);
+
+            LinearLayout titleRow = Ui.row();
+            sheet.addView(titleRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(24)));
+            titleRow.addView(Ui.text("出生日期", 17f, Ui.INK, true), Ui.weight(0, 1f));
+            TextView cancel = Ui.text("取消", 14f, Ui.INK3, false);
+            titleRow.addView(cancel);
+
+            final boolean lunarAllowed = pick.sy >= 1900 && pick.sy <= 2100;
+            final Segment seg = new Segment(act, new String[]{"公历", "农历"}, lunarAllowed ? pick.mode : 0);
+            LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(36));
+            segLp.topMargin = Ui.dp(14);
+            sheet.addView(seg, segLp);
+
+            final Wheel wy = new Wheel(act);
+            final Wheel wm = new Wheel(act);
+            final Wheel wd = new Wheel(act);
+            LinearLayout wheels = Ui.row();
+            LinearLayout.LayoutParams whlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(220));
+            whlp.topMargin = Ui.dp(14);
+            sheet.addView(wheels, whlp);
+            wheels.addView(wy, new LinearLayout.LayoutParams(Ui.dp(130), Ui.dp(220)));
+            wheels.addView(wm, new LinearLayout.LayoutParams(Ui.dp(90), Ui.dp(220)));
+            wheels.addView(wd, new LinearLayout.LayoutParams(Ui.dp(90), Ui.dp(220)));
+
+            final TextView hint = Ui.text("", 10.5f, Ui.INK3, false);
+            hint.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(16));
+            hlp.topMargin = Ui.dp(10);
+            sheet.addView(hint, hlp);
+
+            TextView ok = Ui.text("确定", 15f, 0xFFFFFFFF, true);
+            ok.setGravity(Gravity.CENTER);
+            ok.setContentDescription("确定");
+            ok.setBackground(Ui.bg(Ui.BRAND, 14));
+            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48));
+            olp.topMargin = Ui.dp(14);
+            sheet.addView(ok, olp);
+
+            // 农历月列：(月号, 是否闰) 与文案一起重建
+            final int[] monthOf = new int[13];
+            final boolean[] leapOf = new boolean[13];
+
+            final Runnable rebuild = new Runnable() {
+                @Override
+                public void run() {
+                    if (pick.mode == 0) {
+                        wy.setItems(yearLabels(), pick.sy - 1900);
+                        wm.setItems(solarMonthLabels(), pick.sm - 1);
+                        wd.setItems(solarDayLabels(pick.sy, pick.sm), pick.sd - 1);
+                    } else {
+                        wy.setItems(yearLabels(), pick.ly - 1900);
+                        String[] ml = lunarMonthLabels(pick.ly, monthOf, leapOf);
+                        wm.setItems(ml, indexOfMonth(monthOf, leapOf, pick.lm, pick.leap));
+                        wd.setItems(lunarDayLabels(pick.ly, pick.lm, pick.leap), pick.ld - 1);
+                    }
+                    hint.setTextColor(pick.bad ? Ui.DANGER : Ui.INK3);
+                    if (pick.bad) {
+                        hint.setText("原日期无法识别，请重新选择");
+                    } else if (pick.mode == 1 && pick.leap) {
+                        hint.setText("闰月出生：每年按 " + Lunar.monthName(pick.lm) + " 过生日");
+                    } else {
+                        hint.setText("");
+                    }
+                }
+            };
+
+            wy.setOnPick(new Wheel.OnPick() {
+                @Override
+                public void onPick(int index) {
+                    if (pick.mode == 0) {
+                        pick.sy = 1900 + index;
+                        pick.sd = Math.min(pick.sd, java.time.YearMonth.of(pick.sy, pick.sm).lengthOfMonth());
+                        pick.syncLunarFromSolar();
+                    } else {
+                        pick.ly = 1900 + index;
+                        pick.lm = Math.max(1, Math.min(12, pick.lm));
+                        if (pick.leap && Lunar.leapMonth(pick.ly) != pick.lm) {
+                            pick.leap = false;   // 新年没有这个闰月 → 回到平月
+                        }
+                        pick.ld = Math.min(pick.ld, Math.max(1, Lunar.monthDays(pick.ly, pick.lm, pick.leap)));
+                        pick.syncSolarFromLunar();
+                    }
+                    rebuild.run();
+                }
+            });
+            wm.setOnPick(new Wheel.OnPick() {
+                @Override
+                public void onPick(int index) {
+                    if (pick.mode == 0) {
+                        pick.sm = index + 1;
+                        pick.sd = Math.min(pick.sd, java.time.YearMonth.of(pick.sy, pick.sm).lengthOfMonth());
+                        pick.syncLunarFromSolar();
+                    } else {
+                        pick.lm = monthOf[index];
+                        pick.leap = leapOf[index];
+                        pick.ld = Math.min(pick.ld, Math.max(1, Lunar.monthDays(pick.ly, pick.lm, pick.leap)));
+                        pick.syncSolarFromLunar();
+                    }
+                    rebuild.run();
+                }
+            });
+            wd.setOnPick(new Wheel.OnPick() {
+                @Override
+                public void onPick(int index) {
+                    if (pick.mode == 0) {
+                        pick.sd = index + 1;
+                        pick.syncLunarFromSolar();
+                    } else {
+                        pick.ld = index + 1;
+                        pick.syncSolarFromLunar();
+                    }
+                    rebuild.run();
+                }
+            });
+
+            seg.onSelect(new Segment.OnSelect() {
+                @Override
+                public void onSelect(int index) {
+                    if (index == 1 && !lunarAllowed) {
+                        Overlay.toast(act, "农历仅支持 1900–2100 年");
+                        seg.select(0);
+                        return;
+                    }
+                    pick.mode = index;
+                    if (index == 1) {
+                        pick.syncLunarFromSolar();
+                    } else {
+                        pick.syncSolarFromLunar();
+                    }
+                    rebuild.run();
+                }
+            });
+
+            cancel.setOnClickListener(v -> closeLayer(layer));
+            scrim.setOnClickListener(v -> closeLayer(layer));
+            ok.setOnClickListener(v -> {
+                pick.bad = false;
+                pick.empty = false;
+                birthValue.setText(pick.display());
+                birthValue.setTextColor(Ui.INK);
+                closeLayer(layer);
+            });
+
+            root.addView(layer);
+            sheet.setTranslationY(Ui.dp(460));
+            sheet.animate().translationY(0f).setDuration(260).setInterpolator(Motion.EASE).start();
+            rebuild.run();
+        }
+
+        private void closeLayer(View layer) {
+            if (layer.getParent() instanceof ViewGroup) {
+                ((ViewGroup) layer.getParent()).removeView(layer);
+            }
+        }
+
+        private String[] yearLabels() {
+            String[] out = new String[201];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = (1900 + i) + " 年";
+            }
+            return out;
+        }
+
+        private String[] solarMonthLabels() {
+            String[] out = new String[12];
+            for (int i = 0; i < 12; i++) {
+                out[i] = (i + 1) + " 月";
+            }
+            return out;
+        }
+
+        private String[] solarDayLabels(int y, int m) {
+            int n = java.time.YearMonth.of(y, m).lengthOfMonth();
+            String[] out = new String[n];
+            for (int i = 0; i < n; i++) {
+                out[i] = (i + 1) + " 日";
+            }
+            return out;
+        }
+
+        /** 农历月列：正月…腊月，遇到该年闰月则在其后插入「闰 X 月」。 */
+        private String[] lunarMonthLabels(int ly, int[] monthOf, boolean[] leapOf) {
+            int leap = Lunar.leapMonth(ly);
+            java.util.List<String> labels = new java.util.ArrayList<>();
+            int k = 0;
+            for (int m = 1; m <= 12; m++) {
+                labels.add(Lunar.monthName(m));
+                monthOf[k] = m;
+                leapOf[k] = false;
+                k++;
+                if (leap == m) {
+                    labels.add("闰" + Lunar.monthName(m));
+                    monthOf[k] = m;
+                    leapOf[k] = true;
+                    k++;
+                }
+            }
+            return labels.toArray(new String[0]);
+        }
+
+        private String[] lunarDayLabels(int ly, int lm, boolean leap) {
+            int n = Math.max(1, Lunar.monthDays(ly, lm, leap));
+            String[] out = new String[n];
+            for (int i = 0; i < n; i++) {
+                out[i] = Lunar.dayName(i + 1);
+            }
+            return out;
+        }
+
+        private int indexOfMonth(int[] monthOf, boolean[] leapOf, int m, boolean leap) {
+            for (int i = 0; i < monthOf.length; i++) {
+                if (monthOf[i] == m && leapOf[i] == leap) {
+                    return i;
+                }
+            }
+            return 0;
+        }
+
         private void save() {
             String name = nameInput.getText().toString().trim();
             if (name.isEmpty()) {
@@ -498,12 +855,8 @@ public final class MemberPages {
                 shake(nameInput);
                 return;
             }
-            String birth = birthInput.getText().toString().trim();
-            if (!birth.isEmpty() && !birth.matches("\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])")) {
-                Overlay.toast(act, "出生日期按 2017-04-12 填写");
-                shake(birthInput);
-                return;
-            }
+            // 出生日期由选择器产出（不再手输），空 = 不填
+            String birth = pick.solarText();
             String[] roles = {"户主", "配偶", "子女", "长辈"};
             List<String> phones = new ArrayList<>();
             for (EditText e : phoneInputs) {
@@ -516,6 +869,7 @@ public final class MemberPages {
                 Data.Member nm = new Data.Member(name, roles[roleSegment.selected()], birth,
                         idInput.getText().toString().trim());
                 nm.phones.addAll(phones);
+                pick.applyTo(nm);
                 Data.MEMBERS.add(nm);
                 Data.syncBirthday(nm, "");
             } else {
@@ -523,6 +877,7 @@ public final class MemberPages {
                 m.name = name;
                 m.role = roles[roleSegment.selected()];
                 m.birth = birth;
+                pick.applyTo(m);
                 m.id = idInput.getText().toString().trim();
                 m.phones.clear();
                 m.phones.addAll(phones);

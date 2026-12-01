@@ -154,31 +154,15 @@ expect "加粗"; expect "斜体"; expect "列表"; expect "标题"; expect "附�
 tap_text "返回"; expect "家庭备忘"
 tap_text "返回"; expect "家庭档案"
 
-echo "== 成员出生日期校验：非法输入不崩溃、不离开表单"
+echo "== 成员出生日期：改成点选选择器（不再手输，选不出非法组合）"
 tap_text "成员"; tap_text "添加"
 tap_text "成员姓名"; "$ADB" shell input text "Smoke"; sleep 1
-tap_field "出生日期"                       # 出生日期输入框（空表单时没有预填值）
-sleep 1
-"$ADB" shell input keycombination 113 29   # 全选
-"$ADB" shell input text "abcd"; sleep 1
-tap_text "保存"; sleep 1
-expect "添加成员"
-expect "出生日期"
-[ -n "$("$ADB" shell pidof "$PKG")" ] || { echo "FAIL 进程崩了"; exit 1; }
-echo "ok  非法生日被拦，进程存活"
-
-echo "== 合法生日自动生成生日提醒"
-# 生日必须落在「当前月」，日历才会在当月打出这个点；月份取设备的系统时间，
-# 而不是写死 6 月——日历已经改成跟随真实日期了。
-MM="$("$ADB" shell date +%m | tr -d '\r')"
-BIRTH="2010-$MM-20"
-echo "  设备当前月份 $MM，生日取 $BIRTH"
-tap_text "abcd"                    # 上一步输错后的当前值
-"$ADB" shell input keycombination 113 29   # 全选
-"$ADB" shell input text "$BIRTH"; sleep 1
+# 旧用例「手输非法生日不崩溃」随输入框一起下线：现在只能点选，天然没有非法输入
+tap_text "出生日期"; sleep 1
+expect "确定"; expect "公历"; expect "农历"
+tap_text "确定"                    # 默认今天，直接确定
 tap_text "保存"
 expect "家庭成员"
-# 落库断言：提醒列表一屏放不下 7 条，Smoke 那条会被挤出可见区，所以查文件而不是看 UI。
 if "$ADB" shell "run-as $PKG cat /data/data/$PKG/files/family.json" | grep -qF "生日提醒 · Smoke"; then
   echo "ok  生日提醒 · Smoke 已落库"
 else
@@ -187,13 +171,13 @@ fi
 tap_text "提醒"
 # 生日提醒由「家人生日」卡承接，不进「我的提醒」；没有自定义提醒时是 B 空态卡
 expect "回到今天"; expect "本周无提醒"; expect "本周没有自定义提醒"
-# 月历默认停在设备当前月份；生日（每年 $MM 月 20 日）当天打点（日历打点含生日自动项）
+# 生日取的是今天，所以今天那格必须打点（日历打点 = 账单 + 自定义提醒 + 生日自动项）
 Y="$("$ADB" shell date +%Y | tr -d '\r')"
+MM="$("$ADB" shell date +%m | tr -d '\r')"
 DD0="$("$ADB" shell date +%d | tr -d '\r' | sed 's/^0//')"
 YM="$Y年$((10#$MM))月"
 expect "$YM"
-if [ "$DD0" = "20" ]; then BIRTH_CELL="20日 · 今天 · 有提醒"; else BIRTH_CELL="20日 · 有提醒"; fi
-expect "$BIRTH_CELL"
+expect "$DD0日 · 今天 · 有提醒"
 # 翻月 → 回到今天：月标题跟着走，点「回到今天」回本月并选中今天
 NEXT_YM="$(python3 -c "
 y, m = $Y, $((10#$MM))
