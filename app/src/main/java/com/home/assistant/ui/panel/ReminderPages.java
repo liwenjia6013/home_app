@@ -40,6 +40,13 @@ public final class ReminderPages {
     private ReminderPages() {
     }
 
+    /** 「自定义提醒 · 」是内部前缀（识别/去重用），凡是展示给用户的地方一律去掉。 */
+    static String plainTitle(String title) {
+        String t = title == null ? "" : title;
+        String prefix = "自定义提醒 · ";
+        return t.startsWith(prefix) ? t.substring(prefix.length()) : t;
+    }
+
     static View switchRow(String label, boolean on, Toggle.OnChange cb) {
         LinearLayout row = Ui.row();
         row.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
@@ -711,8 +718,7 @@ public final class ReminderPages {
         }
 
         private String reminderTitle(Data.Reminder r) {
-            String prefix = "自定义提醒 · ";
-            return r.title.startsWith(prefix) ? r.title.substring(prefix.length()) : r.title;
+            return plainTitle(r.title);
         }
 
         private String reminderMeta(Data.Reminder r) {
@@ -723,7 +729,9 @@ public final class ReminderPages {
 
         private LinearLayout billRow(final Data.Bill b) {
             LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            // 行高按设计 54：图标 34 居中即上下各 10，内容列 40 居中即上下各 7（实测原先 61）。
+            // 用最小高度而不是死高，账单名过长换行时不会把第二行裁掉
+            row.setMinimumHeight(Ui.dp(54));
             LinearLayout col = Ui.col();
             LinearLayout nameRow = Ui.row();
             nameRow.addView(Ui.text(b.name, 13f, Ui.INK, true));
@@ -807,7 +815,7 @@ public final class ReminderPages {
             LinearLayout card = Ui.cardTight(Ui.CARD_TIGHT);
             TextView label = Ui.text("提醒事项", 10.5f, Ui.INK3, false);
             card.addView(label);
-            titleInput = inputField(editing == null ? "" : editing.title.replace("自定义提醒 · ", ""));
+            titleInput = inputField(editing == null ? "" : plainTitle(editing.title));
             titleInput.setHint("例如：续宽带年费");
             titleInput.setHintTextColor(Ui.INK3);
             card.addView(titleInput);
@@ -891,9 +899,9 @@ public final class ReminderPages {
                 del.setTextColor(Ui.DANGER);
                 del.setGravity(Gravity.CENTER);
                 Ui.tap(del, v -> {
-                    Overlay.confirm(act, "删除「" + editing.title + "」？", "删掉后不会再提醒。", "删除", true, () -> {
+                    Overlay.confirm(act, "删除「" + plainTitle(editing.title) + "」？", "删掉后不会再提醒。", "删除", true, () -> {
                         Data.REMINDERS.remove(editing);
-                        Data.log(Data.ME.name, "删除提醒「" + editing.title.replace("自定义提醒 · ", "") + "」");
+                        Data.log(Data.ME.name, "删除提醒「" + plainTitle(editing.title) + "」");
                         Store.save(act);
                         // P2-1：删掉就要立刻作废排期，别让已经排好的旧闹钟再响
                         Notify.reschedule(act);
