@@ -69,22 +69,16 @@ public final class ReminderPages {
     }
 
     public static class Reminders extends Page {
-        private static final String[] WEEK_LABEL = {"日", "一", "二", "三", "四", "五", "六"};
-
-        /** 选中日（画稿默认今天）；翻周只换 week，不动它。 */
-        private int selYear = Data.year();
-        private int selMonth = Data.month();
-        private int selDay = Data.day();
-        /** 当前显示的周：周日 00:00 为起点，翻周按 ±7 天走。 */
-        private Calendar week;
-        private LinearLayout dayRow;
+        private int year = Data.year();
+        private int month = Data.month();
+        private int selectedDay = Data.day();
+        private LinearLayout grid;
         private TextView monthLabel;
         private final Map<Integer, LinearLayout> billRows = new HashMap<>();
         private final Map<Data.Reminder, LinearLayout> reminderRows = new HashMap<>();
 
         public Reminders(HomeActivity a) {
             super(a);
-            week = weekStart(Data.year(), Data.month(), Data.day());
         }
 
         @Override
@@ -96,7 +90,7 @@ public final class ReminderPages {
             buildHead();
 
             final Data.Reminder thisWeek = reminderThisWeek();
-            // 页头到第一张卡留 4（画稿 120→124），之后列表卡间距统一 10（--space-gap-list）
+            // 页头到第一张卡留 4，之后列表卡间距统一 10（--space-gap-list）
             float gap = 4;
             if (!Notify.allowed(act)) {
                 add(notifyCard(), gap);
@@ -164,149 +158,43 @@ public final class ReminderPages {
             return warn;
         }
 
+        /**
+         * 月历卡：v1.3 拍板回退到原月历实现（周日历条 / 翻周行 / 右上「回到本周」一并退掉）。
+         * 打点与「回到本周」在月历上的落法等 v1.3 设计定稿，这轮不自造替身。
+         */
         private LinearLayout calendarCard() {
             LinearLayout cal = Ui.cardTight(Ui.CARD_TIGHT);
+            LinearLayout calHead = Ui.row();
+            monthLabel = Ui.text(year + "年" + month + "月", 14f, Ui.INK, true);
+            calHead.addView(monthLabel, Ui.weight(0, 1f));
+            IconView prev = Ui.icon("back", 16, Ui.INK2);
+            IconView next = Ui.icon("chev", 16, Ui.INK2);
+            prev.setContentDescription("上一月");
+            next.setContentDescription("下一月");
+            calHead.addView(prev, sizeLp(16, 12));
+            calHead.addView(next, sizeLp(16, 8));
+            cal.addView(calHead);
+            Ui.tap(prev, v -> {
+                flipMonth(-1);
+            });
+            Ui.tap(next, v -> {
+                flipMonth(1);
+            });
 
-            LinearLayout top = Ui.row();
-            monthLabel = Ui.text(monthTitle(), 14f, Ui.INK, true);
-            top.addView(monthLabel, Ui.weight(0, 1f));
+            LinearLayout week = Ui.row();
+            week.setPadding(0, Ui.dp(12), 0, Ui.dp(4));
+            String[] names = {"日", "一", "二", "三", "四", "五", "六"};
+            for (String n : names) {
+                TextView w = Ui.text(n, 10.5f, Ui.INK3, false);
+                w.setGravity(Gravity.CENTER);
+                week.addView(w, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            }
+            cal.addView(week);
 
-            // 回到本周：两屏都常显（当前周也显示，避免翻周行宽度跳动），点击回今天所在周并恢复选中今天
-            TextView back = Ui.text("回到本周", 11f, Ui.BRAND, true);
-            back.setContentDescription("回到本周");
-            top.addView(back);
-            IconView prev = Ui.icon("back", 14, Ui.INK2);
-            IconView next = Ui.icon("chev", 14, Ui.INK2);
-            prev.setContentDescription("上一周");
-            next.setContentDescription("下一周");
-            // 画稿：回到本周 44 + 12 + 上 14 + 12 + 下 14 = 96 宽，停在卡内右侧
-            top.addView(prev, iconLp(14, 12));
-            top.addView(next, iconLp(14, 12));
-            cal.addView(top);
-
-            dayRow = Ui.row();
-            dayRow.setPadding(0, Ui.dp(6), 0, 0);
-            cal.addView(dayRow);
-            renderWeek();
-
-            Ui.tap(back, v -> backToThisWeek());
-            Ui.tap(prev, v -> flipWeek(-1));
-            Ui.tap(next, v -> flipWeek(1));
+            grid = Ui.col();
+            cal.addView(grid);
+            renderCalendar();
             return cal;
-        }
-
-        private void renderWeek() {
-            if (dayRow == null) {
-                return;
-            }
-            dayRow.removeAllViews();
-            if (monthLabel != null) {
-                monthLabel.setText(monthTitle());
-            }
-            for (int i = 0; i < 7; i++) {
-                Calendar c = (Calendar) week.clone();
-                c.add(Calendar.DAY_OF_MONTH, i);
-                final int y = c.get(Calendar.YEAR);
-                final int m = c.get(Calendar.MONTH) + 1;
-                final int d = c.get(Calendar.DAY_OF_MONTH);
-                final boolean today = y == Data.year() && m == Data.month() && d == Data.day();
-                final boolean selected = y == selYear && m == selMonth && d == selDay;
-                final boolean event = eventOn(y, m, d);
-
-                FrameLayout cell = new FrameLayout(Ui.ctx());
-                TextView label = Ui.text(WEEK_LABEL[i], 10.5f, Ui.INK3, false);
-                label.setGravity(Gravity.CENTER);
-                cell.addView(label, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(15), Gravity.TOP));
-
-                // 今天 = 实心橙圈；选中非今天 = 1px 主色描边 + 主色字（画稿口径）
-                if (today) {
-                    View circle = new View(Ui.ctx());
-                    circle.setBackground(Ui.bg(Ui.BRAND, 15));
-                    cell.addView(circle, dayCircleLp());
-                } else if (selected) {
-                    View ring = new View(Ui.ctx());
-                    ring.setBackground(Ui.strokeBg(0x00000000, 15, Ui.BRAND, 1));
-                    cell.addView(ring, dayCircleLp());
-                    ring.setScaleX(1.15f);
-                    ring.setScaleY(1.15f);
-                    ring.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Motion.SPRING).start();
-                }
-
-                TextView num = Ui.text(String.valueOf(d), 13f,
-                        today ? 0xFFFFFFFF : (selected ? Ui.BRAND : Ui.INK), today || selected);
-                num.setGravity(Gravity.CENTER);
-                FrameLayout.LayoutParams nlp = dayCircleLp();
-                cell.addView(num, nlp);
-
-                if (event) {
-                    View dot = new View(Ui.ctx());
-                    dot.setBackground(Ui.bg(today ? 0xFFFFFFFF : Ui.BRAND, 2));
-                    FrameLayout.LayoutParams edlp = new FrameLayout.LayoutParams(Ui.dp(4), Ui.dp(4),
-                            Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-                    // 今天：白点落在实心圈内底部（距圈底 1）；其它天：橙点落在圈外下方、贴格底
-                    edlp.bottomMargin = Ui.dp(today ? 10 : 0);
-                    cell.addView(dot, edlp);
-                }
-
-                cell.setContentDescription(d + "日" + (today ? " · 今天" : "") + (event ? " · 有提醒" : ""));
-                cell.setOnClickListener(v -> selectDay(y, m, d));
-                dayRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(59), 1f));
-            }
-        }
-
-        private FrameLayout.LayoutParams dayCircleLp() {
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(Ui.dp(30), Ui.dp(30),
-                    Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            lp.topMargin = Ui.dp(20);
-            return lp;
-        }
-
-        private static Calendar weekStart(int y, int m, int d) {
-            Calendar c = Calendar.getInstance();
-            c.set(y, m - 1, d, 0, 0, 0);
-            c.set(Calendar.MILLISECOND, 0);
-            c.add(Calendar.DAY_OF_MONTH, -(c.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY));
-            return c;
-        }
-
-        /** 跨月周按该周周四所在月份显示（11/29–12/5 这一周显示 2026年12月）。 */
-        private String monthTitle() {
-            Calendar c = (Calendar) week.clone();
-            c.add(Calendar.DAY_OF_MONTH, 4);
-            return c.get(Calendar.YEAR) + "年" + (c.get(Calendar.MONTH) + 1) + "月";
-        }
-
-        private void flipWeek(int delta) {
-            final float dir = delta > 0 ? -1 : 1;
-            dayRow.animate().translationX(dir * Ui.dp(60)).alpha(0f).setDuration(130).setInterpolator(Motion.EASE)
-                    .withEndAction(() -> {
-                        week.add(Calendar.DAY_OF_MONTH, delta * 7);
-                        renderWeek();
-                        clearHighlights();
-                        dayRow.setTranslationX(-dir * Ui.dp(60));
-                        dayRow.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(Motion.EASE).start();
-                    }).start();
-        }
-
-        private void backToThisWeek() {
-            week = weekStart(Data.year(), Data.month(), Data.day());
-            selYear = Data.year();
-            selMonth = Data.month();
-            selDay = Data.day();
-            clearHighlights();
-            dayRow.animate().alpha(0f).setDuration(110).withEndAction(() -> {
-                renderWeek();
-                dayRow.animate().alpha(1f).setDuration(180).start();
-            }).start();
-        }
-
-        private void clearHighlights() {
-            for (LinearLayout row : reminderRows.values()) {
-                row.setBackground(null);
-            }
-            for (LinearLayout row : billRows.values()) {
-                row.setBackground(null);
-            }
         }
 
         private int unpaid() {
@@ -319,10 +207,178 @@ public final class ReminderPages {
             return n;
         }
 
-        private LinearLayout.LayoutParams iconLp(int sizeDp, int leftMargin) {
+        private LinearLayout.LayoutParams sizeLp(int sizeDp, int rightMargin) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(sizeDp), Ui.dp(sizeDp));
-            lp.leftMargin = Ui.dp(leftMargin);
+            lp.rightMargin = Ui.dp(rightMargin);
             return lp;
+        }
+
+        private void flipMonth(int delta) {
+            final float dir = delta > 0 ? -1 : 1;
+            grid.animate().translationX(dir * Ui.dp(60)).alpha(0f).setDuration(130).setInterpolator(Motion.EASE)
+                    .withEndAction(() -> {
+                        // 原来 1..12 就卡住，翻到 12 月再也回不来；这里按年月滚动。
+                        int y = year;
+                        int m = month + delta;
+                        if (m < 1) {
+                            m = 12;
+                            y--;
+                        } else if (m > 12) {
+                            m = 1;
+                            y++;
+                        }
+                        year = y;
+                        month = m;
+                        selectedDay = (year == Data.year() && month == Data.month()) ? Data.day() : 1;
+                        monthLabel.setText(year + "年" + month + "月");
+                        renderCalendar();
+                        for (LinearLayout row : reminderRows.values()) {
+                            row.setBackground(null);
+                        }
+                        for (LinearLayout row : billRows.values()) {
+                            row.setBackground(null);
+                        }
+                        grid.setTranslationX(-dir * Ui.dp(60));
+                        grid.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(Motion.EASE).start();
+                    }).start();
+        }
+
+        private void renderCalendar() {
+            grid.removeAllViews();
+            Calendar cal = Calendar.getInstance();
+            cal.set(year, month - 1, 1);
+            int firstDow = cal.get(Calendar.DAY_OF_WEEK) - 1;
+            int days = cal.getActualMaximum(Calendar.DAY_OF_MONTH);
+
+            LinearLayout weekRow = null;
+            for (int i = 0; i < firstDow + days; i++) {
+                if (i % 7 == 0) {
+                    weekRow = Ui.row();
+                    grid.addView(weekRow);
+                }
+                final int day = i - firstDow + 1;
+                FrameLayout cell = new FrameLayout(Ui.ctx());
+                if (day <= 0) {
+                    weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
+                    continue;
+                }
+                boolean isSelected = day == selectedDay;
+                boolean isToday = year == Data.year() && month == Data.month() && day == Data.day();
+                boolean hasBill = eventOn(day);
+                if (isSelected) {
+                    View circle = new View(Ui.ctx());
+                    circle.setBackground(Ui.bg(Ui.BRAND, 20));
+                    FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(Ui.dp(32), Ui.dp(32), Gravity.CENTER);
+                    cell.addView(circle, clp);
+
+                    circle.setScaleX(1.15f);
+                    circle.setScaleY(1.15f);
+                    circle.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Motion.SPRING).start();
+                } else if (isToday) {
+                    // 选中态是实心橙圈；今天是空心描边，两者可以同时出现在同一个月里。
+                    View ring = new View(Ui.ctx());
+                    ring.setBackground(Ui.strokeBg(0x00000000, 20, Ui.BRAND, 1));
+                    cell.addView(ring, new FrameLayout.LayoutParams(Ui.dp(32), Ui.dp(32), Gravity.CENTER));
+                }
+                TextView num = Ui.text(String.valueOf(day), 12.5f, isSelected ? 0xFFFFFFFF : Ui.INK, isSelected);
+                num.setGravity(Gravity.CENTER);
+                cell.addView(num, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+                if (hasBill) {
+                    View dot = new View(Ui.ctx());
+                    dot.setBackground(Ui.bg(isSelected ? 0xFFFFFFFF : Ui.BRAND, 2));
+                    FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(Ui.dp(4), Ui.dp(4), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                    dlp.bottomMargin = Ui.dp(6);
+                    cell.addView(dot, dlp);
+                }
+                cell.setContentDescription(day + "日"
+                        + (isToday ? " · 今天" : "")
+                        + (hasBill ? " · 有提醒" : ""));
+                final int dayIndex = day;
+                cell.setOnClickListener(v -> {
+                    selectDay(dayIndex);
+                });
+                weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
+            }
+            int total = firstDow + days;
+            for (int i = total; weekRow != null && i % 7 != 0; i++) {
+                weekRow.addView(new FrameLayout(Ui.ctx()), new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
+            }
+        }
+
+        private boolean billOn(int day) {
+            return year == Data.year() && month == Data.month() && billDay(day);
+        }
+
+        private boolean billDay(int day) {
+            for (Data.Bill b : Data.BILLS) {
+                if (b.day == day) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** 某一天是否有提醒：不重复按完整日期、每年看月日、每月只看日（沿用回退前的月历口径）。 */
+        private boolean reminderOn(Data.Reminder r, int y, int m, int d) {
+            if (datePart(r.date, 3) != d) {
+                return false;
+            }
+            if (r.repeatIndex == 2) {
+                return true;
+            }
+            if (datePart(r.date, 2) != m) {
+                return false;
+            }
+            return r.repeatIndex != 0 || datePart(r.date, 1) == 0 || datePart(r.date, 1) == y;
+        }
+
+        private boolean eventOn(int day) {
+            if (billOn(day)) {
+                return true;
+            }
+            for (Data.Reminder r : Data.REMINDERS) {
+                if (reminderOn(r, year, month, day)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void selectDay(int day) {
+            selectedDay = day;
+            renderCalendar();
+            View hit = null;
+            for (Map.Entry<Data.Reminder, LinearLayout> e : reminderRows.entrySet()) {
+                boolean on = reminderOn(e.getKey(), year, month, day);
+                e.getValue().setBackground(on ? Ui.bg(Ui.TINT_WARM, 12) : null);
+                if (on && hit == null) {
+                    hit = e.getValue();
+                }
+            }
+            for (Map.Entry<Integer, LinearLayout> e : billRows.entrySet()) {
+                boolean on = billOn(e.getKey()) && e.getKey() == day;
+                e.getValue().setBackground(on ? Ui.bg(Ui.TINT_WARM, 12) : null);
+                if (on && hit == null) {
+                    hit = e.getValue();
+                }
+            }
+            if (hit == null) {
+                return;
+            }
+            final View target = hit;
+            scroll.post(() -> {
+                scroll.smoothScrollTo(0, Math.max(0, offsetInBody(target) - Ui.dp(140)));
+                Motion.flash(target, 0xFFF7E4D8, Ui.TINT_WARM);
+            });
+        }
+
+        private int offsetInBody(View v) {
+            int y = 0;
+            while (v != null && v != body) {
+                y += v.getTop();
+                v = v.getParent() instanceof View ? (View) v.getParent() : null;
+            }
+            return y;
         }
 
         private LinearLayout billsCard(boolean emptyState) {
@@ -472,9 +528,16 @@ public final class ReminderPages {
             return card;
         }
 
+        /** 本周是否还有自定义提醒：决定「我的提醒」卡还是空态卡；与月历翻到哪个月无关。 */
         private Data.Reminder reminderThisWeek() {
+            Calendar start = Calendar.getInstance();
+            start.set(Calendar.HOUR_OF_DAY, 0);
+            start.set(Calendar.MINUTE, 0);
+            start.set(Calendar.SECOND, 0);
+            start.set(Calendar.MILLISECOND, 0);
+            start.add(Calendar.DAY_OF_MONTH, -(start.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY));
             for (int i = 0; i < 7; i++) {
-                Calendar c = (Calendar) week.clone();
+                Calendar c = (Calendar) start.clone();
                 c.add(Calendar.DAY_OF_MONTH, i);
                 int y = c.get(Calendar.YEAR);
                 int m = c.get(Calendar.MONTH) + 1;
@@ -547,88 +610,6 @@ public final class ReminderPages {
             String date = datePart(r.date, 2) + "月" + datePart(r.date, 3) + "日";
             String clock = r.time == null || r.time.isEmpty() ? "" : " " + r.time;
             return date + clock + " · " + r.repeat + " · 本机提醒";
-        }
-
-        private boolean eventOn(int y, int m, int d) {
-            for (Data.Bill b : Data.BILLS) {
-                if (b.day == d) {
-                    return true;
-                }
-            }
-            for (Data.Reminder r : Data.REMINDERS) {
-                if (reminderOn(r, y, m, d)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /** 某一天是否有提醒：不重复按完整日期、每年看月日、每月只看日。 */
-        private boolean reminderOn(Data.Reminder r, int y, int m, int d) {
-            int dy = datePart(r.date, 1);
-            int dm = datePart(r.date, 2);
-            int dd = datePart(r.date, 3);
-            if (dd != d) {
-                return false;
-            }
-            if (r.repeatIndex == 2) {
-                return true;
-            }
-            if (r.repeatIndex == 1) {
-                return dm == m;
-            }
-            if (dm != m) {
-                return false;
-            }
-            return dy == 0 || dy == y;
-        }
-
-        private boolean billOn(int day) {
-            for (Data.Bill b : Data.BILLS) {
-                if (b.day == day) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        private void selectDay(int y, int m, int d) {
-            selYear = y;
-            selMonth = m;
-            selDay = d;
-            renderWeek();
-            View hit = null;
-            for (Map.Entry<Data.Reminder, LinearLayout> e : reminderRows.entrySet()) {
-                boolean on = reminderOn(e.getKey(), y, m, d);
-                e.getValue().setBackground(on ? Ui.bg(Ui.TINT_WARM, 12) : null);
-                if (on && hit == null) {
-                    hit = e.getValue();
-                }
-            }
-            for (Map.Entry<Integer, LinearLayout> e : billRows.entrySet()) {
-                boolean on = billOn(e.getKey()) && e.getKey() == d;
-                e.getValue().setBackground(on ? Ui.bg(Ui.TINT_WARM, 12) : null);
-                if (on && hit == null) {
-                    hit = e.getValue();
-                }
-            }
-            if (hit == null) {
-                return;
-            }
-            final View target = hit;
-            scroll.post(() -> {
-                scroll.smoothScrollTo(0, Math.max(0, offsetInBody(target) - Ui.dp(140)));
-                Motion.flash(target, 0xFFF7E4D8, Ui.TINT_WARM);
-            });
-        }
-
-        private int offsetInBody(View v) {
-            int y = 0;
-            while (v != null && v != body) {
-                y += v.getTop();
-                v = v.getParent() instanceof View ? (View) v.getParent() : null;
-            }
-            return y;
         }
 
         private LinearLayout billRow(final Data.Bill b) {
@@ -714,7 +695,7 @@ public final class ReminderPages {
                 parse(editing.date, editing.time);
             }
 
-            LinearLayout card = Ui.card();
+            LinearLayout card = Ui.cardTight(Ui.CARD_TIGHT);
             TextView label = Ui.text("提醒事项", 10.5f, Ui.INK3, false);
             card.addView(label);
             titleInput = inputField(editing == null ? "" : editing.title.replace("自定义提醒 · ", ""));
@@ -742,7 +723,7 @@ public final class ReminderPages {
             add(card, 4);
 
             add(Ui.section("提醒时间", null), 8);
-            LinearLayout time = Ui.card();
+            LinearLayout time = Ui.cardTight(Ui.CARD_TIGHT);
             LinearLayout timeRow = Ui.row();
             timeRow.addView(Ui.text("日期", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
             dateLabel = Ui.text(year + "年" + month + "月" + day + "日", 13.5f, Ui.INK, true);
@@ -772,25 +753,25 @@ public final class ReminderPages {
                 }, hour, minute, true).show();
             });
             time.addView(clockRow);
-            add(time);
+            add(time, 8);
 
             add(Ui.section("重复规则", null), 8);
             segment = new Segment(Ui.ctx(), new String[]{"不重复", "每年", "每月", "自定义"}, editing == null ? 1 : editing.repeatIndex);
             add(segment, 2);
             customBox = Ui.col();
-            add(customBox, 10);
+            add(customBox, 8);
             segment.onSelect(index -> {
                 renderCustom(index == 3);
             });
             renderCustom(segment.selected() == 3);
 
             add(Ui.section("提醒设置", null), 8);
-            LinearLayout switches = Ui.card();
+            LinearLayout switches = Ui.cardTight(Ui.CARD_TIGHT);
             switches.addView(switchRow("提醒里注明「本机提醒（同一设备）」", Data.on("pushFamily", true), on -> {
                 Data.set("pushFamily", on);
                 Store.save(act);
             }));
-            add(switches);
+            add(switches, 8);
 
             TextView tip = Ui.text("提醒时间按本机时间生效，提前天数在「提醒设置」里统一调整。", 10.5f, Ui.INK3, false);
             tip.setLineSpacing(Ui.dp(3), 1f);
@@ -849,7 +830,7 @@ public final class ReminderPages {
             if (!show) {
                 return;
             }
-            LinearLayout card = Ui.card();
+            LinearLayout card = Ui.cardTight(Ui.CARD_TIGHT);
             card.addView(Ui.kvRow("重复间隔", "每 1 年"));
             card.addView(Ui.divider());
             card.addView(Ui.kvRow("结束条件", "长期有效"));
