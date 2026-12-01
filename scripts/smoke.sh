@@ -29,6 +29,9 @@ JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17 2>/dev/null || true)}" ./
 # 先卸载：调试包与 release 包签名不同，直接 -r 会 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
 "$ADB" uninstall "$PKG" >/dev/null 2>&1 || true
 "$ADB" install "$APK" >/dev/null
+# 设计稿 A/B 画的是「通知已开启态」首屏；不授权时 S7 白卡把月历和账单卡整体顶高，
+# 账单卡头会滑到导航条下面（那不是本脚本要测的东西）。装完直接授权，Android 13 以下会失败，忽略。
+"$ADB" shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 "$ADB" shell am force-stop "$PKG"
 "$ADB" shell am start -n "$PKG/.ui.activity.HomeActivity" >/dev/null
 sleep 3
@@ -126,9 +129,8 @@ expect "家庭档案"
 expect "0 份合同 · 0 份证件 · 0 条备忘"
 expect "还没有改动记录"
 expect "还没填写，点「房产档案」补充"
-# 页头标题已定为「提醒」（与底部 Tab 同名），用「即将到期」「本周无提醒」证明进了提醒页
-# TODO(v1.3)：「回到本周」随周日历条一并退回，月历版落法等 v1.3 定稿后再补断言，这轮不测
-tap_text "提醒"; expect "即将到期"; expect "＋ 新增提醒"
+# 页头标题已定为「提醒」（与底部 Tab 同名），用「回到今天」「即将到期」证明进了提醒页
+tap_text "提醒"; expect "回到今天"; expect "即将到期"; expect "＋ 新增提醒"
 expect "本月没有待缴账单"; expect "本周无提醒"
 tap_text "成员"; expect "家庭成员"; expect "0 位成员"; expect "还没有添加家庭成员"
 tap_text "设置"; expect "账号与安全"
@@ -140,7 +142,7 @@ tap_text "档案"
 tap_text "提醒"
 # 铃铛 → 提醒设置（唯一入口）
 tap_text "提醒设置"; expect "提前提醒"; expect "提醒方式"; expect "按账单单独设置"
-tap_text "返回"; expect "即将到期"
+tap_text "返回"; expect "回到今天"
 tap_text "档案"
 tap_text "房产档案"; expect "还没有合同，点右上角上传"; expect "还没有证件资料，点右上角上传"
 expect "还没有填写房产信息"
@@ -184,18 +186,31 @@ else
 fi
 tap_text "提醒"
 # 生日提醒由「家人生日」卡承接，不进「我的提醒」；没有自定义提醒时是 B 空态卡
-expect "即将到期"; expect "本周无提醒"; expect "本周没有自定义提醒"
-# TODO(v1.3)：翻周 / 「回到本周」已随周日历条退回，月历版打点与回本周落法等 v1.3 定稿；
-# 下面断言的是回退前的月历口径（整月可见，当天有事件则打点）。
+expect "回到今天"; expect "本周无提醒"; expect "本周没有自定义提醒"
+# 月历默认停在设备当前月份；生日（每年 $MM 月 20 日）当天打点（日历打点含生日自动项）
+Y="$("$ADB" shell date +%Y | tr -d '\r')"
 DD0="$("$ADB" shell date +%d | tr -d '\r' | sed 's/^0//')"
+YM="$Y年$((10#$MM))月"
+expect "$YM"
 if [ "$DD0" = "20" ]; then BIRTH_CELL="20日 · 今天 · 有提醒"; else BIRTH_CELL="20日 · 有提醒"; fi
 expect "$BIRTH_CELL"
-# 月历默认停在设备当前月份（设计稿的 2026 年 6 月已经不适用）
-YM="$("$ADB" shell date +%Y | tr -d '\r')年$((10#$MM))月"
-expect "$YM"
+# 翻月 → 回到今天：月标题跟着走，点「回到今天」回本月并选中今天
+NEXT_YM="$(python3 -c "
+y, m = $Y, $((10#$MM))
+m += 1
+if m > 12:
+    m = 1
+    y += 1
+print(f'{y}年{m}月')
+")"
+tap_text "下一月"; expect "$NEXT_YM"
+tap_text "回到今天"; expect "$YM"
 tap_text "提醒"
 echo "== 新增账单"
 # 演示数据清掉后账单没有任何新增入口，这里守住这条链路，顺便验证日期计算用的是真实时间。
+# 通知未开启态（S7 白卡）下账单卡头会被顶到导航条下方，先上滑一下再点；已开启态无副作用。
+"$ADB" shell input swipe 540 1700 540 1200 300
+sleep 1
 tap_text "新增账单"
 expect "新增账单"
 tap_class "EditText"
@@ -206,9 +221,14 @@ fill_text "SmokeBill"
 DD=$("$ADB" shell date +%d | tr -d '\r' | sed 's/^0//')
 echo "  到期日取今天（每月 $DD 日）"
 tap_text "保存"
-expect "SmokeBill"
-# 账单落库后今天那格要打点（回退前的月历口径；月历版打点口径等 v1.3 定稿）
+# 回到顶部：账单落库后月历上今天那格要打点（日历打点 = 账单 + 自定义提醒 + 生日自动项）
+"$ADB" shell input swipe 540 700 540 2000 300
+sleep 1
 expect "$DD日 · 今天 · 有提醒"
+# B 态首屏只露账单卡头（S17）：三行在滚动区，先上滑再断言
+"$ADB" shell input swipe 540 1700 540 900 300
+sleep 1
+expect "SmokeBill"
 BILL_JSON="$("$ADB" shell "run-as $PKG cat /data/data/$PKG/files/family.json")"
 if echo "$BILL_JSON" | grep -qF '"SmokeBill"'; then
   echo "ok  账单已落库"

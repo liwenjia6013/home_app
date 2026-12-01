@@ -89,7 +89,6 @@ public final class ReminderPages {
 
             buildHead();
 
-            final Data.Reminder thisWeek = reminderThisWeek();
             // 页头到第一张卡留 4，之后列表卡间距统一 10（--space-gap-list）
             float gap = 4;
             if (!Notify.allowed(act)) {
@@ -97,16 +96,24 @@ public final class ReminderPages {
                 gap = Ui.GAP_LIST;
             }
             add(calendarCard(), gap);
-            add(billsCard(thisWeek == null), Ui.GAP_LIST);
 
             List<Data.Member> birthdays = membersWithBirthday();
-            if (!birthdays.isEmpty()) {
-                add(birthdayCard(birthdays), Ui.GAP_LIST);
-            }
-            if (thisWeek != null) {
-                add(myReminderCard(thisWeek), Ui.GAP_LIST);
+            // S17：A = 月历 → 账单 → 我的提醒 → 家人生日；B = 月历 → 空态卡 → 账单
+            if (hasCustomThisWeek()) {
+                add(billsCard(false), Ui.GAP_LIST);
+                Data.Reminder next = nearestCustom();
+                if (next != null) {
+                    add(myReminderCard(next), Ui.GAP_LIST);
+                }
+                if (!birthdays.isEmpty()) {
+                    add(birthdayCard(birthdays), Ui.GAP_LIST);
+                }
             } else {
                 add(emptyCard(), Ui.GAP_LIST);
+                add(billsCard(true), Ui.GAP_LIST);
+                if (!birthdays.isEmpty()) {
+                    add(birthdayCard(birthdays), Ui.GAP_LIST);
+                }
             }
         }
 
@@ -159,42 +166,68 @@ public final class ReminderPages {
         }
 
         /**
-         * 月历卡：v1.3 拍板回退到原月历实现（周日历条 / 翻周行 / 右上「回到本周」一并退掉）。
-         * 打点与「回到本周」在月历上的落法等 v1.3 设计定稿，这轮不自造替身。
+         * 月历卡（v1.3）：卡内边距 14，月份行 19 / 星期行 15 / 日期网格随当月周数 4–6 行 × 40。
+         * 12 月是 5 行（282 高），6 行月份 322 高、整页滚动（标准 6 的注明）。
          */
         private LinearLayout calendarCard() {
             LinearLayout cal = Ui.cardTight(Ui.CARD_TIGHT);
+
             LinearLayout calHead = Ui.row();
-            monthLabel = Ui.text(year + "年" + month + "月", 14f, Ui.INK, true);
+            monthLabel = Ui.text(year + "年" + month + "月", 13f, Ui.INK2, true);
             calHead.addView(monthLabel, Ui.weight(0, 1f));
-            IconView prev = Ui.icon("back", 16, Ui.INK2);
-            IconView next = Ui.icon("chev", 16, Ui.INK2);
+            // 回到今天：月份行右侧、翻月箭头之前；当前月也常显，点击回今天所在月并选中今天
+            TextView back = Ui.text("回到今天", 11f, Ui.BRAND, true);
+            back.setContentDescription("回到今天");
+            calHead.addView(back);
+            IconView prev = Ui.icon("back", 14, Ui.INK2);
+            IconView next = Ui.icon("chev", 14, Ui.INK2);
             prev.setContentDescription("上一月");
             next.setContentDescription("下一月");
-            calHead.addView(prev, sizeLp(16, 12));
-            calHead.addView(next, sizeLp(16, 8));
-            cal.addView(calHead);
-            Ui.tap(prev, v -> {
-                flipMonth(-1);
-            });
-            Ui.tap(next, v -> {
-                flipMonth(1);
-            });
+            // 画稿：回到今天 44 + 12 + 上 14 + 12 + 下 14 = 96 宽
+            calHead.addView(prev, iconLp(14, 12));
+            calHead.addView(next, iconLp(14, 12));
+            cal.addView(calHead, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(19)));
 
             LinearLayout week = Ui.row();
-            week.setPadding(0, Ui.dp(12), 0, Ui.dp(4));
+            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(15));
+            wlp.topMargin = Ui.dp(10);
             String[] names = {"日", "一", "二", "三", "四", "五", "六"};
             for (String n : names) {
                 TextView w = Ui.text(n, 10.5f, Ui.INK3, false);
                 w.setGravity(Gravity.CENTER);
-                week.addView(w, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                week.addView(w, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
             }
-            cal.addView(week);
+            cal.addView(week, wlp);
 
             grid = Ui.col();
-            cal.addView(grid);
+            LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            glp.topMargin = Ui.dp(10);
+            cal.addView(grid, glp);
             renderCalendar();
+
+            Ui.tap(prev, v -> flipMonth(-1));
+            Ui.tap(next, v -> flipMonth(1));
+            Ui.tap(back, v -> backToToday());
             return cal;
+        }
+
+        private void backToToday() {
+            year = Data.year();
+            month = Data.month();
+            selectedDay = Data.day();
+            monthLabel.setText(year + "年" + month + "月");
+            renderCalendar();
+            clearHighlights();
+        }
+
+        private void clearHighlights() {
+            for (LinearLayout row : reminderRows.values()) {
+                row.setBackground(null);
+            }
+            for (LinearLayout row : billRows.values()) {
+                row.setBackground(null);
+            }
         }
 
         private int unpaid() {
@@ -207,9 +240,9 @@ public final class ReminderPages {
             return n;
         }
 
-        private LinearLayout.LayoutParams sizeLp(int sizeDp, int rightMargin) {
+        private LinearLayout.LayoutParams iconLp(int sizeDp, int leftMargin) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(sizeDp), Ui.dp(sizeDp));
-            lp.rightMargin = Ui.dp(rightMargin);
+            lp.leftMargin = Ui.dp(leftMargin);
             return lp;
         }
 
@@ -245,63 +278,74 @@ public final class ReminderPages {
 
         private void renderCalendar() {
             grid.removeAllViews();
-            Calendar cal = Calendar.getInstance();
-            cal.set(year, month - 1, 1);
-            int firstDow = cal.get(Calendar.DAY_OF_WEEK) - 1;
-            int days = cal.getActualMaximum(Calendar.DAY_OF_MONTH);
-
-            LinearLayout weekRow = null;
-            for (int i = 0; i < firstDow + days; i++) {
-                if (i % 7 == 0) {
-                    weekRow = Ui.row();
-                    grid.addView(weekRow);
-                }
-                final int day = i - firstDow + 1;
-                FrameLayout cell = new FrameLayout(Ui.ctx());
-                if (day <= 0) {
-                    weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
-                    continue;
-                }
-                boolean isSelected = day == selectedDay;
-                boolean isToday = year == Data.year() && month == Data.month() && day == Data.day();
-                boolean hasBill = eventOn(day);
-                if (isSelected) {
-                    View circle = new View(Ui.ctx());
-                    circle.setBackground(Ui.bg(Ui.BRAND, 20));
-                    FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(Ui.dp(32), Ui.dp(32), Gravity.CENTER);
-                    cell.addView(circle, clp);
-
-                    circle.setScaleX(1.15f);
-                    circle.setScaleY(1.15f);
-                    circle.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Motion.SPRING).start();
-                } else if (isToday) {
-                    // 选中态是实心橙圈；今天是空心描边，两者可以同时出现在同一个月里。
-                    View ring = new View(Ui.ctx());
-                    ring.setBackground(Ui.strokeBg(0x00000000, 20, Ui.BRAND, 1));
-                    cell.addView(ring, new FrameLayout.LayoutParams(Ui.dp(32), Ui.dp(32), Gravity.CENTER));
-                }
-                TextView num = Ui.text(String.valueOf(day), 12.5f, isSelected ? 0xFFFFFFFF : Ui.INK, isSelected);
-                num.setGravity(Gravity.CENTER);
-                cell.addView(num, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
-                if (hasBill) {
-                    View dot = new View(Ui.ctx());
-                    dot.setBackground(Ui.bg(isSelected ? 0xFFFFFFFF : Ui.BRAND, 2));
-                    FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(Ui.dp(4), Ui.dp(4), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-                    dlp.bottomMargin = Ui.dp(6);
-                    cell.addView(dot, dlp);
-                }
-                cell.setContentDescription(day + "日"
-                        + (isToday ? " · 今天" : "")
-                        + (hasBill ? " · 有提醒" : ""));
-                final int dayIndex = day;
-                cell.setOnClickListener(v -> {
-                    selectDay(dayIndex);
-                });
-                weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
-            }
+            Calendar first = Calendar.getInstance();
+            first.set(year, month - 1, 1);
+            int firstDow = first.get(Calendar.DAY_OF_WEEK) - 1;
+            int days = first.getActualMaximum(Calendar.DAY_OF_MONTH);
             int total = firstDow + days;
-            for (int i = total; weekRow != null && i % 7 != 0; i++) {
-                weekRow.addView(new FrameLayout(Ui.ctx()), new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
+            // 按当月周数自适应 4–6 行；画稿 2026年12月是 5 行（卡高 282）
+            int rows = (total + 6) / 7;
+
+            Calendar prevCal = (Calendar) first.clone();
+            prevCal.add(Calendar.DAY_OF_MONTH, -1);
+            int prevDays = prevCal.getActualMaximum(Calendar.DAY_OF_MONTH);
+
+            for (int r = 0; r < rows; r++) {
+                LinearLayout weekRow = Ui.row();
+                for (int c = 0; c < 7; c++) {
+                    int index = r * 7 + c;
+                    final int day = index - firstDow + 1;
+                    FrameLayout cell = new FrameLayout(Ui.ctx());
+                    if (day < 1 || day > days) {
+                        // S19：非本月日期 ink-3、不可点、不参与打点
+                        int other = day < 1 ? prevDays + day : day - days;
+                        int otherMonth = day < 1 ? (month == 1 ? 12 : month - 1) : (month == 12 ? 1 : month + 1);
+                        TextView num = Ui.text(String.valueOf(other), 12.5f, Ui.INK3, false);
+                        num.setGravity(Gravity.CENTER);
+                        cell.addView(num, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+                        cell.setContentDescription(otherMonth + "月" + other + "日 · 非本月");
+                    } else {
+                        boolean isSelected = day == selectedDay;
+                        boolean isToday = year == Data.year() && month == Data.month() && day == Data.day();
+                        boolean hasEvent = eventOn(day);
+                        if (isSelected) {
+                            // S20：选中日 = 实心橙圈 30 + 白字（默认今天即选中）
+                            View circle = new View(Ui.ctx());
+                            circle.setBackground(Ui.bg(Ui.BRAND, 15));
+                            cell.addView(circle, new FrameLayout.LayoutParams(Ui.dp(30), Ui.dp(30), Gravity.CENTER));
+                            circle.setScaleX(1.15f);
+                            circle.setScaleY(1.15f);
+                            circle.animate().scaleX(1f).scaleY(1f).setDuration(220).setInterpolator(Motion.SPRING).start();
+                        } else if (isToday) {
+                            // 今天但未选中（翻到别的月时）：1px 主色描边 + 墨字
+                            View ring = new View(Ui.ctx());
+                            ring.setBackground(Ui.strokeBg(0x00000000, 15, Ui.BRAND, 1));
+                            cell.addView(ring, new FrameLayout.LayoutParams(Ui.dp(30), Ui.dp(30), Gravity.CENTER));
+                        }
+                        TextView num = Ui.text(String.valueOf(day), 12.5f,
+                                isSelected ? 0xFFFFFFFF : Ui.INK, isSelected);
+                        num.setGravity(Gravity.CENTER);
+                        cell.addView(num, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
+                        if (hasEvent) {
+                            // 打点：格底 4px，距格底 6；选中日（今天）的白点因此落在圈内底部、距圈底 1
+                            View dot = new View(Ui.ctx());
+                            dot.setBackground(Ui.bg(isSelected ? 0xFFFFFFFF : Ui.BRAND, 2));
+                            FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(Ui.dp(4), Ui.dp(4),
+                                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                            dlp.bottomMargin = Ui.dp(6);
+                            cell.addView(dot, dlp);
+                        }
+                        cell.setContentDescription(day + "日"
+                                + (isToday ? " · 今天" : "")
+                                + (hasEvent ? " · 有提醒" : ""));
+                        final int dayIndex = day;
+                        cell.setOnClickListener(v -> selectDay(dayIndex));
+                    }
+                    weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
+                }
+                grid.addView(weekRow);
             }
         }
 
@@ -318,18 +362,24 @@ public final class ReminderPages {
             return false;
         }
 
-        /** 某一天是否有提醒：不重复按完整日期、每年看月日、每月只看日（沿用回退前的月历口径）。 */
+        /**
+         * 某一天是否有提醒（v1.3 打点口径）：
+         * 每月 = 同日；每年 = 同月日；自定义 = 编辑页固定「重复间隔 每 1 年」，按每年展开；
+         * 不重复 = 完整年月日（date 没写年份时按今年）。
+         */
         private boolean reminderOn(Data.Reminder r, int y, int m, int d) {
+            int dy = datePart(r.date, 1);
+            int dm = datePart(r.date, 2);
             if (datePart(r.date, 3) != d) {
                 return false;
             }
             if (r.repeatIndex == 2) {
                 return true;
             }
-            if (datePart(r.date, 2) != m) {
-                return false;
+            if (r.repeatIndex == 1 || r.repeatIndex == 3) {
+                return dm == m;
             }
-            return r.repeatIndex != 0 || datePart(r.date, 1) == 0 || datePart(r.date, 1) == y;
+            return dm == m && (dy == 0 || dy == y);
         }
 
         private boolean eventOn(int day) {
@@ -528,8 +578,11 @@ public final class ReminderPages {
             return card;
         }
 
-        /** 本周是否还有自定义提醒：决定「我的提醒」卡还是空态卡；与月历翻到哪个月无关。 */
-        private Data.Reminder reminderThisWeek() {
+        /**
+         * 空态判定（S23）= 只看自定义提醒：本周（今天所在周，周日为起点）没有任何自定义提醒 → 空态。
+         * 账单与生日各有独立卡片，不影响这里的判定；生日自动项也不算自定义提醒。
+         */
+        private boolean hasCustomThisWeek() {
             Calendar start = Calendar.getInstance();
             start.set(Calendar.HOUR_OF_DAY, 0);
             start.set(Calendar.MINUTE, 0);
@@ -543,16 +596,72 @@ public final class ReminderPages {
                 int m = c.get(Calendar.MONTH) + 1;
                 int d = c.get(Calendar.DAY_OF_MONTH);
                 for (Data.Reminder r : Data.REMINDERS) {
-                    // 生日提醒由「家人生日」卡承接，不算进「我的提醒」/空态判定
                     if (r.title.startsWith(Data.BIRTH_PREFIX)) {
                         continue;
                     }
                     if (reminderOn(r, y, m, d)) {
-                        return r;
+                        return true;
                     }
                 }
             }
+            return false;
+        }
+
+        /**
+         * 「我的提醒」卡的这一条 = 最近即将触发的一条（S22：按触发时间，不是按创建顺序）。
+         * 未来 400 天内找不到就退回最近一条已触发的自定义提醒，卡不空着。
+         */
+        private Data.Reminder nearestCustom() {
+            Calendar now = Calendar.getInstance();
+            int nowMinute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+            Calendar start = (Calendar) now.clone();
+            start.set(Calendar.HOUR_OF_DAY, 0);
+            start.set(Calendar.MINUTE, 0);
+            start.set(Calendar.SECOND, 0);
+            start.set(Calendar.MILLISECOND, 0);
+            for (int i = 0; i < 400; i++) {
+                Calendar c = (Calendar) start.clone();
+                c.add(Calendar.DAY_OF_MONTH, i);
+                int y = c.get(Calendar.YEAR);
+                int m = c.get(Calendar.MONTH) + 1;
+                int d = c.get(Calendar.DAY_OF_MONTH);
+                Data.Reminder best = null;
+                int bestMinute = Integer.MAX_VALUE;
+                for (Data.Reminder r : Data.REMINDERS) {
+                    if (r.title.startsWith(Data.BIRTH_PREFIX)) {
+                        continue;
+                    }
+                    if (!reminderOn(r, y, m, d)) {
+                        continue;
+                    }
+                    int minute = minuteOf(r.time);
+                    // 今天已经过点的时段不算「即将触发」
+                    if (i == 0 && minute <= nowMinute) {
+                        continue;
+                    }
+                    if (minute < bestMinute) {
+                        bestMinute = minute;
+                        best = r;
+                    }
+                }
+                if (best != null) {
+                    return best;
+                }
+            }
+            for (Data.Reminder r : Data.REMINDERS) {
+                if (!r.title.startsWith(Data.BIRTH_PREFIX)) {
+                    return r;
+                }
+            }
             return null;
+        }
+
+        private static int minuteOf(String time) {
+            java.util.regex.Matcher mt = Pattern.compile("(\\d{1,2}):(\\d{2})").matcher(time == null ? "" : time);
+            if (!mt.find()) {
+                return 0;
+            }
+            return Integer.parseInt(mt.group(1)) * 60 + Integer.parseInt(mt.group(2));
         }
 
         private List<Data.Member> membersWithBirthday() {
