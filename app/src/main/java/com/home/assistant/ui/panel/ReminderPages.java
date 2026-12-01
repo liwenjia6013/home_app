@@ -782,6 +782,11 @@ public final class ReminderPages {
     }
 
     public static class ReminderEdit extends Page {
+        /** 吸底 CTA：48 高、底距 20；滚动区底部再留 32，保证最底部元素滚到底时不会被 CTA 盖住 */
+        private static final int CTA_HEIGHT = 48;
+        private static final int CTA_BOTTOM = 20;
+        private static final int CTA_GAP = 32;
+
         private final Data.Reminder editing;
         private final Runnable after;
         private EditText titleInput;
@@ -811,8 +816,8 @@ public final class ReminderPages {
         @Override
         protected void build() {
             setRightAction(this::save);
-            // 吸底 CTA 盖住正文末尾，正文底部留出 CTA 与间距
-            body.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(20), Ui.dp(92));
+            // 吸底 CTA 浮在正文上：滚动区底部留白 = CTA 高 + CTA 底距 + 间距，滚到底时最后一行也不会被 CTA 压住
+            body.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(20), Ui.dp(CTA_HEIGHT + CTA_BOTTOM + CTA_GAP));
             addBottomCta();
 
             if (editing != null) {
