@@ -16,6 +16,10 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 cd "$ROOT"
+# 模拟器/真机休眠时 uiautomator dump 抓不到内容，首条断言会误失败；先唤醒并保持常亮再动包
+"$ADB" shell input keyevent KEYCODE_WAKEUP >/dev/null 2>&1 || true
+"$ADB" shell wm dismiss-keyguard >/dev/null 2>&1 || true
+"$ADB" shell svc power stayon true >/dev/null 2>&1 || true
 # 已有 JAVA_HOME（例如 source 过 .toolchain/env.sh）就直接用，没有再问系统要。
 # 本机没有系统级 JDK 时 java_home 会报「Unable to locate a Java Runtime」，兜住它别让构建噪音刷屏。
 JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17 2>/dev/null || true)}" ./gradlew assembleDebug --offline -q

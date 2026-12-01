@@ -98,6 +98,26 @@ public final class Notify {
         if (!hasPending()) {
             return;
         }
+        requestOnce(a);
+    }
+
+    /**
+     * B5d：保存提醒后补一次申请。首装空档案首次进入时没有待排期提醒、不会问，
+     * 用户刚建的第一条提醒建完就该问一次，否则要等下次启动才弹（那条提醒可能永远不响）。
+     * 仍然只主动问一次：已授权或 asked 已置位都不再弹，避免每次保存都弹。
+     */
+    public static void askAfterSave(Activity a) {
+        if (Build.VERSION.SDK_INT < 33 || allowed(a)) {
+            return;
+        }
+        if (prefs(a).getBoolean(KEY_ASKED, false)) {
+            return;
+        }
+        requestOnce(a);
+    }
+
+    /** 只弹一次的系统权限请求：先落 asked 标记，再 request，调用方负责判重。 */
+    private static void requestOnce(Activity a) {
         prefs(a).edit().putBoolean(KEY_ASKED, true).apply();
         a.requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
     }

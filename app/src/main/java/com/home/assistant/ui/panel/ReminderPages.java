@@ -668,6 +668,8 @@ public final class ReminderPages {
             Store.save(act);
             // 新增/修改后立即重排，不用等下一次 onPause，否则刚建的提醒要退到后台才生效
             Notify.reschedule(act);
+            // B5d：首装空档案首次进入不会问权限；第一条提醒保存后补问一次（只主动问一次）
+            Notify.askAfterSave(act);
             if (after != null) {
                 after.run();
             }
