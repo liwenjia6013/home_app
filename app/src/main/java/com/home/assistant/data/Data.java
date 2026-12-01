@@ -40,6 +40,13 @@ public final class Data {
         public String birth;
         public String id;
 
+        /** 生日日历口径："solar" / "lunar"；空 = 公历（老数据没这三个字段）。 */
+        public String birthCal = "";
+        /** 农历生日 yyyy-MM-dd（月用平月 01–12），仅 birthCal="lunar" 时有意义。 */
+        public String birthLunar = "";
+        /** "1" = 闰月出生；其它 = 平月。只影响展示，折算一律按平月。 */
+        public String birthLeap = "";
+
         public String note = "";
         public final List<String> phones = new ArrayList<>();
 
@@ -51,6 +58,47 @@ public final class Data {
             for (String p : phones) {
                 this.phones.add(p);
             }
+        }
+
+        /** 农历 {月, 日, 闰(1/0)}；不是农历生日或出生农历值非法时返回 null（调用方降级当公历）。 */
+        public int[] lunarParts() {
+            if (!"lunar".equals(birthCal)) {
+                return null;
+            }
+            String v = birthLunar == null ? "" : birthLunar.trim();
+            if (!v.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                return null;
+            }
+            int y = Integer.parseInt(v.substring(0, 4));
+            int m = Integer.parseInt(v.substring(5, 7));
+            int d = Integer.parseInt(v.substring(8, 10));
+            boolean leap = "1".equals(birthLeap);
+            if (!Lunar.supported(y) || m < 1 || m > 12 || d < 1 || d > 30) {
+                return null;
+            }
+            if (Lunar.monthDays(y, m, leap) < d) {
+                return null;
+            }
+            return new int[]{m, d, leap ? 1 : 0};
+        }
+
+        /** 是否按农历生日处理（非法农历降级当公历）。 */
+        public boolean isLunarBirth() {
+            return lunarParts() != null;
+        }
+
+        /** 「四月初九」/「闰四月初九」；非农历返回空串。 */
+        public String lunarText() {
+            int[] l = lunarParts();
+            return l == null ? "" : Lunar.lunarText(l[0], l[1], l[2] == 1);
+        }
+
+        /** 出生农历年（用于干支年展示）；非农历返回 0。 */
+        public int lunarBirthYear() {
+            if (lunarParts() == null) {
+                return 0;
+            }
+            return Integer.parseInt(birthLunar.substring(0, 4));
         }
 
         public String age() {
@@ -275,7 +323,12 @@ public final class Data {
             REMINDERS.add(0, found);
         }
         found.title = BIRTH_PREFIX + m.name;
-        String next = nextBirthday(bm, bd);
+        int[] nextDate = nextBirthdayOf(m);
+        if (nextDate == null) {
+            REMINDERS.remove(found);
+            return;
+        }
+        String next = nextDate[0] + "年" + nextDate[1] + "月" + nextDate[2] + "日";
         found.note = next + " · 每年 · 本机提醒";
         found.when = when;
         // C4：date 存「下一次生日」而不是出生年；只存出生年的话，改成不重复后日期会落到 2010 年，永远不再触发
@@ -283,6 +336,49 @@ public final class Data {
         found.time = "09:00";
         found.repeat = "每年";
         found.repeatIndex = 1;
+    }
+
+    /**
+     * 下一次生日的公历 {y,m,d}：农历生日按「目标农历年」折算（闰月按平月、小月三十取廿九），
+     * 公历生日按现状（2 月 29 日在平年取 2 月 28）。无生日 / 非法返回 null。
+     */
+    public static int[] nextBirthdayOf(Member m) {
+        if (m == null) {
+            return null;
+        }
+        int[] l = m.lunarParts();
+        if (l != null) {
+            int[] lunarToday = Lunar.solarToLunar(year(), month(), day());
+            int ly = lunarToday == null ? year() : lunarToday[0];
+            int[] a = Lunar.fold(l[0], l[1], ly);
+            if (a != null && !before(a[0], a[1], a[2])) {
+                return a;
+            }
+            return Lunar.fold(l[0], l[1], ly + 1);
+        }
+        String birth = m.birth == null ? "" : m.birth;
+        if (!birth.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            return null;
+        }
+        int bm = Integer.parseInt(birth.substring(5, 7));
+        int bd = Integer.parseInt(birth.substring(8, 10));
+        int y = year();
+        if (bm * 100 + clampDay(y, bm, bd) < month() * 100 + day()) {
+            y++;
+        }
+        return new int[]{y, bm, clampDay(y, bm, bd)};
+    }
+
+    /** 把「今天」之前就算已过（当天算没过）。 */
+    private static boolean before(int y, int m, int d) {
+        int today = year() * 10000 + month() * 100 + day();
+        return y * 10000 + m * 100 + d < today;
+    }
+
+    /** 目标年的该月没有这一天时取当月最后一天（2/29 平年 → 2/28）。 */
+    private static int clampDay(int y, int m, int d) {
+        int max = java.time.YearMonth.of(y, m).lengthOfMonth();
+        return Math.min(d, max);
     }
 
     /** 今年生日还没过就是今年，当天也算今年；已过则明年。2 月 29 日在平年由排期侧钳到 2 月 28 日。 */

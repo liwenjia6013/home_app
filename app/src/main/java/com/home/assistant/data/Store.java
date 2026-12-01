@@ -698,6 +698,9 @@ public final class Store {
                     .put("name", m.name)
                     .put("role", m.role)
                     .put("birth", m.birth)
+                    .put("birthCal", m.birthCal == null ? "" : m.birthCal)
+                    .put("birthLunar", m.birthLunar == null ? "" : m.birthLunar)
+                    .put("birthLeap", m.birthLeap == null ? "" : m.birthLeap)
                     .put("id", m.id)
                     .put("note", m.note)
                     .put("phones", new JSONArray(m.phones)));
@@ -857,6 +860,10 @@ public final class Store {
                     str(o, "birth", base == null ? "" : base.birth),
                     str(o, "id", base == null ? name : base.id));
             m.note = str(o, "note", base == null ? "" : base.note);
+            // 只加不改：老 json 没有这三个字段 → 空 → 按公历处理（不做迁移、不提示）
+            m.birthCal = str(o, "birthCal", base == null ? "" : base.birthCal);
+            m.birthLunar = str(o, "birthLunar", base == null ? "" : base.birthLunar);
+            m.birthLeap = str(o, "birthLeap", base == null ? "" : base.birthLeap);
             JSONArray phones = o.optJSONArray("phones");
             if (phones != null) {
                 for (int k = 0; k < phones.length(); k++) {

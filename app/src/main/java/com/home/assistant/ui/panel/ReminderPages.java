@@ -493,7 +493,10 @@ public final class ReminderPages {
                 row.addView(Ui.initials(m.name, 34));
                 LinearLayout col = Ui.col();
                 col.addView(Ui.text(m.name + " · " + m.role, 13f, Ui.INK, true));
-                TextView meta = Ui.text(birthMeta(m.birth), 10.5f, Ui.INK3, false);
+                TextView meta = Ui.text(birthMeta(m), 10.5f, Ui.INK3, false);
+                // 超长（闰四月初九 + 天数 + 每年）单行省略，不撑高 53 的行
+                meta.setSingleLine(true);
+                meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 meta.setPadding(0, Ui.dp(3), 0, 0);
                 col.addView(meta);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -676,28 +679,32 @@ public final class ReminderPages {
                     list.add(m);
                 }
             }
-            Collections.sort(list, (a, b) -> daysToBirthday(a.birth) - daysToBirthday(b.birth));
+            Collections.sort(list, (a, b) -> daysToBirthday(a) - daysToBirthday(b));
             return list;
         }
 
-        private String birthMeta(String birth) {
-            int m = Integer.parseInt(birth.substring(5, 7));
-            int d = Integer.parseInt(birth.substring(8, 10));
-            int days = daysToBirthday(birth);
+        private String birthMeta(Data.Member m) {
+            int[] next = Data.nextBirthdayOf(m);
+            if (next == null) {
+                return "";
+            }
+            int days = daysFromToday(next);
             String left = days == 0 ? "今天生日" : "还有 " + days + " 天";
-            return m + "月" + d + "日 · " + left + " · 每年";
+            // 农历生日：主显示农历原文，天数仍按折算后的公历算（闰月带「闰」）
+            String when = m.isLunarBirth() ? "农历 " + m.lunarText() : next[1] + "月" + next[2] + "日";
+            return when + " · " + left + " · 每年";
         }
 
-        private static int daysToBirthday(String birth) {
-            int m = Integer.parseInt(birth.substring(5, 7));
-            int d = Integer.parseInt(birth.substring(8, 10));
-            Calendar today = Calendar.getInstance();
-            today.set(Calendar.HOUR_OF_DAY, 0);
-            today.set(Calendar.MINUTE, 0);
-            today.set(Calendar.SECOND, 0);
-            today.set(Calendar.MILLISECOND, 0);
-            Calendar next = nextBirthday(today, m, d);
-            return (int) Math.round((next.getTimeInMillis() - today.getTimeInMillis()) / 86400000d);
+        /** 折算后的下一次生日距今天几天（当天 = 0）。 */
+        private static int daysFromToday(int[] next) {
+            java.time.LocalDate today = java.time.LocalDate.now();
+            java.time.LocalDate target = java.time.LocalDate.of(next[0], next[1], next[2]);
+            return (int) java.time.temporal.ChronoUnit.DAYS.between(today, target);
+        }
+
+        private static int daysToBirthday(Data.Member m) {
+            int[] next = Data.nextBirthdayOf(m);
+            return next == null ? Integer.MAX_VALUE : daysFromToday(next);
         }
 
         /** 今年生日还没过就是今年，当天也算今年；2 月 29 日在平年钳到 2 月 28 日。 */

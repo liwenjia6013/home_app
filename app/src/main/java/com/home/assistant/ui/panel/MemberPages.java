@@ -13,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.home.assistant.data.Data;
+import com.home.assistant.data.Lunar;
 import com.home.assistant.data.Store;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.IconView;
@@ -240,7 +241,11 @@ public final class MemberPages {
             LinearLayout col = Ui.col();
             col.addView(Ui.text(m.name, 16f, Ui.INK, true));
             String age = m.age();
-            TextView meta = Ui.text(m.birth + (age.isEmpty() ? "" : " · " + age), 11f, Ui.INK2, false);
+            // 农历生日：主显示农历原文（闰月带「闰」），公历生日保持原格式
+            String birthText = m.isLunarBirth() ? "农历 " + m.lunarText() : m.birth;
+            TextView meta = Ui.text(birthText + (age.isEmpty() ? "" : " · " + age), 11f, Ui.INK2, false);
+            meta.setSingleLine(true);
+            meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
             meta.setPadding(0, Ui.dp(4), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
@@ -258,7 +263,7 @@ public final class MemberPages {
 
             LinearLayout info = Ui.card(Ui.CARD, 16f, 0);
             info.setPadding(Ui.dp(15), Ui.dp(9), Ui.dp(15), Ui.dp(9));
-            info.addView(infoRow("出生日期", m.birth, null, null));
+            info.addView(infoRow("出生日期", birthDetail(m), null, null));
             info.addView(infoRow("身份证号", Data.idGroups(m.id), m.id, "已复制身份证号"));
             for (int i = 0; i < m.phones.size(); i++) {
                 String label = i == 0 ? "手机号" : "手机号 " + (i + 1);
@@ -348,6 +353,21 @@ public final class MemberPages {
             row.addView(copy, clp);
             return row;
         }
+    }
+
+    /** 成员详情「出生日期」：农历生日显示「乙巳年 四月初九（今年 5 月 25 日）」。 */
+    static String birthDetail(Data.Member m) {
+        if (m == null || !m.isLunarBirth()) {
+            return m == null ? "" : m.birth;
+        }
+        int[] l = m.lunarParts();
+        int by = m.lunarBirthYear();
+        String ganzhi = by > 0 ? Lunar.ganzhi(by) + "年 " : "";
+        int[] lunarToday = Lunar.solarToLunar(Data.year(), Data.month(), Data.day());
+        int ly = lunarToday == null ? Data.year() : lunarToday[0];
+        int[] fold = Lunar.fold(l[0], l[1], ly);
+        String tail = fold == null ? "" : "（今年 " + fold[1] + " 月 " + fold[2] + " 日）";
+        return ganzhi + m.lunarText() + tail;
     }
 
     public static class MemberEdit extends Page {
