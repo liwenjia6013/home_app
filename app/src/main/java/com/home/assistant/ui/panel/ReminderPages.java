@@ -1028,8 +1028,8 @@ public final class ReminderPages {
             titleBlock.setBackground(Ui.strokeBg(0x00000000, 8, Ui.DANGER, 1));
             titleBlock.setPadding(Ui.dp(10), Ui.dp(6), Ui.dp(10), Ui.dp(6));
             errorText.setVisibility(View.VISIBLE);
-            // D 屏：错误态下删掉页尾说明，给 toast 让位（画稿 D 屏没有这行）
-            footerTip.setVisibility(View.GONE);
+            // D 屏：错误态下页尾说明不显示，但保留占位（INVISIBLE），避免说明消失时下方元素跳动
+            footerTip.setVisibility(View.INVISIBLE);
             titleInput.requestFocus();
             // D 屏：toast 底距按 CTA 顶 776 + 20 间隔（844-756=88）
             Overlay.toast(act, "提醒事项不能为空", Ui.dp(88));
