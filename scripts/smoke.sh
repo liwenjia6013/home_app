@@ -23,6 +23,9 @@ cd "$ROOT"
 # 已有 JAVA_HOME（例如 source 过 .toolchain/env.sh）就直接用，没有再问系统要。
 # 本机没有系统级 JDK 时 java_home 会报「Unable to locate a Java Runtime」，兜住它别让构建噪音刷屏。
 JAVA_HOME="${JAVA_HOME:-$(/usr/libexec/java_home -v 17 2>/dev/null || true)}" ./gradlew assembleDebug --offline -q
+# 运行中的 App 直接卸载，在设备休眠/低内存时会撞 remove-task 竞态（logcat: Destroy timeout of
+# remove-task → 进程被杀 → failed to attach），首条断言就误失败；先强停再卸，别让卸载和进程打架。
+"$ADB" shell am force-stop "$PKG" >/dev/null 2>&1 || true
 # 先卸载：调试包与 release 包签名不同，直接 -r 会 INSTALL_FAILED_UPDATE_INCOMPATIBLE。
 "$ADB" uninstall "$PKG" >/dev/null 2>&1 || true
 "$ADB" install "$APK" >/dev/null
