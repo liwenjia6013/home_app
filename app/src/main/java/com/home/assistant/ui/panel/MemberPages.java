@@ -381,6 +381,21 @@ public final class MemberPages {
         boolean bad;           // 原农历值无法识别
         boolean empty;         // 成员原本没有生日
 
+        BirthPick copy() {
+            BirthPick p = new BirthPick();
+            p.mode = mode;
+            p.sy = sy;
+            p.sm = sm;
+            p.sd = sd;
+            p.ly = ly;
+            p.lm = lm;
+            p.ld = ld;
+            p.leap = leap;
+            p.bad = bad;
+            p.empty = empty;
+            return p;
+        }
+
         static BirthPick of(Data.Member m) {
             BirthPick p = new BirthPick();
             String birth = m == null || m.birth == null ? "" : m.birth.trim();
@@ -461,6 +476,14 @@ public final class MemberPages {
         }
 
         void applyTo(Data.Member target) {
+            if (empty) {
+                // 没选过生日就是真空值：不写日期、不挂日历口径，提醒/打点/生日卡都不该出现
+                target.birth = "";
+                target.birthCal = "";
+                target.birthLunar = "";
+                target.birthLeap = "";
+                return;
+            }
             target.birth = solarText();
             if (mode == 1) {
                 target.birthCal = "lunar";
@@ -631,8 +654,9 @@ public final class MemberPages {
             TextView cancel = Ui.text("取消", 14f, Ui.INK3, false);
             titleRow.addView(cancel);
 
-            final boolean lunarAllowed = pick.sy >= 1900 && pick.sy <= 2100;
-            final Segment seg = new Segment(act, new String[]{"公历", "农历"}, lunarAllowed ? pick.mode : 0);
+            final BirthPick d = pick.copy();
+            final boolean lunarAllowed = d.sy >= 1900 && d.sy <= 2100;
+            final Segment seg = new Segment(act, new String[]{"公历", "农历"}, lunarAllowed ? d.mode : 0);
             LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(36));
             segLp.topMargin = Ui.dp(14);
             sheet.addView(seg, segLp);
@@ -669,21 +693,21 @@ public final class MemberPages {
             final Runnable rebuild = new Runnable() {
                 @Override
                 public void run() {
-                    if (pick.mode == 0) {
-                        wy.setItems(yearLabels(), pick.sy - 1900);
-                        wm.setItems(solarMonthLabels(), pick.sm - 1);
-                        wd.setItems(solarDayLabels(pick.sy, pick.sm), pick.sd - 1);
+                    if (d.mode == 0) {
+                        wy.setItems(yearLabels(), d.sy - 1900);
+                        wm.setItems(solarMonthLabels(), d.sm - 1);
+                        wd.setItems(solarDayLabels(d.sy, d.sm), d.sd - 1);
                     } else {
-                        wy.setItems(yearLabels(), pick.ly - 1900);
-                        String[] ml = lunarMonthLabels(pick.ly, monthOf, leapOf);
-                        wm.setItems(ml, indexOfMonth(monthOf, leapOf, pick.lm, pick.leap));
-                        wd.setItems(lunarDayLabels(pick.ly, pick.lm, pick.leap), pick.ld - 1);
+                        wy.setItems(yearLabels(), d.ly - 1900);
+                        String[] ml = lunarMonthLabels(d.ly, monthOf, leapOf);
+                        wm.setItems(ml, indexOfMonth(monthOf, leapOf, d.lm, d.leap));
+                        wd.setItems(lunarDayLabels(d.ly, d.lm, d.leap), d.ld - 1);
                     }
-                    hint.setTextColor(pick.bad ? Ui.DANGER : Ui.INK3);
-                    if (pick.bad) {
+                    hint.setTextColor(d.bad ? Ui.DANGER : Ui.INK3);
+                    if (d.bad) {
                         hint.setText("原日期无法识别，请重新选择");
-                    } else if (pick.mode == 1 && pick.leap) {
-                        hint.setText("闰月出生：每年按 " + Lunar.monthName(pick.lm) + " 过生日");
+                    } else if (d.mode == 1 && d.leap) {
+                        hint.setText("闰月出生：每年按 " + Lunar.monthName(d.lm) + " 过生日");
                     } else {
                         hint.setText("");
                     }
@@ -693,18 +717,18 @@ public final class MemberPages {
             wy.setOnPick(new Wheel.OnPick() {
                 @Override
                 public void onPick(int index) {
-                    if (pick.mode == 0) {
-                        pick.sy = 1900 + index;
-                        pick.sd = Math.min(pick.sd, java.time.YearMonth.of(pick.sy, pick.sm).lengthOfMonth());
-                        pick.syncLunarFromSolar();
+                    if (d.mode == 0) {
+                        d.sy = 1900 + index;
+                        d.sd = Math.min(d.sd, java.time.YearMonth.of(d.sy, d.sm).lengthOfMonth());
+                        d.syncLunarFromSolar();
                     } else {
-                        pick.ly = 1900 + index;
-                        pick.lm = Math.max(1, Math.min(12, pick.lm));
-                        if (pick.leap && Lunar.leapMonth(pick.ly) != pick.lm) {
-                            pick.leap = false;   // 新年没有这个闰月 → 回到平月
+                        d.ly = 1900 + index;
+                        d.lm = Math.max(1, Math.min(12, d.lm));
+                        if (d.leap && Lunar.leapMonth(d.ly) != d.lm) {
+                            d.leap = false;   // 新年没有这个闰月 → 回到平月
                         }
-                        pick.ld = Math.min(pick.ld, Math.max(1, Lunar.monthDays(pick.ly, pick.lm, pick.leap)));
-                        pick.syncSolarFromLunar();
+                        d.ld = Math.min(d.ld, Math.max(1, Lunar.monthDays(d.ly, d.lm, d.leap)));
+                        d.syncSolarFromLunar();
                     }
                     rebuild.run();
                 }
@@ -712,15 +736,15 @@ public final class MemberPages {
             wm.setOnPick(new Wheel.OnPick() {
                 @Override
                 public void onPick(int index) {
-                    if (pick.mode == 0) {
-                        pick.sm = index + 1;
-                        pick.sd = Math.min(pick.sd, java.time.YearMonth.of(pick.sy, pick.sm).lengthOfMonth());
-                        pick.syncLunarFromSolar();
+                    if (d.mode == 0) {
+                        d.sm = index + 1;
+                        d.sd = Math.min(d.sd, java.time.YearMonth.of(d.sy, d.sm).lengthOfMonth());
+                        d.syncLunarFromSolar();
                     } else {
-                        pick.lm = monthOf[index];
-                        pick.leap = leapOf[index];
-                        pick.ld = Math.min(pick.ld, Math.max(1, Lunar.monthDays(pick.ly, pick.lm, pick.leap)));
-                        pick.syncSolarFromLunar();
+                        d.lm = monthOf[index];
+                        d.leap = leapOf[index];
+                        d.ld = Math.min(d.ld, Math.max(1, Lunar.monthDays(d.ly, d.lm, d.leap)));
+                        d.syncSolarFromLunar();
                     }
                     rebuild.run();
                 }
@@ -728,12 +752,12 @@ public final class MemberPages {
             wd.setOnPick(new Wheel.OnPick() {
                 @Override
                 public void onPick(int index) {
-                    if (pick.mode == 0) {
-                        pick.sd = index + 1;
-                        pick.syncLunarFromSolar();
+                    if (d.mode == 0) {
+                        d.sd = index + 1;
+                        d.syncLunarFromSolar();
                     } else {
-                        pick.ld = index + 1;
-                        pick.syncSolarFromLunar();
+                        d.ld = index + 1;
+                        d.syncSolarFromLunar();
                     }
                     rebuild.run();
                 }
@@ -747,11 +771,11 @@ public final class MemberPages {
                         seg.select(0);
                         return;
                     }
-                    pick.mode = index;
+                    d.mode = index;
                     if (index == 1) {
-                        pick.syncLunarFromSolar();
+                        d.syncLunarFromSolar();
                     } else {
-                        pick.syncSolarFromLunar();
+                        d.syncSolarFromLunar();
                     }
                     rebuild.run();
                 }
@@ -760,10 +784,13 @@ public final class MemberPages {
             cancel.setOnClickListener(v -> closeLayer(layer));
             scrim.setOnClickListener(v -> closeLayer(layer));
             ok.setOnClickListener(v -> {
-                pick.bad = false;
-                pick.empty = false;
+                d.bad = false;
+                // 点「确定」就是明确选定滚轮上这一天（原本没生日也一样）；只有「取消 / 点遮罩」才丢弃草稿。
+                // 「未改动点确定视为无操作」在已有日期时自然成立：值没变，写盘内容不变。
+                d.empty = false;
+                pick = d;
                 birthValue.setText(pick.display());
-                birthValue.setTextColor(Ui.INK);
+                birthValue.setTextColor(pick.empty ? Ui.INK3 : Ui.INK);
                 closeLayer(layer);
             });
 
@@ -856,7 +883,7 @@ public final class MemberPages {
                 return;
             }
             // 出生日期由选择器产出（不再手输），空 = 不填
-            String birth = pick.solarText();
+            String birth = pick.empty ? "" : pick.solarText();
             String[] roles = {"户主", "配偶", "子女", "长辈"};
             List<String> phones = new ArrayList<>();
             for (EditText e : phoneInputs) {
