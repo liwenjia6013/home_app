@@ -120,7 +120,10 @@ public final class Data {
         public String sub() {
             String phone = phones.isEmpty() ? "" : maskPhone(phones.get(0));
             if ("子女".equals(role)) {
-                String b = birth == null || birth.isEmpty() ? "" : "出生 " + birth;
+                // 农历生日在列表行也显示农历（第五处显示，与详情/生日卡口径一致）
+                String b = isLunarBirth()
+                        ? "出生 农历 " + lunarText()
+                        : (birth == null || birth.isEmpty() ? "" : "出生 " + birth);
                 return phone.isEmpty() ? b : (b.isEmpty() ? phone : b + " · " + phone);
             }
             if ("长辈".equals(role)) {

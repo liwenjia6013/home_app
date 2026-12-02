@@ -1,6 +1,10 @@
 package com.home.assistant.ui.view;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -17,9 +21,13 @@ public class Segment extends FrameLayout {
 
     private final int count;
     private int selected;
-    private final View indicator;
     private final TextView[] tabs;
     private OnSelect listener;
+    /** 选中段白底的横向位置（像素），自绘，不用子 View —— 子 View 首帧改 LayoutParams 不生效 */
+    private float pillX;
+    private ValueAnimator pillAnim;
+    private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF pillRect = new RectF();
 
     public Segment(Context c, String[] items, int index) {
         super(c);
@@ -29,12 +37,7 @@ public class Segment extends FrameLayout {
         int h = Ui.dp(40);
         setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h));
 
-        indicator = new View(c);
-        indicator.setBackground(Ui.bg(0xFFFFFFFF, 9));
-        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(0, Ui.dp(34));
-        ilp.topMargin = Ui.dp(3);
-        ilp.leftMargin = Ui.dp(3);
-        addView(indicator, ilp);
+        pillPaint.setColor(0xFFFFFFFF);
 
         LinearLayout bar = Ui.row();
         bar.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h));
@@ -90,21 +93,53 @@ public class Segment extends FrameLayout {
         if (cell == 0) {
             return;
         }
-        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) indicator.getLayoutParams();
-        lp.width = cell - Ui.dp(6);
-        lp.leftMargin = Ui.dp(3);
-        indicator.setLayoutParams(lp);
         float x = selected * cell;
-        if (animate) {
-            indicator.animate().translationX(x).setDuration(220).setInterpolator(Motion.SPRING).start();
-        } else {
-            indicator.setTranslationX(x);
+        if (!animate) {
+            pillX = x;
+            invalidate();
+            return;
         }
+        if (pillAnim != null) {
+            pillAnim.cancel();
+        }
+        ValueAnimator a = ValueAnimator.ofFloat(pillX, x);
+        a.setDuration(220);
+        a.setInterpolator(Motion.SPRING);
+        a.addUpdateListener(animation -> {
+            pillX = (float) animation.getAnimatedValue();
+            invalidate();
+        });
+        pillAnim = a;
+        a.start();
+    }
+
+    /** 选中段白底画在 tab 文字下面（自绘，保证首帧就有）。 */
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        int cell = getWidth() / count;
+        if (cell > 0) {
+            int inset = Ui.dp(3);
+            int top = Ui.dp(3);
+            int height = Math.min(Ui.dp(34), getHeight() - inset * 2);
+            pillRect.set(pillX + inset, top, pillX + cell - inset, top + height);
+            canvas.drawRoundRect(pillRect, Ui.dp(9), Ui.dp(9), pillPaint);
+        }
+        super.dispatchDraw(canvas);
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
         place(false);
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        // 宽度定下来后把白底放到选中段（首帧 before 布局时 getWidth 还是 0）
+        int cell = getWidth() / count;
+        if (cell > 0 && pillAnim == null) {
+            pillX = selected * cell;
+        }
     }
 }
