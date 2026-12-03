@@ -2,6 +2,7 @@ package com.home.assistant.ui.panel;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.text.TextUtils;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.view.Gravity;
@@ -62,20 +63,16 @@ public final class ArchivePages {
         protected void build() {
             navInset();
 
+            // 页头只保留标题 + 头像（副行「N 份合同 · M 份证件 · K 条备忘」已删，信息由入口卡承担）
             LinearLayout head = Ui.row();
-            LinearLayout left = Ui.col();
-            left.addView(Ui.text(Data.CONTRACTS.size() + " 份合同 · " + Data.CERTS.size() + " 份证件 · " + Data.NOTES.size() + " 条备忘", 11f, Ui.INK3, false));
-            TextView t = Ui.title("家庭档案", 24f);
-            t.setPadding(0, Ui.dp(6), 0, 0);
-            left.addView(t);
-            head.addView(left, Ui.weight(0, 1f));
+            head.addView(Ui.title("家庭档案", 24f), Ui.weight(0, 1f));
             View avatar = Ui.familyAvatar(46);
             avatar.setOnClickListener(v -> {
                 act.showTab(3);
                 act.push(new SettingPages.Profile(act));
             });
             head.addView(avatar);
-            add(head, 12);
+            add(head, 0, Ui.dp(64));
 
             // 数据读不出来时先示警，不能让用户以为档案真的空了（不自动覆盖损坏文件）
             if (Data.CORRUPT) {
@@ -83,21 +80,9 @@ public final class ArchivePages {
                         () -> act.push(new SettingPages.Backup(act))), 14);
             }
 
-            add(Ui.pair(
-                    gridCard("folder", Ui.TINT_WARM, "房产档案", Data.PROPERTY.brief(), v -> {
-                        act.push(new Property(act, 0));
-                    }),
-                    gridCard("file", Ui.TINT_SAGE, "合同文件", Data.CONTRACTS.size() + " 份 · 可上传原文件", v -> {
-                        act.push(new Property(act, 1));
-                    })), 16);
-
-            add(Ui.pair(
-                    gridCard("shield", Ui.TINT_SAND, "证件资料", Data.CERTS.size() + " 份 · 产证/契税/收据", v -> {
-                        act.push(new Property(act, 2));
-                    }),
-                    gridCard("pin", Ui.TINT_CLAY, "家庭备忘", Data.NOTES.size() + " 条 · " + Data.pinnedCount() + " 条置顶", v -> {
-                        act.push(new NotePages.Notes(act));
-                    })), 12);
+            // 合同文件 / 证件资料 不再是入口，合成一张「房产档案」大卡（进去还是原来那一页）
+            add(archiveEntryCard(), 12, Ui.dp(92));
+            add(memoCard(), 12, Ui.dp(72));
 
             add(updatesCard(), 16);
             add(addressCard(), 16);
@@ -144,6 +129,70 @@ public final class ArchivePages {
             c.addView(s);
             Ui.tap(c, l);
             return c;
+        }
+
+        /** 房产档案入口卡：一张卡说清里面有什么（房产信息 + 合同/证件计数）。 */
+        private LinearLayout archiveEntryCard() {
+            LinearLayout card = Ui.card(Ui.CARD, 16, 16);
+            LinearLayout row = Ui.row();
+            row.addView(Ui.iconTile("folder", 44, Ui.TINT_WARM, Ui.INK));
+            LinearLayout col = Ui.col();
+            col.addView(Ui.title("房产档案", 15.5f));
+            TextView brief = Ui.text(Data.PROPERTY.brief(), 11.5f, Ui.INK2, false);
+            brief.setSingleLine(true);
+            brief.setEllipsize(TextUtils.TruncateAt.END);
+            brief.setPadding(0, Ui.dp(3), 0, 0);
+            col.addView(brief);
+            TextView count = Ui.text(archiveCountText(), 11f, Ui.INK3, false);
+            count.setPadding(0, Ui.dp(2), 0, 0);
+            col.addView(count);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(12);
+            row.addView(col, lp);
+            row.addView(Ui.icon("chev", 15, Ui.INK3));
+            card.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            Ui.tap(card, v -> act.push(new Property(act)));
+            return card;
+        }
+
+        /**
+         * 合同与证件的计数行：只列有数据的项，两项都为 0 时给引导文案。
+         * 口径：不显示「0 份」这种负信息（文档 5.1 / 口径记录 #1）。
+         */
+        private String archiveCountText() {
+            int contracts = Data.CONTRACTS.size();
+            int certs = Data.CERTS.size();
+            StringBuilder sb = new StringBuilder();
+            if (contracts > 0) {
+                sb.append(contracts).append(" 份合同");
+            }
+            if (certs > 0) {
+                if (sb.length() > 0) {
+                    sb.append(" · ");
+                }
+                sb.append(certs).append(" 份证件");
+            }
+            return sb.length() == 0 ? "还没有资料，点这里添加" : sb.toString();
+        }
+
+        private LinearLayout memoCard() {
+            LinearLayout card = Ui.card(Ui.CARD, 16, 16);
+            LinearLayout row = Ui.row();
+            row.addView(Ui.iconTile("pin", 36, Ui.TINT_CLAY, Ui.INK));
+            LinearLayout col = Ui.col();
+            col.addView(Ui.title("家庭备忘", 15f));
+            TextView sub = Ui.text(Data.NOTES.size() + " 条 · " + Data.pinnedCount() + " 条置顶", 11f, Ui.INK3, false);
+            sub.setPadding(0, Ui.dp(4), 0, 0);
+            col.addView(sub);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(12);
+            row.addView(col, lp);
+            row.addView(Ui.icon("chev", 15, Ui.INK3));
+            card.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            Ui.tap(card, v -> act.push(new NotePages.Notes(act)));
+            return card;
         }
 
         private LinearLayout updatesCard() {
@@ -389,12 +438,10 @@ public final class ArchivePages {
     }
 
     public static class Property extends Page {
-        private final int focus;
         private boolean pendingCert;
 
-        public Property(HomeActivity a, int focus) {
+        public Property(HomeActivity a) {
             super(a, "房产档案", "上传文件", null);
-            this.focus = focus;
         }
 
         @Override
@@ -405,7 +452,8 @@ public final class ArchivePages {
                     + Data.CONTRACTS.size() + " 份合同 · " + Data.CERTS.size() + " 份证件", 11f, Ui.INK3, false);
             add(sub, 2);
 
-            LinearLayout house = Ui.card();
+            // 合并入口后三段靠标题 + 顺序区分：房产信息 / 合同文件 / 证件资料，同一套段标题
+            LinearLayout house = Ui.titledCard("房产信息", null);
             LinearLayout r = Ui.row();
             r.addView(Ui.rounded(R.drawable.property, 84, 60, 12));
             LinearLayout col = Ui.col();
@@ -443,12 +491,9 @@ public final class ArchivePages {
             }
             add(contractGroup, 16);
 
-            LinearLayout certGroup = certGrid();
+            LinearLayout certGroup = Ui.titledCard("证件资料", Data.CERTS.size() + " 份");
+            certGroup.addView(certGrid());
             add(certGroup, 12);
-
-            if (focus > 0) {
-                focusGroup(focus == 1 ? contractGroup : certGroup);
-            }
         }
 
         private LinearLayout docRow(final Data.Doc d, String icon) {
@@ -470,7 +515,7 @@ public final class ArchivePages {
         private LinearLayout certGrid() {
             LinearLayout wrap = Ui.col();
             if (Data.CERTS.isEmpty()) {
-                wrap.addView(Ui.text("还没有证件资料，点右上角上传", 12f, Ui.INK3, false));
+                wrap.addView(Ui.text("还没有证件，点右上角上传", 12f, Ui.INK3, false));
                 return wrap;
             }
             for (int i = 0; i < Data.CERTS.size(); i += 2) {

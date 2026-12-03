@@ -126,7 +126,9 @@ PY
 
 echo "== 一级 Tab + 全新安装空状态（交付包不含演示数据）"
 expect "家庭档案"
-expect "0 份合同 · 0 份证件 · 0 条备忘"
+# 三个入口合并后：页头副行已删，信息改由「房产档案」入口卡承担；全空时用引导文案、不出现「0 份」
+expect "房产档案"; expect "还没有资料，点这里添加"
+expect "家庭备忘"; expect "0 条 · 0 条置顶"
 expect "还没有改动记录"
 expect "还没填写，点「房产档案」补充"
 # 页头标题已定为「提醒」（与底部 Tab 同名），用「回到今天」「即将到期」证明进了提醒页
@@ -144,7 +146,10 @@ tap_text "提醒"
 tap_text "提醒设置"; expect "提前提醒"; expect "提醒方式"; expect "按账单单独设置"
 tap_text "返回"; expect "回到今天"
 tap_text "档案"
-tap_text "房产档案"; expect "还没有合同，点右上角上传"; expect "还没有证件资料，点右上角上传"
+tap_text "房产档案"
+# 进页即顶部：三段标题都在，合同/证件段空态与计数一致
+expect "房产信息"; expect "合同文件"; expect "证件资料"
+expect "还没有合同，点右上角上传"; expect "还没有证件，点右上角上传"
 expect "还没有填写房产信息"
 tap_text "返回"; expect "家庭档案"
 
@@ -198,6 +203,7 @@ tap_text "保存提醒"; sleep 1
 expect "提醒事项不能为空"
 expect "关联成员"
 tap_class "EditText"; fill_text "SmokeReminder"
+sleep 1   # 键盘动画期间 dump 偶尔抓不到吸底 CTA，等一下再点（曾偶发 FAIL）
 tap_text "保存提醒"
 sleep 1
 expect "我的提醒"; expect "SmokeReminder"
