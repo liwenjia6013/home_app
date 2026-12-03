@@ -448,8 +448,7 @@ public final class ArchivePages {
         protected void build() {
             setRightAction(this::uploadSheet);
 
-            TextView sub = Ui.text((Data.PROPERTY.name.isEmpty() ? "" : Data.PROPERTY.name + " · ")
-                    + Data.CONTRACTS.size() + " 份合同 · " + Data.CERTS.size() + " 份证件", 11f, Ui.INK3, false);
+            TextView sub = Ui.text(propertySubText(), 11f, Ui.INK3, false);
             add(sub, 2);
 
             // 合并入口后三段靠标题 + 顺序区分：房产信息 / 合同文件 / 证件资料，同一套段标题
@@ -494,6 +493,33 @@ public final class ArchivePages {
             LinearLayout certGroup = Ui.titledCard("证件资料", Data.CERTS.size() + " 份");
             certGroup.addView(certGrid());
             add(certGroup, 12);
+        }
+
+        /** 页头副行：小区名 + 有数据的计数项；合同与证件都为 0 时给引导文案，不显示「0 份」。 */
+        private String propertySubText() {
+            int contracts = Data.CONTRACTS.size();
+            int certs = Data.CERTS.size();
+            StringBuilder sb = new StringBuilder();
+            if (!Data.PROPERTY.name.isEmpty()) {
+                sb.append(Data.PROPERTY.name);
+            }
+            if (contracts > 0) {
+                appendPart(sb, contracts + " 份合同");
+            }
+            if (certs > 0) {
+                appendPart(sb, certs + " 份证件");
+            }
+            if (contracts == 0 && certs == 0) {
+                appendPart(sb, "还没有资料，点这里添加");
+            }
+            return sb.toString();
+        }
+
+        private void appendPart(StringBuilder sb, String part) {
+            if (sb.length() > 0) {
+                sb.append(" · ");
+            }
+            sb.append(part);
         }
 
         private LinearLayout docRow(final Data.Doc d, String icon) {
