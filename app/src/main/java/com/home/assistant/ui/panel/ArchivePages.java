@@ -50,6 +50,32 @@ public final class ArchivePages {
         return m == null || m.isEmpty() ? e.getClass().getSimpleName() : m;
     }
 
+    /**
+     * 合同 + 证件的计数文案（入口卡、Property 副行共用同一套口径）：
+     * 只列有数据的项，任何位置都不出现「0 份」；两项都为 0 时返回 zeroFallback。
+     */
+    private static String dataCountText(int contracts, int certs, String zeroFallback) {
+        StringBuilder sb = new StringBuilder();
+        if (contracts > 0) {
+            sb.append(contracts).append(" 份合同");
+        }
+        if (certs > 0) {
+            if (sb.length() > 0) {
+                sb.append(" · ");
+            }
+            sb.append(certs).append(" 份证件");
+        }
+        if (sb.length() == 0) {
+            return zeroFallback == null ? "" : zeroFallback;
+        }
+        return sb.toString();
+    }
+
+    /** 段标题右侧计数：0 时返回 null，标题行不显示计数（不出现「0 份」）。 */
+    private static String sectionCount(int count, String unit) {
+        return count > 0 ? count + " " + unit : null;
+    }
+
     private static String stamp() {
         return new SimpleDateFormat("yyyyMMdd-HHmm", Locale.CHINA).format(new Date());
     }
@@ -161,19 +187,7 @@ public final class ArchivePages {
          * 口径：不显示「0 份」这种负信息（文档 5.1 / 口径记录 #1）。
          */
         private String archiveCountText() {
-            int contracts = Data.CONTRACTS.size();
-            int certs = Data.CERTS.size();
-            StringBuilder sb = new StringBuilder();
-            if (contracts > 0) {
-                sb.append(contracts).append(" 份合同");
-            }
-            if (certs > 0) {
-                if (sb.length() > 0) {
-                    sb.append(" · ");
-                }
-                sb.append(certs).append(" 份证件");
-            }
-            return sb.length() == 0 ? "还没有资料，点这里添加" : sb.toString();
+            return dataCountText(Data.CONTRACTS.size(), Data.CERTS.size(), "还没有资料，点这里添加");
         }
 
         private LinearLayout memoCard() {
@@ -473,7 +487,7 @@ public final class ArchivePages {
             });
             add(house, 12);
 
-            LinearLayout contractGroup = Ui.titledCard("合同文件", Data.CONTRACTS.size() + " 份");
+            LinearLayout contractGroup = Ui.titledCard("合同文件", sectionCount(Data.CONTRACTS.size(), "份"));
             for (int i = 0; i < Data.CONTRACTS.size(); i++) {
                 final Data.Doc d = Data.CONTRACTS.get(i);
                 LinearLayout row = docRow(d, FileBox.isImage(d.name) ? "image" : "file");
@@ -490,36 +504,18 @@ public final class ArchivePages {
             }
             add(contractGroup, 16);
 
-            LinearLayout certGroup = Ui.titledCard("证件资料", Data.CERTS.size() + " 份");
+            LinearLayout certGroup = Ui.titledCard("证件资料", sectionCount(Data.CERTS.size(), "份"));
             certGroup.addView(certGrid());
             add(certGroup, 12);
         }
 
         /** 页头副行：小区名 + 有数据的计数项；合同与证件都为 0 时给引导文案，不显示「0 份」。 */
         private String propertySubText() {
-            int contracts = Data.CONTRACTS.size();
-            int certs = Data.CERTS.size();
-            StringBuilder sb = new StringBuilder();
-            if (!Data.PROPERTY.name.isEmpty()) {
-                sb.append(Data.PROPERTY.name);
+            String counts = dataCountText(Data.CONTRACTS.size(), Data.CERTS.size(), "还没有资料，点这里添加");
+            if (Data.PROPERTY.name.isEmpty()) {
+                return counts;
             }
-            if (contracts > 0) {
-                appendPart(sb, contracts + " 份合同");
-            }
-            if (certs > 0) {
-                appendPart(sb, certs + " 份证件");
-            }
-            if (contracts == 0 && certs == 0) {
-                appendPart(sb, "还没有资料，点这里添加");
-            }
-            return sb.toString();
-        }
-
-        private void appendPart(StringBuilder sb, String part) {
-            if (sb.length() > 0) {
-                sb.append(" · ");
-            }
-            sb.append(part);
+            return Data.PROPERTY.name + " · " + counts;
         }
 
         private LinearLayout docRow(final Data.Doc d, String icon) {
