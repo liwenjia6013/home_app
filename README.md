@@ -13,7 +13,7 @@ export JAVA_HOME=$(/usr/libexec/java_home -v 17)
 adb install -r app/build/outputs/apk/release/app-release.apk   # 只对签名包有效
 ```
 
-产物：`app/build/outputs/apk/release/app-release.apk`（包名 `com.home.assistant`，minSdk 26，版本 2.4.2 → `versionCode 20402`）。签名配置来自 `local.properties` 的 `release.storeFile / release.storePassword / release.keyAlias / release.keyPassword`；**本机没有这些（也没有 `release.jks`）时，release 产物是 `app-release-unsigned.apk`，不是能 `adb install` 的签名包**——装机请用 `app/build/outputs/apk/debug/app-debug.apk`，要出可安装的 release 包先补签名配置。
+产物：`app/build/outputs/apk/release/app-release.apk`（包名 `com.home.assistant`，minSdk 26，版本 2.5.0 → `versionCode 20500`）。签名配置来自 `local.properties` 的 `release.storeFile / release.storePassword / release.keyAlias / release.keyPassword`；**本机没有这些（也没有 `release.jks`）时，release 产物是 `app-release-unsigned.apk`，不是能 `adb install` 的签名包**——装机请用 `app/build/outputs/apk/debug/app-debug.apk`，要出可安装的 release 包先补签名配置。
 
 版本号规则：`versionCode = major*10000 + minor*100 + patch`，在 `app/build.gradle.kts` 里由 `versionName` 直接推导。改 `versionName` 必须保持 `major.minor.patch` 三段式，否则 Gradle 配置阶段会直接报错（这也是「改了名字但 versionCode 没跟上，升级不生效」的防呆口）。
 
