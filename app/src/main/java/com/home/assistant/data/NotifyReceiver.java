@@ -11,12 +11,14 @@ import android.content.Intent;
 public class NotifyReceiver extends BroadcastReceiver {
     public static final String ACTION_FIRE = "com.home.assistant.action.REMIND";
     public static final String EXTRA_TITLE = "reminder_title";
+    /** 本次闹钟预定触发的时刻：投递窗口的起点，用于补上被系统推迟期间到点的提醒。 */
+    public static final String EXTRA_AT = "reminder_at";
 
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null || !ACTION_FIRE.equals(intent.getAction())) {
             return;
         }
-        Notify.fire(context, intent.getStringExtra(EXTRA_TITLE));
+        Notify.fire(context, intent.getStringExtra(EXTRA_TITLE), intent.getLongExtra(EXTRA_AT, 0L));
     }
 }

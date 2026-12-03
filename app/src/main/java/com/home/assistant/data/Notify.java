@@ -40,6 +40,10 @@ public final class Notify {
     private static final int NOTIFICATION_ID = 7100;
     private static final String PREFS = "notify_state";
     private static final String KEY_ASKED = "asked";
+    /** 每条提醒最后一次已投递的触发时刻，防同一次触发被投递两遍（键 = 前缀 + 标题）。 */
+    private static final String KEY_DONE = "done:";
+    /** 通知 id 按标题散开：同一时刻多条提醒各自一条通知，不会互相覆盖。 */
+    private static final int NOTIFY_ID_SPAN = 1000;
 
     private static final Pattern DATE = Pattern.compile("(\\d{4})[-年/](\\d{1,2})[-月/](\\d{1,2})");
     private static final Pattern CLOCK = Pattern.compile("(\\d{1,2}):(\\d{2})");
@@ -181,32 +185,35 @@ public final class Notify {
             return;
         }
         long now = System.currentTimeMillis();
-        Data.Reminder next = null;
         long at = Long.MAX_VALUE;
         for (Data.Reminder r : Data.REMINDERS) {
             long t = nextAt(r, now);
             if (t > 0 && t < at) {
                 at = t;
-                next = r;
             }
         }
         // PendingIntent 的相等判断不看 extras，所以同一个 requestCode 就能取消掉上一条。
-        am.cancel(intent(c, null));
-        if (next == null) {
+        am.cancel(intent(c, null, 0));
+        if (at == Long.MAX_VALUE) {
             return;
         }
         try {
-            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(c, next.title));
+            // 把「本次闹钟预定触发的时刻」带过去：真触发时可能被系统推迟 1~2 分钟，
+            // 靠它才能算出这段时间里有哪些提醒到点了，而不是按「现在」重算把同刻的漏掉。
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent(c, null, at));
         } catch (SecurityException e) {
             // 极少数定制系统连非精确闹钟也拦，退化成本次运行内不排期，界面仍可用。
             android.util.Log.w("Notify", "schedule failed", e);
         }
     }
 
-    private static PendingIntent intent(Context c, String title) {
+    private static PendingIntent intent(Context c, String title, long at) {
         Intent i = new Intent(c, NotifyReceiver.class).setAction(NotifyReceiver.ACTION_FIRE);
         if (title != null) {
             i.putExtra(NotifyReceiver.EXTRA_TITLE, title);
+        }
+        if (at > 0) {
+            i.putExtra(NotifyReceiver.EXTRA_AT, at);
         }
         return PendingIntent.getBroadcast(c, ALARM, i,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
@@ -279,28 +286,53 @@ public final class Notify {
 
     /* ---------------- 发送 ---------------- */
 
-    /** 闹钟到点：发一条通知，然后立刻按「现在」重算下一条。 */
-    public static void fire(Context c, String title) {
-        // 进程被系统回收后闹钟仍会到点，这时内存里没有 Data，先补一次读盘再查标题。
+    /**
+     * 闹钟到点：把「从预定时刻到现在」之间到点的提醒**逐条**投递，再统一重算下一条。
+     *
+     * 原来只取「现在之后最早的一条」，同刻第二条会被按「现在」重算成已过期而静默丢掉；
+     * 现在以闹钟的预定时刻为窗口起点，窗口内每条各发一条通知（通知 id 按标题散开，互不覆盖），
+     * 并按「标题 + 触发时刻」记账，同一条同一时刻不会投两遍。
+     * 窗口也可能是系统把非精确闹钟推迟 1~2 分钟后撑开的：这段里到点的提醒一起补上，不跳过。
+     */
+    public static void fire(Context c, String title, long scheduledFor) {
+        // 进程被系统回收后闹钟仍会到点，这时内存里没有 Data，先补一次读盘。
         if (Data.REMINDERS.isEmpty()) {
             Store.load(c);
         }
-        Data.Reminder hit = null;
+        long now = System.currentTimeMillis();
+        long from = scheduledFor > 0 && scheduledFor <= now ? scheduledFor : now;
         for (Data.Reminder r : Data.REMINDERS) {
-            if (r.title.equals(title)) {
-                hit = r;
-                break;
+            long at = nextAt(r, from - 1);
+            if (at <= 0 || at > now) {
+                continue;
             }
-        }
-        String head = hit != null ? hit.title : (title == null || title.isEmpty() ? "家庭提醒" : title);
-        String body = hit != null && hit.note != null && !hit.note.isEmpty() ? hit.note : "到点了，点开看看";
-        if (allowed(c)) {
-            post(c, head, body);
+            if (deliveredAt(c, r.title) == at) {
+                continue;
+            }
+            // 先记账再发：系统重投、进程重启都不会让同一次触发发两遍
+            markDelivered(c, r.title, at);
+            if (allowed(c)) {
+                String body = r.note != null && !r.note.isEmpty() ? r.note : "到点了，点开看看";
+                post(c, r.title, body, idOf(r.title));
+            }
         }
         reschedule(c);
     }
 
-    private static void post(Context c, String title, String text) {
+    private static long deliveredAt(Context c, String title) {
+        return prefs(c).getLong(KEY_DONE + title, 0L);
+    }
+
+    private static void markDelivered(Context c, String title, long at) {
+        prefs(c).edit().putLong(KEY_DONE + title, at).apply();
+    }
+
+    /** 通知 id 按标题散开，保证同刻多条各自一条、互不覆盖。 */
+    private static int idOf(String title) {
+        return NOTIFICATION_ID + Math.floorMod(title.hashCode(), NOTIFY_ID_SPAN);
+    }
+
+    private static void post(Context c, String title, String text, int id) {
         NotificationManager nm = (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) {
             return;
@@ -322,7 +354,7 @@ public final class Notify {
             b.setContentIntent(PendingIntent.getActivity(c, NOTIFICATION_ID, open,
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         }
-        nm.notify(NOTIFICATION_ID, b.build());
+        nm.notify(id, b.build());
     }
 
     private static String text(String s) {

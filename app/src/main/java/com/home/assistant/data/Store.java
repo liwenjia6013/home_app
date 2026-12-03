@@ -345,6 +345,8 @@ public final class Store {
         File zipFile = new File(context.getCacheDir(), "import.zip");
         File docsDir = FileBox.docsDir(context);
         List<File> written = new ArrayList<>();
+        // 解压先写 .part 临时文件，全部成功后再原子改名落位：中途失败不会覆盖/删除本机已有的同名 docs
+        List<File[]> moves = new ArrayList<>();
         try {
             // 第一遍：只把压缩包拷到临时文件，不碰 apps 目录
             try (OutputStream os = new FileOutputStream(zipFile)) {
@@ -355,7 +357,15 @@ public final class Store {
                 throw new IllegalStateException("备份来自更新版本，请先升级 App");
             }
             // 第二遍：解压原文件，带数量 / 单文件 / 总量上限，任一条超限整体失败
-            extractDocs(context, zipFile, docsDir, written);
+            extractDocs(context, zipFile, docsDir, written, moves);
+            for (int i = 0; i < moves.size(); i++) {
+                File tmp = moves.get(i)[0];
+                File dst = moves.get(i)[1];
+                // 同一文件系统内的 rename 是原子替换：要么旧文件原样在，要么新文件整份在
+                if (!tmp.renameTo(dst)) {
+                    throw new IllegalStateException("无法保存档案文件");
+                }
+            }
             if (merge) {
                 merge(root);
             } else {
@@ -363,6 +373,8 @@ public final class Store {
             }
             Data.fillBirthdays();
             save(context);
+            // P2-3：导入/云端恢复成功后数据已经好了，首页的「本机数据无法读取」警示条要能消失
+            Data.CORRUPT = false;
             Set<String> keep = new HashSet<>();
             for (String rel : storedFiles()) {
                 keep.add(new File(rel).getName());
@@ -404,7 +416,7 @@ public final class Store {
         throw new IllegalStateException("不是家庭档案备份文件");
     }
 
-    private static void extractDocs(Context context, File zip, File docsDir, List<File> written) throws Exception {
+    private static void extractDocs(Context context, File zip, File docsDir, List<File> written, List<File[]> moves) throws Exception {
         String root = docsDir.getCanonicalPath() + File.separator;
         int entries = 0;
         long total = 0;
@@ -427,7 +439,8 @@ public final class Store {
                     throw new IllegalStateException("无法创建档案目录");
                 }
                 long size = 0;
-                try (FileOutputStream out = new FileOutputStream(f)) {
+                File tmp = new File(parent, f.getName() + ".part");
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
                     byte[] buf = new byte[8192];
                     int n;
                     while ((n = zis.read(buf)) > 0) {
@@ -442,7 +455,8 @@ public final class Store {
                         out.write(buf, 0, n);
                     }
                 }
-                written.add(f);
+                written.add(tmp);
+                moves.add(new File[]{tmp, f});
             }
         }
     }
