@@ -1104,6 +1104,7 @@ public final class ReminderPages {
             String note = when + " · " + repeats[segment.selected()] + " · " + (Data.on("pushFamily", true) ? "本机提醒（同一设备）" : "只提醒我") + (tail.isEmpty() ? "" : " · " + tail);
             if (editing == null) {
                 Data.Reminder r = new Data.Reminder("自定义提醒 · " + text, note, when, repeats[segment.selected()], segment.selected());
+                r.id = Data.nextReminderId();
                 r.date = date;
                 r.time = clock;
                 r.tail = tail;

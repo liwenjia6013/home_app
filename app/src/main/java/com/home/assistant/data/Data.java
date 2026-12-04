@@ -197,6 +197,8 @@ public final class Data {
     }
 
     public static final class Reminder {
+        /** 稳定唯一标识：跨重启稳定、增删别的提醒都不变；通知去重键与通知 id 都用它。 */
+        public int id;
         public String title;
         public String note;
         public String when;
@@ -298,6 +300,25 @@ public final class Data {
     private static final java.util.regex.Pattern BIRTH_NOTE =
             java.util.regex.Pattern.compile("^\\d{4}年\\d{1,2}月\\d{1,2}日 · 每年 · 本机提醒$");
 
+    /** 下一个可用的提醒标识（现有最大值 + 1）。 */
+    public static int nextReminderId() {
+        int max = 0;
+        for (Reminder r : REMINDERS) {
+            max = Math.max(max, r.id);
+        }
+        return max + 1;
+    }
+
+    /** 老数据 / 老备份没有 id 的补一个，保证每条提醒都有稳定标识。 */
+    public static void ensureReminderIds() {
+        int next = nextReminderId();
+        for (Reminder r : REMINDERS) {
+            if (r.id <= 0) {
+                r.id = next++;
+            }
+        }
+    }
+
     public static void dropBirthday(String name) {
         REMINDERS.removeIf(r -> r.title.equals(BIRTH_PREFIX + name));
     }
@@ -323,6 +344,7 @@ public final class Data {
         int bd = Integer.parseInt(birth.substring(8, 10));
         if (found == null) {
             found = new Reminder(BIRTH_PREFIX + m.name, "", when, "每年", 1);
+            found.id = nextReminderId();
             REMINDERS.add(0, found);
         }
         found.title = BIRTH_PREFIX + m.name;

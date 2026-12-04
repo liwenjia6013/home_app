@@ -726,6 +726,7 @@ public final class Store {
         JSONArray out = new JSONArray();
         for (Data.Reminder r : Data.REMINDERS) {
             out.put(new JSONObject()
+                    .put("id", r.id)
                     .put("title", r.title)
                     .put("note", r.note)
                     .put("when", r.when)
@@ -912,10 +913,14 @@ public final class Store {
             if (title.isEmpty()) {
                 continue;
             }
+            int incomingId = integer(o, "id", 0);
             Data.Reminder base = null;
             for (int k = 0; k < Data.REMINDERS.size(); k++) {
-                if (Data.REMINDERS.get(k).title.equals(title)) {
-                    base = Data.REMINDERS.get(k);
+                Data.Reminder cur = Data.REMINDERS.get(k);
+                // 有 id 的按 id 认（同名不同条不会被并掉）；老备份没有 id 才退回按标题认
+                boolean hit = incomingId > 0 ? cur.id == incomingId : cur.id > 0 && cur.title.equals(title);
+                if (hit) {
+                    base = cur;
                     break;
                 }
             }
@@ -928,12 +933,14 @@ public final class Store {
             r.time = str(o, "time", base == null ? r.time : base.time);
             r.tail = str(o, "tail", base == null ? "" : base.tail);
             r.member = str(o, "member", base == null ? "" : base.member);
+            r.id = incomingId > 0 ? incomingId : (base == null ? 0 : base.id);
             if (base == null) {
                 Data.REMINDERS.add(r);
             } else {
                 Data.REMINDERS.set(Data.REMINDERS.indexOf(base), r);
             }
         }
+        Data.ensureReminderIds();
     }
 
     private static void readBills(JSONArray array) throws Exception {

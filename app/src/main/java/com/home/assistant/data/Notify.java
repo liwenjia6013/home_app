@@ -43,7 +43,6 @@ public final class Notify {
     /** 每条提醒最后一次已投递的触发时刻，防同一次触发被投递两遍（键 = 前缀 + 标题）。 */
     private static final String KEY_DONE = "done:";
     /** 通知 id 按标题散开：同一时刻多条提醒各自一条通知，不会互相覆盖。 */
-    private static final int NOTIFY_ID_SPAN = 1000;
 
     private static final Pattern DATE = Pattern.compile("(\\d{4})[-年/](\\d{1,2})[-月/](\\d{1,2})");
     private static final Pattern CLOCK = Pattern.compile("(\\d{1,2}):(\\d{2})");
@@ -221,7 +220,7 @@ public final class Notify {
 
     /**
      * 这条提醒的下一次触发时刻（毫秒）；0 表示不再触发。
-     * repeatIndex：0 不重复 / 1 每年 / 2 每月 / 3 自定义（按不重复处理）。
+     * repeatIndex：0 不重复 / 1 每年 / 2 每月 / 3 自定义（编辑页只读「每 1 年」，按每年展开）。
      * 月末日期钳到当月最后一天，和 Bill.days() 同一套钳制思路（2 月 29 日的生日也会落在 2 月 28 日）。
      */
     public static long nextAt(Data.Reminder r, long now) {
@@ -252,8 +251,9 @@ public final class Notify {
         int nowMonth = ref.get(Calendar.MONTH) + 1;
 
         int rule = Math.max(0, Math.min(3, r.repeatIndex));
-        if (rule == 1) {
-            // 每年只看月日：存的是出生年也能算对，无需依赖 date 里的年份
+        if (rule == 1 || rule == 3) {
+            // 每年只看月日：存的是出生年也能算对，无需依赖 date 里的年份；
+            // 自定义档在编辑页固定是「每 1 年」，和每年同一套展开（与日历打点口径一致）
             long t = at(nowYear, m, d, hh, mm);
             return t > now ? t : at(nowYear + 1, m, d, hh, mm);
         }
@@ -306,30 +306,31 @@ public final class Notify {
             if (at <= 0 || at > now) {
                 continue;
             }
-            if (deliveredAt(c, r.title) == at) {
+            if (deliveredAt(c, r.id) == at) {
                 continue;
             }
             // 先记账再发：系统重投、进程重启都不会让同一次触发发两遍
-            markDelivered(c, r.title, at);
+            markDelivered(c, r.id, at);
             if (allowed(c)) {
                 String body = r.note != null && !r.note.isEmpty() ? r.note : "到点了，点开看看";
-                post(c, r.title, body, idOf(r.title));
+                post(c, r.title, body, idOf(r.id));
             }
         }
         reschedule(c);
     }
 
-    private static long deliveredAt(Context c, String title) {
-        return prefs(c).getLong(KEY_DONE + title, 0L);
+    /** 记账键用提醒的稳定 id：同名不同条也各记各的，不会互相顶掉。 */
+    private static long deliveredAt(Context c, int id) {
+        return prefs(c).getLong(KEY_DONE + id, 0L);
     }
 
-    private static void markDelivered(Context c, String title, long at) {
-        prefs(c).edit().putLong(KEY_DONE + title, at).apply();
+    private static void markDelivered(Context c, int id, long at) {
+        prefs(c).edit().putLong(KEY_DONE + id, at).apply();
     }
 
-    /** 通知 id 按标题散开，保证同刻多条各自一条、互不覆盖。 */
-    private static int idOf(String title) {
-        return NOTIFICATION_ID + Math.floorMod(title.hashCode(), NOTIFY_ID_SPAN);
+    /** 通知 id = 基数 + 提醒 id：每条提醒一个稳定 id，重发复用自身、不同提醒不会撞号。 */
+    private static int idOf(int reminderId) {
+        return NOTIFICATION_ID + Math.max(1, reminderId);
     }
 
     private static void post(Context c, String title, String text, int id) {
