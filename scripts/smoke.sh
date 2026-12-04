@@ -90,13 +90,44 @@ PY
   sleep 1
 }
 
+# 断言用轮询：3 秒内反复 dump 直到出现；超时才 FAIL。
+# 起因：同一台设备上有并发 uiautomator 时（多个会话一起跑），单次 dump 偶尔返回不完整的树，
+# 表现为「上一条断言 ok、下一条整页文案都抓不到」，不是 UI 或断言本身的问题。
 expect() {
-  pull
-  if grep -qF "$1" "$XML"; then
-    echo "ok  $1"
-  else
-    echo "FAIL 缺少「$1」"; exit 1
-  fi
+  local want="$1"
+  local deadline=$(( $(date +%s) + 3 ))
+  while :; do
+    pull
+    if grep -qF "$want" "$XML"; then
+      echo "ok  $want"
+      return 0
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then
+      break
+    fi
+  done
+  echo "FAIL 缺少「$want」（等了 3 秒仍未出现）"
+  echo "  dump 里实际出现的文案（最多 20 条）："
+  python3 - "$XML" <<'PYDIAG' || true
+import sys
+import xml.etree.ElementTree as ET
+try:
+    root = ET.parse(sys.argv[1]).getroot()
+except Exception:
+    print("    （dump 解析失败，文件可能是空的——多半是 uiautomator 被别的会话占了）")
+    sys.exit(0)
+vals = []
+for n in root.iter('node'):
+    t = (n.get('text') or '').strip()
+    d = (n.get('content-desc') or '').strip()
+    if t:
+        vals.append(t)
+    elif d:
+        vals.append('[' + d + ']')
+print("    " + " | ".join(vals[:20]) if vals else "    （这棵树里没有任何文案）")
+PYDIAG
+  echo "  dump 文件：$XML"
+  exit 1
 }
 
 # 按字段名点输入框：Ui.fieldRow 把字段名写进了输入框的 content-desc，
