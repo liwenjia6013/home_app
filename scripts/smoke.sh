@@ -10,7 +10,21 @@ PKG=com.home.assistant
 # 临时目录用 mktemp：并行跑两份脚本或多个任务时不互相覆盖，退出时清掉
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/home_app_smoke.XXXXXX")"
 XML="$TMPD/smoke.xml"
+# 计时与 dump 次数：给「复用 dump」的收益留个可对比的数字
+SECONDS=0
+DUMPS=0
+NEED_DUMP=1
+TIME_PRINTED=0
+report_time() {
+  # 成功时在 ALL PASS 之前打印；失败提前 exit 时由 EXIT trap 补打，不重复
+  if [ "$TIME_PRINTED" = 1 ]; then
+    return 0
+  fi
+  TIME_PRINTED=1
+  echo "总耗时 ${SECONDS} 秒 · uiautomator dump ${DUMPS} 次"
+}
 cleanup() {
+  report_time
   rm -rf "$TMPD"
 }
 trap cleanup EXIT INT TERM
@@ -41,10 +55,17 @@ sleep 3
 pull() {
   "$ADB" shell uiautomator dump /sdcard/smoke.xml >/dev/null 2>&1 || true
   "$ADB" shell cat /sdcard/smoke.xml > "$XML"
+  DUMPS=$((DUMPS + 1))
+  NEED_DUMP=0
 }
 
+# 一次 dump 服务一屏多条断言：只有「上一屏的树已经过时」时才重抓。
+# 点击 / 输入 / 滑动 / 页面跳转后置脏，其余时间 expect 和 tap_* 都读同一份 XML。
+mark_dirty() { NEED_DUMP=1; }
+ensure_dump() { if [ "$NEED_DUMP" = 1 ]; then pull; fi; }
+
 tap_text() {
-  pull
+  ensure_dump
   local xy
   xy="$(python3 - "$1" "$XML" <<'PY'
 import sys, xml.etree.ElementTree as ET
@@ -62,16 +83,18 @@ PY
   # shellcheck disable=SC2086
   "$ADB" shell input tap $xy
   sleep 2
+  mark_dirty
 }
 
 fill_text() {
   "$ADB" shell input text "$1"
   sleep 1
+  mark_dirty
 }
 
 # 按控件类型点第一个匹配项。输入框的 text 为空、hint 不进 dump，只能靠 class 定位。
 tap_class() {
-  pull
+  ensure_dump
   local xy
   xy="$(python3 - "$1" "$XML" <<'PY'
 import sys, re, xml.etree.ElementTree as ET
@@ -88,6 +111,7 @@ PY
   # shellcheck disable=SC2086
   "$ADB" shell input tap $xy
   sleep 1
+  mark_dirty
 }
 
 # 断言用轮询：3 秒内反复 dump 直到出现；超时才 FAIL。
@@ -97,7 +121,7 @@ expect() {
   local want="$1"
   local deadline=$(( $(date +%s) + 3 ))
   while :; do
-    pull
+    ensure_dump
     if grep -qF "$want" "$XML"; then
       echo "ok  $want"
       return 0
@@ -105,6 +129,9 @@ expect() {
     if [ "$(date +%s)" -ge "$deadline" ]; then
       break
     fi
+    # 缓存里没有：可能这份树是转场中抓的，允许在 3 秒窗口内重抓（同原来一样能容忍慢渲染）
+    mark_dirty
+    sleep 0.2
   done
   echo "FAIL 缺少「$want」（等了 3 秒仍未出现）"
   echo "  dump 里实际出现的文案（最多 20 条）："
@@ -136,7 +163,7 @@ PYDIAG
 # text='2017-04-12'、身份证框 text='18 位身份证号'），所以不能再用「text 为空」当条件，
 # 只用 content-desc 定位，并额外要求 class 是 EditText，避免点到同名的纯文字标签。
 tap_field() {
-  pull
+  ensure_dump
   local xy
   xy="$(python3 - "$1" "$XML" <<'PY'
 import sys, re, xml.etree.ElementTree as ET
@@ -153,6 +180,7 @@ PY
   # shellcheck disable=SC2086
   "$ADB" shell input tap $xy
   sleep 1
+  mark_dirty
 }
 
 echo "== 一级 Tab + 全新安装空状态（交付包不含演示数据）"
@@ -243,6 +271,7 @@ echo "== 新增账单"
 # 通知未开启态（S7 白卡）下账单卡头会被顶到导航条下方，先上滑一下再点；已开启态无副作用。
 "$ADB" shell input swipe 540 1700 540 1200 300
 sleep 1
+mark_dirty
 tap_text "新增账单"
 expect "新增账单"
 tap_class "EditText"
@@ -256,10 +285,12 @@ tap_text "保存"
 # 回到顶部：账单落库后月历上今天那格要打点（日历打点 = 账单 + 自定义提醒 + 生日自动项）
 "$ADB" shell input swipe 540 700 540 2000 300
 sleep 1
+mark_dirty
 expect "$DD日 · 今天 · 有提醒"
 # B 态首屏只露账单卡头（S17）：三行在滚动区，先上滑再断言
 "$ADB" shell input swipe 540 1700 540 900 300
 sleep 1
+mark_dirty
 expect "SmokeBill"
 BILL_JSON="$("$ADB" shell "run-as $PKG cat /data/data/$PKG/files/family.json")"
 if echo "$BILL_JSON" | grep -qF '"SmokeBill"'; then
@@ -272,19 +303,20 @@ if echo "$BILL_JSON" | grep -qF "每月 $DD 日"; then
 else
   echo "FAIL 账单到期日不是「每月 $DD 日」"; exit 1
 fi
-# 到期天数必须出现三种合法形态之一，不能出现负数溢出或空白
-if "$ADB" shell uiautomator dump /sdcard/bill.xml >/dev/null 2>&1; then
-  if "$ADB" shell cat /sdcard/bill.xml | grep -qE "(距到期 [0-9]+ 天|今天到期|已逾期 [0-9]+ 天)"; then
-    echo "ok  账单到期天数计算正常"
-  else
-    echo "FAIL 账单未能算出到期天数"; exit 1
-  fi
-  if "$ADB" shell cat /sdcard/bill.xml | grep -qF "今天到期"; then
-    echo "ok  今天到期的账单显示「今天到期」"
-  else
-    echo "FAIL 今天到期的账单没有显示「今天到期」"; exit 1
-  fi
+# 到期天数必须出现三种合法形态之一，不能出现负数溢出或空白。
+# 复用上面「SmokeBill」刚断言过的同一份树，不再单独 dump 一次。
+ensure_dump
+if grep -qE "(距到期 [0-9]+ 天|今天到期|已逾期 [0-9]+ 天)" "$XML"; then
+  echo "ok  账单到期天数计算正常"
+else
+  echo "FAIL 账单未能算出到期天数"; exit 1
+fi
+if grep -qF "今天到期" "$XML"; then
+  echo "ok  今天到期的账单显示「今天到期」"
+else
+  echo "FAIL 今天到期的账单没有显示「今天到期」"; exit 1
 fi
 tap_text "档案"
 
+report_time
 echo "ALL PASS"
