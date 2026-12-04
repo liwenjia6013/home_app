@@ -374,15 +374,20 @@ public final class Store {
             Data.fillBirthdays();
             save(context);
             // P2-3：导入/云端恢复成功后数据已经好了，首页的「本机数据无法读取」警示条要能消失
+            boolean recovering = Data.CORRUPT;
             Data.CORRUPT = false;
-            Set<String> keep = new HashSet<>();
-            for (String rel : storedFiles()) {
-                keep.add(new File(rel).getName());
-            }
-            File[] files = docsDir.listFiles();
-            for (int i = 0; files != null && i < files.length; i++) {
-                if (!keep.contains(files[i].getName())) {
-                    files[i].delete();
+            // 恢复路径（原来是损坏状态）跳过清理：老索引已经读不出来，未被新数据引用的 docs
+            // 未必真是垃圾，删了就找不回来（原件只剩在 .bad 里）。宁可留着让用户自己处理。
+            if (!recovering) {
+                Set<String> keep = new HashSet<>();
+                for (String rel : storedFiles()) {
+                    keep.add(new File(rel).getName());
+                }
+                File[] files = docsDir.listFiles();
+                for (int i = 0; files != null && i < files.length; i++) {
+                    if (!keep.contains(files[i].getName())) {
+                        files[i].delete();
+                    }
                 }
             }
             return allDocs().size();

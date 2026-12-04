@@ -377,16 +377,23 @@ public final class ReminderPages {
         private boolean reminderOn(Data.Reminder r, int y, int m, int d) {
             int dy = datePart(r.date, 1);
             int dm = datePart(r.date, 2);
-            if (datePart(r.date, 3) != d) {
+            int dd = datePart(r.date, 3);
+            if (dd <= 0) {
                 return false;
             }
             if (r.repeatIndex == 2) {
-                return true;
+                // 每月：目标月没有这一天就取月末（每月 31 日 → 2 月落在 28/29），与通知排期同一口径
+                return d == clampToMonthEnd(y, m, dd);
             }
             if (r.repeatIndex == 1 || r.repeatIndex == 3) {
-                return dm == m;
+                return dm == m && d == clampToMonthEnd(y, m, dd);
             }
-            return dm == m && (dy == 0 || dy == y);
+            return dm == m && d == dd && (dy == 0 || dy == y);
+        }
+
+        /** 目标年该月不存在这一天时取当月最后一天。 */
+        private static int clampToMonthEnd(int y, int m, int day) {
+            return Math.min(day, java.time.YearMonth.of(y, m).lengthOfMonth());
         }
 
         private boolean eventOn(int day) {
