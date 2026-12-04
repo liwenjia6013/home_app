@@ -54,7 +54,7 @@ public final class ArchivePages {
      * 合同 + 证件的计数文案（入口卡、Property 副行共用同一套口径）：
      * 只列有数据的项，任何位置都不出现「0 份」；两项都为 0 时返回 zeroFallback。
      */
-    private static String dataCountText(int contracts, int certs, String zeroFallback) {
+    static String dataCountText(int contracts, int certs, String zeroFallback) {
         StringBuilder sb = new StringBuilder();
         if (contracts > 0) {
             sb.append(contracts).append(" 份合同");

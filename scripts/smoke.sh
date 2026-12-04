@@ -198,7 +198,7 @@ tap_text "设置"; expect "账号与安全"
 
 echo "== 二级页 + 返回"
 tap_text "账号与安全"; expect "指纹锁"
-tap_text "返回"; expect "云端备份"
+tap_text "返回"; expect "数据与备份"
 tap_text "档案"
 tap_text "提醒"
 # 铃铛 → 提醒设置（唯一入口）
