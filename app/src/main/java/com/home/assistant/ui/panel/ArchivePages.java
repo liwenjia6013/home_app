@@ -410,7 +410,7 @@ public final class ArchivePages {
                 Overlay.toast(act, "云端备份位置已设为「" + Store.cloudName(act) + "」");
                 reload();
             } else {
-                Overlay.confirm(act, "合并导入这份备份？", "按 id 合并档案、按标题合并笔记和提醒，本机独有的内容保留。", "合并导入", false, () -> {
+                Overlay.confirm(act, "合并导入这份备份？", "档案按 id、提醒按 id + 标题、笔记按标题，成员和账单按名字合并；本机独有的内容保留。", "合并导入", false, () -> {
                     new Thread(() -> {
                         String msg;
                         try (InputStream in = act.getContentResolver().openInputStream(uri)) {

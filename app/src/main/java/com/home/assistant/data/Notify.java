@@ -40,9 +40,9 @@ public final class Notify {
     private static final int NOTIFICATION_ID = 7100;
     private static final String PREFS = "notify_state";
     private static final String KEY_ASKED = "asked";
-    /** 每条提醒最后一次已投递的触发时刻，防同一次触发被投递两遍（键 = 前缀 + 标题）。 */
+    /** 每条提醒最后一次已投递的触发时刻，防同一次触发被投递两遍（键 = 前缀 + 提醒 id，同名不同条各记各的）。 */
     private static final String KEY_DONE = "done:";
-    /** 通知 id 按标题散开：同一时刻多条提醒各自一条通知，不会互相覆盖。 */
+    /** 通知 id = 基数 + 提醒 id：每条提醒一个稳定 id，同一时刻多条各自一条通知，不会互相覆盖。 */
 
     private static final Pattern DATE = Pattern.compile("(\\d{4})[-年/](\\d{1,2})[-月/](\\d{1,2})");
     private static final Pattern CLOCK = Pattern.compile("(\\d{1,2}):(\\d{2})");
@@ -290,7 +290,7 @@ public final class Notify {
      * 闹钟到点：把「从预定时刻到现在」之间到点的提醒**逐条**投递，再统一重算下一条。
      *
      * 原来只取「现在之后最早的一条」，同刻第二条会被按「现在」重算成已过期而静默丢掉；
-     * 现在以闹钟的预定时刻为窗口起点，窗口内每条各发一条通知（通知 id 按标题散开，互不覆盖），
+     * 现在以闹钟的预定时刻为窗口起点，窗口内每条各发一条通知（通知 id = 基数 + 提醒 id，互不覆盖），
      * 并按「标题 + 触发时刻」记账，同一条同一时刻不会投两遍。
      * 窗口也可能是系统把非精确闹钟推迟 1~2 分钟后撑开的：这段里到点的提醒一起补上，不跳过。
      */

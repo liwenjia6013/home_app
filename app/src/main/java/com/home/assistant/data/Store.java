@@ -922,8 +922,12 @@ public final class Store {
             Data.Reminder base = null;
             for (int k = 0; k < Data.REMINDERS.size(); k++) {
                 Data.Reminder cur = Data.REMINDERS.get(k);
-                // 有 id 的按 id 认（同名不同条不会被并掉）；老备份没有 id 才退回按标题认
-                boolean hit = incomingId > 0 ? cur.id == incomingId : cur.id > 0 && cur.title.equals(title);
+                // 同一条 = 提醒 id 相同**且**标题相同：只比 id 的话，退出登录后 id 从 1 重发，
+                // 重新合并旧备份会静默替换本机别的提醒（弹窗承诺的是「本机独有的内容保留」）。
+                // 老备份没有 id 时才退回按标题认。
+                boolean hit = incomingId > 0
+                        ? cur.id == incomingId && cur.title.equals(title)
+                        : cur.id > 0 && cur.title.equals(title);
                 if (hit) {
                     base = cur;
                     break;

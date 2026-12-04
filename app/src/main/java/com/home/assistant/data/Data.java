@@ -312,9 +312,12 @@ public final class Data {
     /** 老数据 / 老备份没有 id 的补一个，保证每条提醒都有稳定标识。 */
     public static void ensureReminderIds() {
         int next = nextReminderId();
+        java.util.Set<Integer> seen = new java.util.HashSet<>();
         for (Reminder r : REMINDERS) {
-            if (r.id <= 0) {
+            // 没有 id，或 id 已被别的提醒占用（导入的备份可能撞号）→ 换个新号，保证唯一
+            if (r.id <= 0 || !seen.add(r.id)) {
                 r.id = next++;
+                seen.add(r.id);
             }
         }
     }
