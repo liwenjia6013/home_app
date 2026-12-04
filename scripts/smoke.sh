@@ -188,17 +188,24 @@ expect "家庭档案"
 # 三个入口合并后：页头副行已删，信息改由「房产档案」入口卡承担；全空时用引导文案、不出现「0 份」
 expect "房产档案"; expect "还没有资料，点这里添加"
 expect "家庭备忘"; expect "0 条 · 0 条置顶"
-expect "还没有改动记录"
 expect "还没填写，点「房产档案」补充"
 # 页头标题已定为「提醒」（与底部 Tab 同名），用「回到今天」「即将到期」证明进了提醒页
 tap_text "提醒"; expect "回到今天"; expect "即将到期"; expect "＋ 新增提醒"
 expect "本月没有待缴账单"; expect "本周无提醒"
 tap_text "成员"; expect "家庭成员"; expect "0 位成员"; expect "还没有添加家庭成员"
 tap_text "设置"; expect "账号与安全"
+# 设置页两个新入口：数据与备份（替掉原「云端备份」）、最近更新
+expect "数据与备份"; expect "最近更新"; expect "还没有改动记录"
 
 echo "== 二级页 + 返回"
 tap_text "账号与安全"; expect "指纹锁"
 tap_text "返回"; expect "数据与备份"
+# 最近更新二级页：空态副行 + 空态文案，只读无清空
+tap_text "最近更新"; expect "共 0 条 · 只保留最近 30 条"; expect "改档案、备忘、提醒后，这里会留一条"
+tap_text "返回"; expect "数据与备份"
+# 数据与备份页：合并后的七块
+tap_text "数据与备份"; expect "云端备份位置"; expect "导出备份"; expect "导入备份"; expect "从云端恢复"; expect "备份内容"
+tap_text "返回"; expect "最近更新"
 tap_text "档案"
 tap_text "提醒"
 # 铃铛 → 提醒设置（唯一入口）

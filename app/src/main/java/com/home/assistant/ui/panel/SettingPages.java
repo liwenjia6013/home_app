@@ -84,6 +84,10 @@ public final class SettingPages {
                 act.push(new Backup(act));
             }));
             menu.addView(Ui.divider());
+            menu.addView(menuRow("clock", "最近更新", Data.UPDATES.isEmpty() ? "还没有改动记录" : Data.UPDATES.size() + " 条改动", v -> {
+                act.push(new Updating(act));
+            }));
+            menu.addView(Ui.divider());
             menu.addView(menuRow("shield", "隐私与权限", null, v -> {
                 act.push(new Privacy(act));
             }));
@@ -118,7 +122,7 @@ public final class SettingPages {
             });
             add(out, 18, Ui.dp(44));
 
-            TextView tip = Ui.text("数据全部存在本机；换机用「云端备份」搬过去，退出登录会清空本机数据", 10.5f, Ui.INK3, false);
+            TextView tip = Ui.text("数据全部存在本机；换机用「数据与备份」搬过去，退出登录会清空本机数据", 10.5f, Ui.INK3, false);
             tip.setGravity(Gravity.CENTER);
             tip.setLineSpacing(Ui.dp(3), 1f);
             add(tip, 18);
@@ -265,6 +269,75 @@ public final class SettingPages {
             t2.setPadding(0, Ui.dp(6), 0, 0);
             note.addView(t2);
             add(note, 14);
+        }
+    }
+
+    /**
+     * 最近更新（二级页）：档案页搬过来的全部变更记录，最多 30 条（Data.UPDATES 上限）。
+     * 只读，不给清空——这是变更审计，误删不可恢复。
+     */
+    public static class Updating extends Page {
+        public Updating(HomeActivity a) {
+            super(a, "最近更新", null, null);
+        }
+
+        @Override
+        protected void build() {
+            TextView sub = Ui.text("共 " + Data.UPDATES.size() + " 条 · 只保留最近 30 条", 11f, Ui.INK3, false);
+            add(sub, 2);
+
+            if (Data.UPDATES.isEmpty()) {
+                LinearLayout empty = Ui.card(Ui.CARD, 14, 14);
+                TextView t = Ui.text("还没有改动记录", 12f, Ui.INK3, false);
+                t.setGravity(Gravity.CENTER);
+                empty.addView(t);
+                TextView tip = Ui.text("改档案、备忘、提醒后，这里会留一条", 10.5f, Ui.INK3, false);
+                tip.setGravity(Gravity.CENTER);
+                tip.setPadding(0, Ui.dp(6), 0, 0);
+                empty.addView(tip);
+                add(empty, 8);
+                return;
+            }
+
+            LinearLayout card = Ui.card();
+            for (int i = 0; i < Data.UPDATES.size(); i++) {
+                final Data.Update u = Data.UPDATES.get(i);
+                LinearLayout row = Ui.row();
+                row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+                row.addView(Ui.initials(u.who, 30));
+                LinearLayout col = Ui.col();
+                col.addView(Ui.text(u.who + " · " + u.what, 12f, Ui.INK, false));
+                TextView time = Ui.text(u.when, 10.5f, Ui.INK3, false);
+                time.setPadding(0, Ui.dp(3), 0, 0);
+                col.addView(time);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.leftMargin = Ui.dp(10);
+                row.addView(col, lp);
+                row.addView(Ui.icon("chev", 14, Ui.INK3));
+                Ui.tap(row, v -> openUpdate(u));
+                card.addView(row);
+                if (i < Data.UPDATES.size() - 1) {
+                    card.addView(Ui.divider());
+                }
+            }
+            add(card, 8);
+        }
+
+        /** 沿用档案页原来的行为：对得上合同/证件/备忘就进详情，对不上给 toast。 */
+        private void openUpdate(Data.Update u) {
+            for (Data.Doc d : Store.allDocs()) {
+                if (u.what.contains(d.name)) {
+                    act.push(new ArchivePages.DocDetail(act, d, Data.CONTRACTS.contains(d) ? Data.CONTRACTS : Data.CERTS, this::reload));
+                    return;
+                }
+            }
+            for (Data.Note n : Data.NOTES) {
+                if (u.what.contains(n.title)) {
+                    act.push(new NotePages.NoteDetail(act, n));
+                    return;
+                }
+            }
+            Overlay.toast(act, "这条记录对应的档案已经不在了");
         }
     }
 
@@ -795,7 +868,7 @@ public final class SettingPages {
     static final String[] PRIVACY = {
             "数据存在哪：filesDir/family.json 存结构化数据，filesDir/docs 存档案原文件，文件名是随机 id。",
             "有没有联网：App 不请求任何网络接口，也不含统计、广告 SDK。",
-            "云端备份：只有你在「云端备份」里选中的目录会被写入一个 family-backup.zip，读写权限由系统授权给你选的那个目录。",
+            "数据与备份：只有你在「数据与备份」里选中的云端目录会被写入一个 family-backup.zip，读写权限由系统授权给你选的那个目录。",
             "权限：只有读取你主动挑选的文件、写入你主动挑选的目录，没有后台定位与通讯录权限。",
             "删除数据：卸载 App 会连同 filesDir 一起删除；想保留请先导出 ZIP。"
     };

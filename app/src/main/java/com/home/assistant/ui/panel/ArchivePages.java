@@ -26,21 +26,12 @@ import com.home.assistant.ui.view.Toggle;
 import com.home.assistant.ui.view.Ui;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 
 public final class ArchivePages {
     private static final int REQ_UPLOAD = 4101;
-    private static final int REQ_EXPORT = 4102;
-    private static final int REQ_IMPORT = 4103;
-    private static final int REQ_CLOUD = 4104;
     private static final int REQ_SAVE_DOC = 4105;
-    private static final String ZIP = "application/zip";
 
     private ArchivePages() {
     }
@@ -76,10 +67,6 @@ public final class ArchivePages {
         return count > 0 ? count + " " + unit : null;
     }
 
-    private static String stamp() {
-        return new SimpleDateFormat("yyyyMMdd-HHmm", Locale.CHINA).format(new Date());
-    }
-
     public static class Home extends Page {
         public Home(HomeActivity a) {
             super(a);
@@ -102,7 +89,7 @@ public final class ArchivePages {
 
             // 数据读不出来时先示警，不能让用户以为档案真的空了（不自动覆盖损坏文件）
             if (Data.CORRUPT) {
-                add(warnCard("本机数据无法读取，可从云端备份恢复", "去云端备份",
+                add(warnCard("本机数据无法读取，可从云端备份恢复", "去数据与备份",
                         () -> act.push(new SettingPages.Backup(act))), 14);
             }
 
@@ -110,17 +97,12 @@ public final class ArchivePages {
             add(archiveEntryCard(), 12, Ui.dp(92));
             add(memoCard(), 12, Ui.dp(72));
 
-            add(updatesCard(), 16);
+            // 最近更新与数据备份已搬进 设置（设置 › 数据与备份 / 最近更新）
             add(addressCard(), 16);
-            add(Ui.section("数据与备份", Store.lastSaved().isEmpty() ? "还没保存过" : "上次 " + Store.lastSaved()), 6);
-            add(backupCard(), 0);
             String saveErr = Store.saveError();
             if (!saveErr.isEmpty()) {
-                add(warnCard(saveErr, "导出备份", () -> {
-                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                            .setType(ZIP).putExtra(Intent.EXTRA_TITLE, "family-backup-" + stamp() + ".zip");
-                    act.startActivityForResult(i, REQ_EXPORT);
-                }), 10);
+                // 保存失败时给一条去路：备份/导出现在都在设置的数据与备份页
+                add(warnCard(saveErr, "去数据与备份", () -> act.push(new SettingPages.Backup(act))), 10);
             }
         }
 
@@ -209,54 +191,6 @@ public final class ArchivePages {
             return card;
         }
 
-        private LinearLayout updatesCard() {
-            LinearLayout updates = Ui.titledCard("最近更新", Data.UPDATES.size() + " 条改动");
-            if (Data.UPDATES.isEmpty()) {
-                updates.addView(Ui.text("还没有改动记录", 12f, Ui.INK3, false));
-                return updates;
-            }
-            int show = Math.min(5, Data.UPDATES.size());
-            for (int i = 0; i < show; i++) {
-                final Data.Update u = Data.UPDATES.get(i);
-                LinearLayout row = Ui.row();
-                row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-                row.addView(Ui.initials(u.who, 30));
-                LinearLayout col = Ui.col();
-                col.addView(Ui.text(u.who + " · " + u.what, 12f, Ui.INK, false));
-                TextView time = Ui.text(u.when, 10.5f, Ui.INK3, false);
-                time.setPadding(0, Ui.dp(3), 0, 0);
-                col.addView(time);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                lp.leftMargin = Ui.dp(10);
-                row.addView(col, lp);
-                row.addView(Ui.icon("chev", 14, Ui.INK3));
-                Ui.tap(row, v -> {
-                    open(u);
-                });
-                updates.addView(row);
-                if (i < show - 1) {
-                    updates.addView(Ui.divider());
-                }
-            }
-            return updates;
-        }
-
-        private void open(Data.Update u) {
-            for (Data.Doc d : Store.allDocs()) {
-                if (u.what.contains(d.name)) {
-                    act.push(new DocDetail(act, d, Data.CONTRACTS.contains(d) ? Data.CONTRACTS : Data.CERTS, this::reload));
-                    return;
-                }
-            }
-            for (Data.Note n : Data.NOTES) {
-                if (u.what.contains(n.title)) {
-                    act.push(new NotePages.NoteDetail(act, n));
-                    return;
-                }
-            }
-            Overlay.toast(act, "这条记录对应的档案已经不在了");
-        }
-
         private LinearLayout addressCard() {
             LinearLayout addr = Ui.card();
             LinearLayout arow = Ui.row();
@@ -288,166 +222,6 @@ public final class ArchivePages {
                 }).start();
             });
             return addr;
-        }
-
-        private LinearLayout backupCard() {
-            LinearLayout card = Ui.card();
-            card.addView(actionRow("download", "导出备份", "ZIP · 档案数据 + 原文件", () -> {
-                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType(ZIP).putExtra(Intent.EXTRA_TITLE, "family-backup-" + stamp() + ".zip");
-                act.startActivityForResult(i, REQ_EXPORT);
-            }));
-            card.addView(Ui.divider());
-            card.addView(actionRow("upload", "导入备份", "按 id / 标题合并，同名以后导入的为准", () -> {
-                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{ZIP, "application/json"});
-                act.startActivityForResult(i, REQ_IMPORT);
-            }));
-            card.addView(Ui.divider());
-            card.addView(actionRow("cloud", "云端备份位置", Store.cloudName(act), () -> {
-                act.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_CLOUD);
-            }));
-            if (Store.cloudFolder(act) != null) {
-                card.addView(Ui.divider());
-                card.addView(autoRow());
-                card.addView(Ui.divider());
-                card.addView(actionRow("cloud", "立即备份到云端", Store.lastCloud(act), () -> {
-                    Overlay.toast(act, "正在备份到云端…");
-                    new Thread(() -> {
-                        String msg;
-                        try {
-                            Store.backupCloud(act);
-                            msg = "已备份到「" + Store.cloudName(act) + "」";
-                        } catch (Exception e) {
-                            msg = "备份失败：" + reason(e);
-                        }
-                        finish(msg);
-                    }).start();
-                }));
-                card.addView(Ui.divider());
-                card.addView(actionRow("back", "从云端恢复", "覆盖本机，用云端那份", () -> {
-                    Overlay.confirm(act, "用云端备份覆盖本机？", "本机档案会被云端那份替换，原文件一起还原。", "恢复", true, () -> {
-                        new Thread(() -> {
-                            String msg;
-                            try {
-                                Store.restoreCloud(act);
-                                msg = "已从云端恢复";
-                            } catch (Exception e) {
-                                msg = "恢复失败：" + reason(e);
-                            }
-                            finish(msg);
-                        }).start();
-                    });
-                }));
-            }
-            return card;
-        }
-
-        private View actionRow(String icon, String title, String sub, Runnable tap) {
-            LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            row.addView(Ui.iconTile(icon, 34, Ui.TINT_SAND, Ui.INK2));
-            LinearLayout col = Ui.col();
-            col.addView(Ui.text(title, 13.5f, Ui.INK, false));
-            TextView s = Ui.text(sub, 10.5f, Ui.INK3, false);
-            s.setPadding(0, Ui.dp(3), 0, 0);
-            col.addView(s);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = Ui.dp(12);
-            row.addView(col, lp);
-            row.addView(Ui.icon("chev", 14, Ui.INK3));
-            Ui.tap(row, v -> {
-                tap.run();
-            });
-            return row;
-        }
-
-        private View autoRow() {
-            LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            row.addView(Ui.iconTile("clock", 34, Ui.TINT_SAGE, Ui.OK));
-            LinearLayout col = Ui.col();
-            col.addView(Ui.text("自动备份", 13.5f, Ui.INK, false));
-            String err = Store.cloudError(act);
-            TextView s = Ui.text(err.isEmpty() ? "保存改动后自动上传，6 小时内最多一次" : "上次失败：" + err,
-                    10.5f, err.isEmpty() ? Ui.INK3 : Ui.DANGER, false);
-            s.setPadding(0, Ui.dp(3), 0, 0);
-            s.setMaxLines(2);
-            col.addView(s);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = Ui.dp(12);
-            row.addView(col, lp);
-            Toggle toggle = new Toggle(Ui.ctx(), Store.autoOn(act));
-            toggle.setOnChange(on -> {
-                Store.setAuto(act, on);
-                Overlay.toast(act, on ? "已开启自动备份 · 保存后自动上传" : "已关闭自动备份");
-                row.postDelayed(this::reload, 900);
-            });
-            row.addView(toggle);
-            return row;
-        }
-
-        private void finish(String msg) {
-            act.runOnUiThread(() -> {
-                Overlay.toast(act, msg);
-                reload();
-            });
-        }
-
-        @Override
-        public boolean onResult(int requestCode, int resultCode, Intent data) {
-            if (requestCode != REQ_EXPORT && requestCode != REQ_IMPORT && requestCode != REQ_CLOUD) {
-                return false;
-            }
-            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
-                return true;
-            }
-            Uri uri = data.getData();
-            if (requestCode == REQ_EXPORT) {
-                exportTo(uri);
-            } else if (requestCode == REQ_CLOUD) {
-                Store.setCloudFolder(act, uri);
-                Overlay.toast(act, "云端备份位置已设为「" + Store.cloudName(act) + "」");
-                reload();
-            } else {
-                Overlay.confirm(act, "合并导入这份备份？", "档案按 id、提醒按 id + 标题、笔记按标题，成员和账单按名字合并；本机独有的内容保留。", "合并导入", false, () -> {
-                    new Thread(() -> {
-                        String msg;
-                        try (InputStream in = act.getContentResolver().openInputStream(uri)) {
-                            if (in == null) {
-                                throw new IllegalStateException("读不到这个文件");
-                            }
-                            int n = Store.importZip(act, in, true);
-                            msg = "已导入，现在共 " + n + " 份档案";
-                        } catch (Exception e) {
-                            msg = "导入失败：" + reason(e);
-                        }
-                        finish(msg);
-                    }).start();
-                });
-            }
-            return true;
-        }
-
-        private void exportTo(Uri target) {
-            try {
-                File zip = Store.exportZip(act);
-                try (InputStream in = new FileInputStream(zip);
-                     OutputStream out = act.getContentResolver().openOutputStream(target)) {
-                    if (out == null) {
-                        throw new IllegalStateException("无法写入目标文件");
-                    }
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        out.write(buf, 0, n);
-                    }
-                }
-                Overlay.toast(act, "已导出备份 · " + Data.sizeText(zip.length()) + " · " + Store.lastSaved());
-                reload();
-            } catch (Exception e) {
-                Overlay.toast(act, "导出失败：" + reason(e));
-            }
         }
     }
 
