@@ -192,8 +192,8 @@ PY
 
 echo "== 一级 Tab + 全新安装空状态（交付包不含演示数据）"
 expect "家庭档案"
-# 档案页重构：三块拆成三个二级页，档案页只剩四张入口卡（上传入口已挪进合同/证件页）
-expect "房产信息"; expect "点开填写小区与户型"
+# 房产信息卡直接放在档案页首屏（原二级页取消），下面三张入口卡进合同/证件/备忘
+expect "点开填写小区与户型"; expect "家庭住址"; expect "还没填写，点开补充"
 expect "合同文件"; expect "还没有合同，点这里上传"
 expect "证件资料"; expect "还没有证件，点这里上传"
 expect "家庭备忘"; expect "还没有备忘，点这里写一条"
@@ -225,8 +225,8 @@ tap_text "提醒"
 tap_text "提醒设置"; expect "提前提醒"; expect "提醒方式"; expect "按账单单独设置"
 tap_text "返回"; expect "回到今天"
 tap_text "档案"
-# 三个二级页各自进出；上传入口在合同/证件页右上，弹层两项（文件/相册）
-tap_text "房产信息"; expect "编辑"; expect "点开填写小区与户型"; expect "家庭住址"; expect "还没填写，点开补充"
+# 房产卡点整卡进 PropertyInfo 编辑页（无「房产信息」二级页）；合同/证件页各自进出
+tap_text "点开填写小区与户型"; expect "小区名称"; expect "房号"; expect "户型"; expect "家庭住址"; expect "保存"
 tap_text "返回"; expect "家庭档案"
 tap_text "合同文件"; expect "还没有合同"; expect "还没有合同，点右上角上传"
 tap_text "上传"; sleep 1

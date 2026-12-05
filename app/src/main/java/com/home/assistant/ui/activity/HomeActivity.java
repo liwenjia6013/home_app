@@ -3,6 +3,7 @@ package com.home.assistant.ui.activity;
 import android.app.Activity;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -41,6 +42,10 @@ public class HomeActivity extends Activity {
     private int tab = -1;
     // C1：本次会话是否已通过锁屏验证。切后台（onPause）就作废，回到前台要重验。
     private boolean unlocked = false;
+    /** 离开 App 的时间（单调时钟）；回来时 < LOCK_GRACE_MS 免验，≥ 超时再验证。 */
+    private long pausedAt = 0;
+    /** 指纹/密码免验宽限期：5 分钟，写死不做设置项。 */
+    private static final long LOCK_GRACE_MS = 5 * 60 * 1000L;
     // 验证界面正在前台时不要再发一次，否则从验证页回来会自我循环。
     private boolean gatePending = false;
     private boolean firstResume = true;
@@ -290,9 +295,13 @@ public class HomeActivity extends Activity {
         if (gatePending) {
             return;
         }
-        if (!unlocked && Data.on("fingerprint", true)) {
-            lockGate();
-            return;
+        // 5 分钟免验：已验过证、且离开 < LOCK_GRACE_MS 才放行；否则作废验证重新走锁屏门
+        if (!unlocked || SystemClock.elapsedRealtime() - pausedAt >= LOCK_GRACE_MS) {
+            unlocked = false;
+            if (Data.on("fingerprint", true)) {
+                lockGate();
+                return;
+            }
         }
         askNotifyOnce();
     }
@@ -310,8 +319,8 @@ public class HomeActivity extends Activity {
     protected void onPause() {
         super.onPause();
         Store.save(this);
-        // 每次离开都作废验证，回到前台重新验证（C1）
-        unlocked = false;
+        // 记离开时刻：回来时 < 5 分钟免验，≥ 5 分钟才重新验证（不再每次离开都作废）
+        pausedAt = SystemClock.elapsedRealtime();
         // 保存完再排期：所有改动都已落到 Data，这里算出来的下一条才是最新的。
         Notify.reschedule(this);
     }
@@ -342,6 +351,9 @@ public class HomeActivity extends Activity {
                 finishAffinity();
             } else {
                 unlocked = true;
+                // 验证通过把 pausedAt 记成「现在」：now-pausedAt≈0，下次 onResume 不会立刻被判超时循环弹锁；
+                // 置 0 等于「很久以前」，会马上超时。真正离开时 onPause 会重新记时间。
+                pausedAt = SystemClock.elapsedRealtime();
                 // 指纹/锁屏验证通过后，当前 tab 仍是「锁门前」构建的旧视图，不重建就会显示过期排版
                 // （用户实测：退出 + 指纹进入后档案页还是旧布局，点按钮触发 reload 才变新）。
                 // 只在没有压着二级页时重建，与 onResume 里通知权限变化时的 reload 保持一致。
