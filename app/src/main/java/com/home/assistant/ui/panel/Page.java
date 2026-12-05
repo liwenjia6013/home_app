@@ -55,6 +55,21 @@ public abstract class Page extends FrameLayout {
         shell.addView(scroll, slp);
     }
 
+    /** 上传等耗时动作期间改右上按钮文案（如「上传中…」）。 */
+    protected void setRightLabel(String label) {
+        if (rightView != null) {
+            rightView.setText(label);
+        }
+    }
+
+    /** 耗时动作期间置灰右上按钮，防连点。 */
+    protected void setRightEnabled(boolean enabled) {
+        if (rightView != null) {
+            rightView.setEnabled(enabled);
+            rightView.setAlpha(enabled ? 1f : 0.5f);
+        }
+    }
+
     protected void setRightAction(final Runnable r) {
         if (rightView != null) {
             Motion.press(rightView);
