@@ -43,6 +43,8 @@ public final class Store {
     private static final long AUTO_GAP = 6L * 3600 * 1000;
     private static final java.util.concurrent.Executor AUTO = java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final java.util.concurrent.atomic.AtomicBoolean BUSY = new java.util.concurrent.atomic.AtomicBoolean();
+    /** 导入互斥：连点两次会两个线程同时解压同一份备份。 */
+    private static final java.util.concurrent.atomic.AtomicBoolean IMPORTING = new java.util.concurrent.atomic.AtomicBoolean();
     private static final String LEGACY_PREFS = "family_data";
     private static final String LEGACY_KEY = "json";
     private static final String ZIP = "application/zip";
@@ -342,12 +344,21 @@ public final class Store {
     private static final long CACHE_KEEP_MS = 24L * 3600 * 1000;
 
     public static int importZip(Context context, InputStream in, boolean merge) throws Exception {
-        File zipFile = new File(context.getCacheDir(), "import.zip");
-        File docsDir = FileBox.docsDir(context);
+        // 连点两次会两个线程同时解压、写同一份临时文件；这里互斥，后到的直接报错让用户重试。
+        if (!IMPORTING.compareAndSet(false, true)) {
+            throw new IllegalStateException("上一次导入还没完成，请稍候");
+        }
+        // written 要在 try 外，catch 里用它清理半成品
         List<File> written = new ArrayList<>();
-        // 解压先写 .part 临时文件，全部成功后再原子改名落位：中途失败不会覆盖/删除本机已有的同名 docs
-        List<File[]> moves = new ArrayList<>();
+        File zipFile = null;
         try {
+            // 临时文件按时间戳唯一命名，避免并发时互相覆盖
+            zipFile = new File(context.getCacheDir(), "import-" + System.nanoTime() + ".zip");
+            // docsDir 可能抛「无法创建档案目录」：必须放在 try 内，否则 IMPORTING 永远不释放，
+            // 之后导入/恢复全被「上一次导入还没完成」挡死到重启（小数用真 JDK 复现过）
+            File docsDir = FileBox.docsDir(context);
+            // 解压先写 .part 临时文件，全部成功后再原子改名落位：中途失败不会覆盖/删除本机已有的同名 docs
+            List<File[]> moves = new ArrayList<>();
             // 第一遍：只把压缩包拷到临时文件，不碰 apps 目录
             try (OutputStream os = new FileOutputStream(zipFile)) {
                 copy(in, os);
@@ -372,10 +383,17 @@ public final class Store {
                 apply(root);
             }
             Data.fillBirthdays();
-            save(context);
+            // save() 是 boolean、失败不抛：磁盘满时必须按失败走，不能清错误态/prune 还报「已导入」
+            if (!save(context)) {
+                throw new IllegalStateException("导入完成但本机保存失败，请检查存储空间");
+            }
             // P2-3：导入/云端恢复成功后数据已经好了，首页的「本机数据无法读取」警示条要能消失
             boolean recovering = Data.CORRUPT;
             Data.CORRUPT = false;
+            // 恢复/导入成功也说明数据链路好了，别让「上次失败」留在状态卡上（与备份成功同口径）
+            prefs(context).edit().putString(KEY_CLOUD_ERR, "").apply();
+            // 缓存清理只在成功路径做：保存失败时不该动这里的任何状态（原来是放在 finally，失败也会跑）
+            pruneCache(context);
             // 恢复路径（原来是损坏状态）跳过清理：老索引已经读不出来，未被新数据引用的 docs
             // 未必真是垃圾，删了就找不回来（原件只剩在 .bad 里）。宁可留着让用户自己处理。
             if (!recovering) {
@@ -398,8 +416,11 @@ public final class Store {
             }
             throw e;
         } finally {
-            zipFile.delete();
-            pruneCache(context);
+            // 锁一定要放、临时包一定要删：这两件事与成败无关，留在 finally
+            if (zipFile != null) {
+                zipFile.delete();
+            }
+            IMPORTING.set(false);
         }
     }
 
@@ -445,6 +466,8 @@ public final class Store {
                 }
                 long size = 0;
                 File tmp = new File(parent, f.getName() + ".part");
+                // 先登记再写：写到一半超限/IO 失败时，失败清理才删得到这个半成品（原先只在写完后才登记）
+                written.add(tmp);
                 try (FileOutputStream out = new FileOutputStream(tmp)) {
                     byte[] buf = new byte[8192];
                     int n;
@@ -460,7 +483,6 @@ public final class Store {
                         out.write(buf, 0, n);
                     }
                 }
-                written.add(tmp);
                 moves.add(new File[]{tmp, f});
             }
         }
@@ -567,6 +589,16 @@ public final class Store {
     }
 
     public static void backupCloud(Context context) throws Exception {
+        // 手动「立即备份」原来失败只弹 toast、不落状态，状态卡看不到「上次失败」；这里和自动备份对齐
+        try {
+            doBackupCloud(context);
+        } catch (Exception e) {
+            prefs(context).edit().putString(KEY_CLOUD_ERR, cloudReason(e)).apply();
+            throw e;
+        }
+    }
+
+    private static void doBackupCloud(Context context) throws Exception {
         ContentResolver cr = context.getContentResolver();
         Uri tree = cloudFolder(context);
         if (tree == null) {

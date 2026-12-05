@@ -6,6 +6,8 @@
 # 点击/输入/滑动/返回/跳转用下面的 tap_*/fill_text/swipe 系列即可（都已内置置脏）。
 # 新增裸 `$ADB shell input ...` 或 `am start` 时，必须紧跟一行 `mark_dirty`。
 # 为什么：漏标一处，后续断言会拿旧树判 ok，失败被吞成通过（已实测复现，见 验证-smoke复用dump.md N2）。
+# 另一条纪律：uiautomator 的 dump 只有**当前可见**的节点。断言首屏之外的元素（长页面下半部）
+# 必须先 `input swipe` 再 `mark_dirty`，否则会一直 FAIL 或误以为没实现（实测：数据与备份页的「备份内容」）。
 set -euo pipefail
 
 ADB="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
@@ -192,7 +194,7 @@ echo "== 一级 Tab + 全新安装空状态（交付包不含演示数据）"
 expect "家庭档案"
 # 三个入口合并后：页头副行已删，信息改由「房产档案」入口卡承担；全空时用引导文案、不出现「0 份」
 expect "房产档案"; expect "还没有资料，点这里添加"
-expect "家庭备忘"; expect "0 条 · 0 条置顶"
+expect "家庭备忘"; expect "还没有备忘，点这里写一条"
 expect "还没填写，点「房产档案」补充"
 # 页头标题已定为「提醒」（与底部 Tab 同名），用「回到今天」「即将到期」证明进了提醒页
 tap_text "提醒"; expect "回到今天"; expect "即将到期"; expect "＋ 新增提醒"
@@ -206,10 +208,15 @@ echo "== 二级页 + 返回"
 tap_text "账号与安全"; expect "指纹锁"
 tap_text "返回"; expect "数据与备份"
 # 最近更新二级页：空态副行 + 空态文案，只读无清空
-tap_text "最近更新"; expect "共 0 条 · 只保留最近 30 条"; expect "改档案、备忘、提醒后，这里会留一条"
+tap_text "最近更新"; expect "还没有改动记录"; expect "改档案、备忘、提醒后，这里会留一条"
 tap_text "返回"; expect "数据与备份"
-# 数据与备份页：合并后的七块
-tap_text "数据与备份"; expect "云端备份位置"; expect "导出备份"; expect "导入备份"; expect "从云端恢复"; expect "备份内容"
+# 数据与备份页：合并后的七块（上半屏 3 块就地断言；「从云端恢复」「备份内容」在下半屏，必须先上滑）
+tap_text "数据与备份"; expect "云端备份位置"; expect "导出备份"; expect "导入备份"
+# dump 只含可见节点：不滑动时「备份内容」根本不在树里（原始脚本就是在这里 27 ok 后挂的）
+"$ADB" shell input swipe 540 1800 540 800 300
+sleep 1
+mark_dirty
+expect "从云端恢复"; expect "备份内容"
 tap_text "返回"; expect "最近更新"
 tap_text "档案"
 tap_text "提醒"

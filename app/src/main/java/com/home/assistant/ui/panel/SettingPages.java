@@ -120,7 +120,8 @@ public final class SettingPages {
                             }, 700L);
                         });
             });
-            add(out, 18, Ui.dp(44));
+            // 与菜单卡间距 12（文档 v1.2 坐标系）：6 行菜单卡 352 + 12 + 44，退出登录底留在导航上方
+            add(out, 12, Ui.dp(44));
 
             TextView tip = Ui.text("数据全部存在本机；换机用「数据与备份」搬过去，退出登录会清空本机数据", 10.5f, Ui.INK3, false);
             tip.setGravity(Gravity.CENTER);
@@ -158,7 +159,8 @@ public final class SettingPages {
 
         private View menuRow(String icon, String title, String value, View.OnClickListener l) {
             LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            // 行高 52 = 上下各 9 + 图标块 34：6 行菜单卡 353，退出登录不被导航压（文档 v1.2 坐标）
+            row.setPadding(0, Ui.dp(9), 0, Ui.dp(9));
             row.addView(Ui.iconTile(icon, 34, Ui.TINT_SAND, Ui.INK2));
             TextView t = Ui.text(title, 13.5f, Ui.INK, false);
             t.setPadding(Ui.dp(12), 0, 0, 0);
@@ -283,8 +285,11 @@ public final class SettingPages {
 
         @Override
         protected void build() {
-            TextView sub = Ui.text("共 " + Data.UPDATES.size() + " 条 · 只保留最近 30 条", 11f, Ui.INK3, false);
-            add(sub, 2);
+            // 0 条时副行整条不渲染（文档 v1.3 5.5）：空态卡已经说了「还没有改动记录」，别再重复一次
+            if (!Data.UPDATES.isEmpty()) {
+                TextView sub = Ui.text("共 " + Data.UPDATES.size() + " 条 · 只保留最近 30 条", 11f, Ui.INK3, false);
+                add(sub, 2);
+            }
 
             if (Data.UPDATES.isEmpty()) {
                 LinearLayout empty = Ui.card(Ui.CARD, 14, 14);
@@ -386,8 +391,8 @@ public final class SettingPages {
             row.addView(Ui.iconTile("cloud", 36, Ui.CARD, ready ? Ui.OK : Ui.INK2));
             LinearLayout col = Ui.col();
             col.addView(Ui.text(Store.lastCloud(act), 14f, Ui.INK, true));
-            TextView m = Ui.text(Store.cloudName(act) + " · " + Store.storedFiles().size() + " 个原文件、"
-                    + Data.NOTES.size() + " 条笔记", 11f, Ui.INK2, false);
+            // 0 计数一律不显示（验收 12「任何位置」）：有原文件/笔记才写数量，全空给引导文案
+            TextView m = Ui.text(cloudSummary(), 11f, Ui.INK2, false);
             m.setPadding(0, Ui.dp(5), 0, 0);
             col.addView(m);
             String err = Store.cloudError(act);
@@ -432,9 +437,13 @@ public final class SettingPages {
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             pillLp.leftMargin = Ui.dp(8);
             row.addView(backup, pillLp);
-            status.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
-            add(status, 2, Ui.dp(92));
+            status.addView(row);
+            // 正常态固定 92；有「上次失败」时按内容自适应，否则失败原因第二行会被裁掉
+            if (err.isEmpty()) {
+                add(status, 2, Ui.dp(92));
+            } else {
+                add(status, 2);
+            }
 
             /* 2. 本机数据（只读） */
             add(Ui.section("本机数据", null), 4);
@@ -510,7 +519,12 @@ public final class SettingPages {
                     Overlay.toast(act, "先选一个云端备份位置");
                     return;
                 }
-                Overlay.confirm(act, "用云端备份覆盖本机？", "本机独有的改动会被云端那份替换掉，建议先导出备份。", "恢复", true, () -> {
+                // 文案用合并版：旧版有「原文件一起还原」，新版有「建议先导出备份」，两个信息都要
+                Overlay.confirm(act, "用云端备份覆盖本机？", "本机档案会被云端那份替换，原文件一起还原。建议先导出备份。", "恢复", true, () -> {
+                    // 防连点：恢复中把这一行置灰，完成后再由 reload 复原
+                    rt.setText("恢复中…");
+                    rrow.setEnabled(false);
+                    rrow.setAlpha(0.6f);
                     new Thread(() -> {
                         String msg;
                         try {
@@ -535,9 +549,9 @@ public final class SettingPages {
             LinearLayout detail = Ui.card();
             detail.addView(Ui.kvRow("备份范围", "档案 · 笔记 · 提醒 · 成员 · 账单"));
             detail.addView(Ui.divider());
-            detail.addView(Ui.kvRow("档案", Store.allDocs().size() + " 份 · 原文件 " + Store.storedFiles().size() + " 个"));
+            detail.addView(Ui.kvRow("档案", docsSummary()));
             detail.addView(Ui.divider());
-            detail.addView(Ui.kvRow("笔记", Data.NOTES.size() + " 条"));
+            detail.addView(Ui.kvRow("笔记", Data.NOTES.isEmpty() ? "还没有笔记" : Data.NOTES.size() + " 条"));
             detail.addView(Ui.divider());
             detail.addView(Ui.kvRow("备份包", "family-backup.zip"));
             add(detail, 0);
@@ -594,6 +608,40 @@ public final class SettingPages {
                     });
                 }).start();
             });
+        }
+
+        /** 状态卡副行：云端名 + 有数据的项，全空给引导文案（不出现「0 个原文件、0 条笔记」）。 */
+        private String cloudSummary() {
+            int files = Store.storedFiles().size();
+            int notes = Data.NOTES.size();
+            StringBuilder sb = new StringBuilder(Store.cloudName(act));
+            if (files > 0) {
+                sb.append(" · ").append(files).append(" 个原文件");
+            }
+            if (notes > 0) {
+                sb.append(" · ").append(notes).append(" 条笔记");
+            }
+            if (files == 0 && notes == 0) {
+                sb.append(" · 还没有原文件和笔记");
+            }
+            return sb.toString();
+        }
+
+        /** 备份内容里的「档案」行：0 计数省略，全空给引导文案。 */
+        private String docsSummary() {
+            int docs = Store.allDocs().size();
+            int files = Store.storedFiles().size();
+            StringBuilder sb = new StringBuilder();
+            if (docs > 0) {
+                sb.append(docs).append(" 份");
+            }
+            if (files > 0) {
+                if (sb.length() > 0) {
+                    sb.append(" · ");
+                }
+                sb.append("原文件 ").append(files).append(" 个");
+            }
+            return sb.length() == 0 ? "还没有档案" : sb.toString();
         }
 
         private String stamp() {

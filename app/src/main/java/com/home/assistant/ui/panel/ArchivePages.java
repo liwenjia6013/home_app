@@ -107,6 +107,16 @@ public final class ArchivePages {
             }
         }
 
+        /** 备忘卡副行：0 计数不显示（「0 条 · 0 条置顶」属负信息），全空给引导文案。 */
+        private String memoSubText() {
+            int notes = Data.NOTES.size();
+            int pinned = Data.pinnedCount();
+            if (notes == 0) {
+                return "还没有备忘，点这里写一条";
+            }
+            return pinned > 0 ? notes + " 条 · " + pinned + " 条置顶" : notes + " 条";
+        }
+
         /**
          * 「备份与更新记录」入口卡：东西搬到设置后，档案页原位置留个门。
          * 副行四态（文档 5.4）：有备份有记录 / 有备份无记录 / 无备份有记录 / 都没有。
@@ -213,7 +223,7 @@ public final class ArchivePages {
             row.addView(Ui.iconTile("pin", 36, Ui.TINT_CLAY, Ui.INK));
             LinearLayout col = Ui.col();
             col.addView(Ui.title("家庭备忘", 15f));
-            TextView sub = Ui.text(Data.NOTES.size() + " 条 · " + Data.pinnedCount() + " 条置顶", 11f, Ui.INK3, false);
+            TextView sub = Ui.text(memoSubText(), 11f, Ui.INK3, false);
             sub.setPadding(0, Ui.dp(4), 0, 0);
             col.addView(sub);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
