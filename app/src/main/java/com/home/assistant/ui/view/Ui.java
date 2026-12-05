@@ -386,14 +386,6 @@ public final class Ui {
         return r;
     }
 
-    public static LinearLayout titledCard(String title, String right) {
-        LinearLayout c = card();
-        LinearLayout s = section(title, right);
-        s.setPadding(0, 0, 0, dp(6));
-        c.addView(s);
-        return c;
-    }
-
     public static void tap(View v, View.OnClickListener l) {
         v.setOnClickListener(l);
         Motion.press(v);

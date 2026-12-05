@@ -192,10 +192,21 @@ PY
 
 echo "== 一级 Tab + 全新安装空状态（交付包不含演示数据）"
 expect "家庭档案"
-# 三个入口合并后：页头副行已删，信息改由「房产档案」入口卡承担；全空时用引导文案、不出现「0 份」
-expect "房产档案"; expect "还没有资料，点这里添加"
+# 档案页重构：房产档案二级页提升到档案页本身，「房产档案」「备份与更新记录」入口卡都已删
+expect "上传文件"; expect "房产信息"; expect "点开填写小区与户型"
+expect "家庭住址"; expect "还没填写，点开补充"
+expect "合同文件"; expect "还没有合同，点右上角上传"
+expect "证件资料"; expect "还没有证件，点右上角上传"
+# 备忘卡在末位（首屏外），先滑动再断言——dump 只含可见节点
+expect "家庭档案"
+"$ADB" shell input swipe 540 1800 540 900 300
+sleep 1
+mark_dirty
 expect "家庭备忘"; expect "还没有备忘，点这里写一条"
-expect "还没填写，点「房产档案」补充"
+"$ADB" shell input swipe 540 900 540 1800 300
+sleep 1
+mark_dirty
+expect "家庭档案"
 # 页头标题已定为「提醒」（与底部 Tab 同名），用「回到今天」「即将到期」证明进了提醒页
 tap_text "提醒"; expect "回到今天"; expect "即将到期"; expect "＋ 新增提醒"
 expect "本月没有待缴账单"; expect "本周无提醒"
@@ -224,12 +235,15 @@ tap_text "提醒"
 tap_text "提醒设置"; expect "提前提醒"; expect "提醒方式"; expect "按账单单独设置"
 tap_text "返回"; expect "回到今天"
 tap_text "档案"
-tap_text "房产档案"
-# 进页即顶部：三段标题都在，合同/证件段空态与计数一致
+# 二级页已提升：三段直接在本页，没有中间页可进
 expect "房产信息"; expect "合同文件"; expect "证件资料"
-expect "还没有合同，点右上角上传"; expect "还没有证件，点右上角上传"
-expect "还没有填写房产信息"
-tap_text "返回"; expect "家庭档案"
+expect "点开填写小区与户型"; expect "还没有合同，点右上角上传"; expect "还没有证件，点右上角上传"
+# 上传文件挪到档案页页头：弹层文案与四项顺序不变
+tap_text "上传文件"; sleep 1
+expect "添加档案 · 单份不超过 20 MB"; expect "合同 · 从文件选择"; expect "证件 · 从相册选择"
+"$ADB" shell input keyevent KEYCODE_BACK; sleep 1
+mark_dirty
+expect "家庭档案"
 
 echo "== 富文本工具栏"
 tap_text "家庭备忘"; tap_text "新建"
