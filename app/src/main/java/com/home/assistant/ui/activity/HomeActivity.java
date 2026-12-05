@@ -342,6 +342,12 @@ public class HomeActivity extends Activity {
                 finishAffinity();
             } else {
                 unlocked = true;
+                // 指纹/锁屏验证通过后，当前 tab 仍是「锁门前」构建的旧视图，不重建就会显示过期排版
+                // （用户实测：退出 + 指纹进入后档案页还是旧布局，点按钮触发 reload 才变新）。
+                // 只在没有压着二级页时重建，与 onResume 里通知权限变化时的 reload 保持一致。
+                if (tab >= 0 && tabs[tab] != null && extra.isEmpty()) {
+                    tabs[tab].reload();
+                }
             }
             return;
         }
