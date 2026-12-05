@@ -161,6 +161,10 @@ public final class ArchivePages {
         private LinearLayout houseCard() {
             LinearLayout card = Ui.card();
             LinearLayout r = Ui.row();
+            // 图、文字列、chev 三者垂直居中（Ui.row() 本来就带 CENTER_VERTICAL，这里写死意图，防以后被改掉）
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            // 方案 A（用户选定）：图顶距卡顶 19.8、图底到分割线 0~1.8，上下失衡 → 只补 12dp 下留白
+            r.setPadding(0, 0, 0, Ui.dp(12));
             r.addView(Ui.rounded(R.drawable.property, 84, 60, 12));
             LinearLayout col = Ui.col();
             boolean noHouse = Data.PROPERTY.name.isEmpty() && Data.PROPERTY.room.isEmpty();
@@ -179,7 +183,12 @@ public final class ArchivePages {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Ui.dp(12);
             r.addView(col, lp);
-            r.addView(Ui.icon("chev", 15, Ui.INK3));
+            // 文字列与 chev 之间留固定 12：原来只靠 weight 把箭头顶到右边，长小区名省略时会贴住。
+            // chev 必须给固定 15×15：IconView 没有 onMeasure，WRAP_CONTENT 会吃掉整行宽度，
+            // 同行 weight=1 的文字列被压成 0 宽（实测卡高 622.5dp、三行字竖排）
+            LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(Ui.dp(15), Ui.dp(15));
+            chevLp.leftMargin = Ui.dp(12);
+            r.addView(Ui.icon("chev", 15, Ui.INK3), chevLp);
             card.addView(r);
             card.addView(Ui.divider());
             card.addView(addressRow());
@@ -248,8 +257,9 @@ public final class ArchivePages {
             return group;
         }
 
-private LinearLayout docRow(final Data.Doc d, String icon) {
+        private LinearLayout docRow(final Data.Doc d, String icon) {
             LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
             row.addView(Ui.iconTile(icon, 34, Ui.TINT_SAND, Ui.INK2));
             LinearLayout col = Ui.col();
@@ -263,7 +273,7 @@ private LinearLayout docRow(final Data.Doc d, String icon) {
             row.addView(Ui.icon("chev", 14, Ui.INK3));
             return row;
         }
-private LinearLayout certGrid() {
+        private LinearLayout certGrid() {
             LinearLayout wrap = Ui.col();
             if (Data.CERTS.isEmpty()) {
                 wrap.addView(Ui.text("还没有证件，点右上角上传", 12f, Ui.INK3, false));
@@ -281,7 +291,7 @@ private LinearLayout certGrid() {
             }
             return wrap;
         }
-private LinearLayout certCard(final Data.Doc d) {
+        private LinearLayout certCard(final Data.Doc d) {
             LinearLayout c = Ui.card(Ui.CARD, 16, 16);
             c.addView(Ui.iconTile("shield", 32, Ui.TINT_WARM, Ui.BRAND));
             TextView t = Ui.text(d.name, 13f, Ui.INK, true);
@@ -343,6 +353,7 @@ private LinearLayout certCard(final Data.Doc d) {
         private LinearLayout memoCard() {
             LinearLayout card = Ui.card(Ui.CARD, 16, 16);
             LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
             row.addView(Ui.iconTile("pin", 36, Ui.TINT_CLAY, Ui.INK));
             LinearLayout col = Ui.col();
             col.addView(Ui.title("家庭备忘", 15f));
