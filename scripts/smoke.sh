@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # 真机/模拟器冒烟：装包 → 起 App → 逐页断言关键文案。
 # 用法：bash scripts/smoke.sh   （需要一台已连上的设备/模拟器）
+#
+# 纪律：断言复用同一份 dump（只有界面变了才重抓），所以**任何直接改界面的动作之后必须 mark_dirty**——
+# 点击/输入/滑动/返回/跳转用下面的 tap_*/fill_text/swipe 系列即可（都已内置置脏）。
+# 新增裸 `$ADB shell input ...` 或 `am start` 时，必须紧跟一行 `mark_dirty`。
+# 为什么：漏标一处，后续断言会拿旧树判 ok，失败被吞成通过（已实测复现，见 验证-smoke复用dump.md N2）。
 set -euo pipefail
 
 ADB="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
@@ -227,7 +232,7 @@ tap_text "返回"; expect "家庭档案"
 
 echo "== 成员出生日期：改成点选选择器（不再手输，选不出非法组合）"
 tap_text "成员"; tap_text "添加"
-tap_text "成员姓名"; "$ADB" shell input text "Smoke"; sleep 1
+tap_text "成员姓名"; fill_text "Smoke"
 # 旧用例「手输非法生日不崩溃」随输入框一起下线：现在只能点选，天然没有非法输入
 tap_text "出生日期"; sleep 1
 expect "确定"; expect "公历"; expect "农历"
