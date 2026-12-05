@@ -97,13 +97,48 @@ public final class ArchivePages {
             add(archiveEntryCard(), 12, Ui.dp(92));
             add(memoCard(), 12, Ui.dp(72));
 
-            // 最近更新与数据备份已搬进 设置（设置 › 数据与备份 / 最近更新）
+            // 最近更新与数据备份已搬进 设置；这里留一张入口卡，别让用户觉得东西搬走了找不到
             add(addressCard(), 16);
+            add(recordsCard(), 12, Ui.dp(66));
             String saveErr = Store.saveError();
             if (!saveErr.isEmpty()) {
                 // 保存失败时给一条去路：备份/导出现在都在设置的数据与备份页
                 add(warnCard(saveErr, "去数据与备份", () -> act.push(new SettingPages.Backup(act))), 10);
             }
+        }
+
+        /**
+         * 「备份与更新记录」入口卡：东西搬到设置后，档案页原位置留个门。
+         * 副行四态（文档 5.4）：有备份有记录 / 有备份无记录 / 无备份有记录 / 都没有。
+         */
+        private LinearLayout recordsCard() {
+            LinearLayout card = Ui.card(Ui.CARD, 12, 12);
+            LinearLayout row = Ui.row();
+            LinearLayout col = Ui.col();
+            col.addView(Ui.title("备份与更新记录", 15.5f));
+            TextView sub = Ui.text(recordsSubText(), 11.5f, Ui.INK2, false);
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            sub.setPadding(0, Ui.dp(3), 0, 0);
+            col.addView(sub);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(4);
+            row.addView(col, lp);
+            row.addView(Ui.icon("chev", 15, Ui.INK3));
+            card.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            Ui.tap(card, v -> act.push(new SettingPages.Backup(act)));
+            return card;
+        }
+
+        /** 入口卡副行四态：备份状态 + 改动数；两者都没有时给引导文案。 */
+        private String recordsSubText() {
+            String last = Store.lastCloud(act);
+            boolean backedUp = last.startsWith("上次备份");
+            if (!Data.UPDATES.isEmpty()) {
+                return (backedUp ? last : "还没备份过") + " · " + Data.UPDATES.size() + " 条改动";
+            }
+            return backedUp ? last + " · 还没有改动记录" : "还没备份过 · 点这里备份并查看改动";
         }
 
         // 一行警示：保存没成功、数据读不出来时用；action 为空则只显示文字

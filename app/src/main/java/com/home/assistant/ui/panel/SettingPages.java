@@ -441,9 +441,20 @@ public final class SettingPages {
             LinearLayout local = Ui.card();
             local.addView(Ui.kvRow("上次保存", Store.lastSaved().isEmpty() ? "还没保存过" : Store.lastSaved()));
             local.addView(Ui.divider());
+            // 同一口径：0 计数一律省略（「存档文件 0 个」也算负信息），全空时给引导文案
+            int files = Store.storedFiles().size();
             String counts = ArchivePages.dataCountText(Data.CONTRACTS.size(), Data.CERTS.size(), "");
-            local.addView(Ui.kvRow("存档文件", "存档文件 " + Store.storedFiles().size() + " 个"
-                    + (counts.isEmpty() ? "" : " · " + counts)));
+            StringBuilder fileText = new StringBuilder();
+            if (files > 0) {
+                fileText.append(files).append(" 个");
+            }
+            if (!counts.isEmpty()) {
+                if (fileText.length() > 0) {
+                    fileText.append(" · ");
+                }
+                fileText.append(counts);
+            }
+            local.addView(Ui.kvRow("存档文件", fileText.length() == 0 ? "还没有存档文件" : fileText.toString()));
             add(local, 0);
 
             /* 3. 导出与导入 */
