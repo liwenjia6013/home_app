@@ -460,10 +460,17 @@ public class HomeActivity extends Activity {
             return;
         }
         if (!extra.isEmpty()) {
+            Page top = extra.get(extra.size() - 1);
+            if (top.onBackPressed()) {
+                return;
+            }
             pop();
             return;
         }
         if (tab != 0) {
+            if (tabs[tab] != null && tabs[tab].onBackPressed()) {
+                return;
+            }
             showTab(0);
             return;
         }

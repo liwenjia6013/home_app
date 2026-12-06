@@ -511,22 +511,71 @@ public final class ArchivePages {
 
     /** 合同文件二级页。 */
     public static class Contracts extends DocsPage {
+        private boolean multi;
+        private final java.util.Set<Data.Doc> sel = new java.util.HashSet<>();
+        private LinearLayout selBar;
+        private TextView selCount;
+        private com.home.assistant.ui.view.SwipeRow openRow;
+
         public Contracts(HomeActivity a) {
             super(a, "合同文件", false);
         }
 
         @Override
         protected void build() {
-            initUpload();
+            if (multi) {
+                setRightAction(this::exitMulti);
+                setRightLabel("取消");
+            } else {
+                initUpload();
+                setRightLabel("上传");
+            }
             TextView sub = Ui.text(Data.CONTRACTS.isEmpty() ? "还没有合同" : "共 " + docGroupSub(Data.CONTRACTS, ""), 11f, Ui.INK3, false);
+            if (multi) {
+                sub.setVisibility(View.GONE);
+            }
             add(sub, 2);
 
+            selBar = Ui.col();
+            add(selBar, 0);
+            renderSelBar();
+
             LinearLayout group = Ui.card();
+            scroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+                if (openRow != null && openRow.isOpen()) {
+                    openRow.close();
+                    openRow = null;
+                }
+            });
             for (int i = 0; i < Data.CONTRACTS.size(); i++) {
                 final Data.Doc d = Data.CONTRACTS.get(i);
-                LinearLayout row = docRow(d);
-                Ui.tap(row, v -> act.push(new DocDetail(act, d, Data.CONTRACTS, this::reload)));
-                group.addView(row);
+                LinearLayout row = docRow(d, multi && sel.contains(d));
+                if (multi) {
+                    Ui.tap(row, v -> toggleSel(d));
+                    row.setOnLongClickListener(v -> {
+                        toggleSel(d);
+                        return true;
+                    });
+                    group.addView(row);
+                } else {
+                    com.home.assistant.ui.view.SwipeRow sr = new com.home.assistant.ui.view.SwipeRow(Ui.ctx(), row, () -> {
+                        Overlay.confirm(act, "删除「" + d.name + "」？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
+                            Data.CONTRACTS.remove(d);
+                            FileBox.delete(act, d);
+                            Data.log(Data.ME.name, "删除「" + d.name + "」");
+                            Store.save(act);
+                            reload();
+                            Overlay.toast(act, "已删除");
+                        });
+                    });
+                    sr.setOnOpen(r -> {
+                        if (openRow != null && openRow != r) {
+                            openRow.close();
+                        }
+                        openRow = r;
+                    });
+                    group.addView(sr);
+                }
                 if (i < Data.CONTRACTS.size() - 1) {
                     group.addView(Ui.divider());
                 }
@@ -537,11 +586,25 @@ public final class ArchivePages {
             add(group, 8);
         }
 
-        private LinearLayout docRow(final Data.Doc d) {
+        private View check(Data.Doc d) {
+            TextView c = Ui.text(sel.contains(d) ? "✓" : "", 12f, 0xFFFFFFFF, true);
+            c.setGravity(Gravity.CENTER);
+            if (sel.contains(d)) {
+                c.setBackground(Ui.bg(Ui.BRAND, 11));
+            } else {
+                c.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
+            }
+            c.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+            return c;
+        }
+
+        private LinearLayout docRow(final Data.Doc d, boolean selected) {
             LinearLayout row = Ui.row();
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(Ui.dp(62));
             row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            // 非选中态给不透明白底（同卡片色+圆角），盖住 SwipeRow 的红底，未滑动时不透出
+            row.setBackground(Ui.bg(selected ? Ui.TINT_WARM : Ui.CARD, 16));
             row.addView(thumbTile(act, d, 40, 8));
             LinearLayout col = Ui.col();
             TextView nm = Ui.text(d.name, 13.5f, Ui.INK, true);
@@ -554,26 +617,159 @@ public final class ArchivePages {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Ui.dp(12);
             row.addView(col, lp);
-            row.addView(Ui.icon("chev", 14, Ui.INK3));
+            if (multi) {
+                row.addView(check(d));
+            } else {
+                row.addView(Ui.icon("chev", 14, Ui.INK3));
+                Ui.tap(row, v -> {
+                    if (openRow != null && openRow.isOpen()) {
+                        openRow.close();
+                        openRow = null;
+                        return;
+                    }
+                    act.push(new DocDetail(act, d, Data.CONTRACTS, this::reload));
+                });
+                row.setOnLongClickListener(v -> {
+                    enterMulti(d);
+                    return true;
+                });
+            }
             return row;
+        }
+
+        private void toggleSel(Data.Doc d) {
+            if (sel.contains(d)) {
+                sel.remove(d);
+            } else {
+                sel.add(d);
+            }
+            reload();
+            renderSelBar();
+        }
+
+        private void enterMulti(Data.Doc d) {
+            multi = true;
+            sel.clear();
+            sel.add(d);
+            reload();
+        }
+
+        private void exitMulti() {
+            multi = false;
+            sel.clear();
+            if (openRow != null) {
+                openRow.close();
+                openRow = null;
+            }
+            reload();
+        }
+
+        @Override
+        public boolean onBackPressed() {
+            if (openRow != null && openRow.isOpen()) {
+                openRow.close();
+                openRow = null;
+                return true;
+            }
+            if (multi) {
+                exitMulti();
+                return true;
+            }
+            return false;
+        }
+
+        private void renderSelBar() {
+            selBar.removeAllViews();
+            if (!multi) {
+                return;
+            }
+            LinearLayout bar = Ui.row();
+            bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+            bar.setBackground(Ui.bg(Ui.TINT_WARM, 12));
+            bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48)));
+            selCount = Ui.text("已选 " + sel.size() + " 项", 12f, Ui.INK, false);
+            bar.addView(selCount, Ui.weight(0, 1f));
+            boolean all = Data.CONTRACTS.size() > 0 && sel.containsAll(Data.CONTRACTS);
+            TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
+            Ui.tap(allBtn, v -> {
+                if (all) {
+                    sel.clear();
+                } else {
+                    sel.addAll(Data.CONTRACTS);
+                }
+                reload();
+                renderSelBar();
+            });
+            bar.addView(allBtn);
+            TextView delBtn = Ui.text("删除", 12f, sel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = Ui.dp(16);
+            Ui.tap(delBtn, v -> {
+                if (sel.isEmpty()) {
+                    return;
+                }
+                Overlay.confirm(act, "删除选中的 " + sel.size() + " 份合同？", "原文件会一起删除，删了就找不回来。", "删除", true, () -> {
+                    for (Data.Doc d : sel) {
+                        Data.CONTRACTS.remove(d);
+                        FileBox.delete(act, d);
+                    }
+                    Data.log(Data.ME.name, "删除 " + sel.size() + " 份合同");
+                    Store.save(act);
+                    int cnt = sel.size();
+                    exitMulti();
+                    Overlay.toast(act, "已删除 " + cnt + " 项");
+                });
+            });
+            bar.addView(delBtn, dlp);
+            selBar.addView(bar);
         }
     }
 
     /** 证件资料二级页。 */
     public static class Certs extends DocsPage {
+        private boolean multi;
+        private final java.util.Set<Data.Doc> sel = new java.util.HashSet<>();
+        private LinearLayout selBar;
+        private TextView selCount;
+
         public Certs(HomeActivity a) {
             super(a, "证件资料", true);
         }
 
         @Override
         protected void build() {
-            initUpload();
+            if (multi) {
+                setRightAction(this::exitMulti);
+                setRightLabel("取消");
+            } else {
+                initUpload();
+                setRightLabel("上传");
+            }
             TextView sub = Ui.text(Data.CERTS.isEmpty() ? "还没有证件" : "共 " + docGroupSub(Data.CERTS, ""), 11f, Ui.INK3, false);
+            if (multi) {
+                sub.setVisibility(View.GONE);
+            }
             add(sub, 2);
+
+            selBar = Ui.col();
+            add(selBar, 0);
+            renderSelBar();
 
             LinearLayout group = Ui.card();
             group.addView(certGrid());
             add(group, 8);
+        }
+
+        private View check(Data.Doc d) {
+            TextView c = Ui.text(sel.contains(d) ? "✓" : "", 12f, 0xFFFFFFFF, true);
+            c.setGravity(Gravity.CENTER);
+            if (sel.contains(d)) {
+                c.setBackground(Ui.bg(Ui.BRAND, 11));
+            } else {
+                c.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
+            }
+            c.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+            return c;
         }
 
         private LinearLayout certGrid() {
@@ -597,10 +793,16 @@ public final class ArchivePages {
 
         private LinearLayout certCard(final Data.Doc d) {
             // 按 C 屏定高：缩略图 x16 y16、名称 y72、大小 y94、下距约 8 → 卡片 116
-            LinearLayout c = Ui.card(Ui.CARD, 16, 0);
+            LinearLayout c = Ui.card(multi && sel.contains(d) ? Ui.TINT_WARM : Ui.CARD, 16, 0);
             c.setPadding(Ui.dp(16), Ui.dp(16), Ui.dp(16), Ui.dp(8));
             c.setMinimumHeight(Ui.dp(116));
-            c.addView(thumbTile(act, d, 48, 10));
+            FrameLayout top = new FrameLayout(Ui.ctx());
+            top.addView(thumbTile(act, d, 48, 10));
+            if (multi) {
+                FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(Ui.dp(22), Ui.dp(22), Gravity.TOP | Gravity.END);
+                top.addView(check(d), clp);
+            }
+            c.addView(top);
             TextView t = Ui.text(d.name, 13f, Ui.INK, true);
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
@@ -609,8 +811,94 @@ public final class ArchivePages {
             TextView s = Ui.text(d.hasFile() ? Data.sizeText(d.size) + " · " + d.date : d.note, 10.5f, Ui.INK3, false);
             s.setPadding(0, Ui.dp(4), 0, 0);
             c.addView(s);
-            Ui.tap(c, v -> act.push(new DocDetail(act, d, Data.CERTS, this::reload)));
+            if (multi) {
+                Ui.tap(c, v -> toggleSel(d));
+            } else {
+                Ui.tap(c, v -> act.push(new DocDetail(act, d, Data.CERTS, this::reload)));
+            }
+            c.setOnLongClickListener(v -> {
+                enterMulti(d);
+                return true;
+            });
             return c;
+        }
+
+        private void toggleSel(Data.Doc d) {
+            if (sel.contains(d)) {
+                sel.remove(d);
+            } else {
+                sel.add(d);
+            }
+            reload();
+            renderSelBar();
+        }
+
+        private void enterMulti(Data.Doc d) {
+            multi = true;
+            sel.clear();
+            sel.add(d);
+            reload();
+        }
+
+        private void exitMulti() {
+            multi = false;
+            sel.clear();
+            reload();
+        }
+
+        @Override
+        public boolean onBackPressed() {
+            if (multi) {
+                exitMulti();
+                return true;
+            }
+            return false;
+        }
+
+        private void renderSelBar() {
+            selBar.removeAllViews();
+            if (!multi) {
+                return;
+            }
+            LinearLayout bar = Ui.row();
+            bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+            bar.setBackground(Ui.bg(Ui.TINT_WARM, 12));
+            bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48)));
+            selCount = Ui.text("已选 " + sel.size() + " 项", 12f, Ui.INK, false);
+            bar.addView(selCount, Ui.weight(0, 1f));
+            boolean all = Data.CERTS.size() > 0 && sel.containsAll(Data.CERTS);
+            TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
+            Ui.tap(allBtn, v -> {
+                if (all) {
+                    sel.clear();
+                } else {
+                    sel.addAll(Data.CERTS);
+                }
+                reload();
+                renderSelBar();
+            });
+            bar.addView(allBtn);
+            TextView delBtn = Ui.text("删除", 12f, sel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = Ui.dp(16);
+            Ui.tap(delBtn, v -> {
+                if (sel.isEmpty()) {
+                    return;
+                }
+                Overlay.confirm(act, "删除选中的 " + sel.size() + " 份证件？", "原文件会一起删除；成员详情里的关联证件也会一起消失。", "删除", true, () -> {
+                    for (Data.Doc d : sel) {
+                        Data.CERTS.remove(d);
+                        FileBox.delete(act, d);
+                    }
+                    Data.log(Data.ME.name, "删除 " + sel.size() + " 份证件");
+                    Store.save(act);
+                    int cnt = sel.size();
+                    exitMulti();
+                    Overlay.toast(act, "已删除 " + cnt + " 项");
+                });
+            });
+            bar.addView(delBtn, dlp);
+            selBar.addView(bar);
         }
     }
 

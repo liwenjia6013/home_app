@@ -93,7 +93,9 @@ public abstract class Page extends FrameLayout {
         FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(Ui.dp(18), Ui.dp(18), Gravity.CENTER);
         back.addView(chev, ilp);
         back.setOnClickListener(v -> {
-            act.pop();
+            if (!onBackPressed()) {
+                act.pop();
+            }
         });
         Motion.press(back);
         h.addView(back);
@@ -133,6 +135,11 @@ public abstract class Page extends FrameLayout {
     }
 
     public boolean onResult(int requestCode, int resultCode, android.content.Intent data) {
+        return false;
+    }
+
+    /** 返回键/页头返回先问子类：返回 true 表示已消费（如退出多选态），false 才走默认 pop。 */
+    public boolean onBackPressed() {
         return false;
     }
 

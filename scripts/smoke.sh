@@ -267,7 +267,8 @@ echo "== 富文本工具栏"
 tap_text "家庭备忘"; tap_text "新建"
 expect "加粗"; expect "斜体"; expect "列表"; expect "标题"; expect "附件"
 tap_text "返回"; expect "家庭备忘"
-expect "全部"; expect "有附件"
+# 0 条笔记时搜索框/分段/计数行全隐藏，只剩空态卡
+expect "还没有笔记，新建第一条"
 tap_text "返回"; expect "家庭档案"
 
 echo "== 成员出生日期：改成点选选择器（不再手输，选不出非法组合）"
@@ -380,6 +381,8 @@ tap_text "返回"; expect "证件资料"
 tap_text "返回"; expect "家庭档案"
 # 笔记详情：多附件列表 + 添加附件
 tap_text "家庭备忘"; expect "SmokeNote"
+# 有笔记时搜索框 + 分段 + 计数行都出现（0 条时隐藏）
+expect "搜索标题或内容"; expect "全部"; expect "有附件"; expect "1 条笔记"
 tap_text "SmokeNote"; expect "附件 · 1 份"; expect "添加附件"
 tap_text "返回"; expect "家庭备忘"
 tap_text "返回"; expect "家庭档案"

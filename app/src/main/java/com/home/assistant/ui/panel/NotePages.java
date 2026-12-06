@@ -19,6 +19,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -26,6 +27,7 @@ import com.home.assistant.data.Data;
 import com.home.assistant.data.FileBox;
 import com.home.assistant.data.Store;
 import com.home.assistant.ui.activity.HomeActivity;
+import com.home.assistant.ui.view.IconView;
 import com.home.assistant.ui.view.Overlay;
 import com.home.assistant.ui.view.RichText;
 import com.home.assistant.ui.view.Segment;
@@ -43,7 +45,19 @@ public final class NotePages {
 
     public static class Notes extends Page {
         private int filter = 0;
+        private String query = "";
         private LinearLayout list;
+        private TextView count;
+        private EditText search;
+        private Segment seg;
+        private LinearLayout countWrap;
+        private LinearLayout segWrap;
+        private View searchWrap;
+        private boolean multi;
+        private final java.util.Set<Data.Note> sel = new java.util.HashSet<>();
+        private LinearLayout selBar;
+        private TextView selCount;
+        private com.home.assistant.ui.view.SwipeRow openRow;
 
         public Notes(HomeActivity a) {
             super(a, "家庭备忘", "新建", null);
@@ -52,56 +66,193 @@ public final class NotePages {
         @Override
         protected void build() {
             setRightAction(() -> {
-                act.pushUp(new NoteEdit(act, null, () -> {
-                    reload();
-                }));
+                if (multi) {
+                    exitMulti();
+                } else {
+                    act.pushUp(new NoteEdit(act, null, this::reload));
+                }
             });
-            TextView sub = Ui.text(Data.NOTES.size() + " 条笔记", 11f, Ui.INK3, false);
-            add(sub, 2);
+            setRightLabel(multi ? "取消" : "新建");
 
-            String[] items = {"全部", "有附件"};
-            Segment seg = new Segment(Ui.ctx(), items, filter);
+            if (Data.NOTES.isEmpty()) {
+                list = Ui.col();
+                add(list, 12);
+                renderList();
+                return;
+            }
+
+            searchWrap = searchBox();
+            add(searchWrap, 2);
+
+            segWrap = Ui.col();
+            seg = new Segment(Ui.ctx(), new String[]{"全部", "有附件"}, filter);
             seg.onSelect(index -> {
                 filter = index;
-                reload();
+                renderList();
             });
-            add(seg, 12);
+            segWrap.addView(seg);
+            add(segWrap, 12);
+
+            countWrap = Ui.col();
+            count = Ui.text("", 11f, Ui.INK3, false);
+            countWrap.addView(count);
+            add(countWrap, 12);
+
+            selBar = Ui.col();
+            add(selBar, 0);
+            renderSelBar();
 
             list = Ui.col();
+            scroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+                if (openRow != null && openRow.isOpen()) {
+                    openRow.close();
+                    openRow = null;
+                }
+            });
             add(list, 12);
             renderList();
+
+            if (multi) {
+                applyMultiVisibility();
+            }
         }
 
-        private void renderList() {
-            list.removeAllViews();
-            int shown = 0;
-            for (final Data.Note n : Data.NOTES) {
+        private View searchBox() {
+            FrameLayout wrap = new FrameLayout(Ui.ctx());
+            wrap.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(40)));
+            wrap.setBackground(Ui.bg(Ui.CHIP, 20));
+
+            IconView mag = Ui.icon("search", 16, Ui.INK3);
+            FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(Ui.dp(16), Ui.dp(16), Gravity.START | Gravity.CENTER_VERTICAL);
+            mlp.leftMargin = Ui.dp(16);
+            wrap.addView(mag, mlp);
+
+            final EditText e = new EditText(Ui.ctx());
+            search = e;
+            e.setText(query);
+            e.setHint("搜索标题或内容");
+            e.setHintTextColor(Ui.INK3);
+            e.setTextColor(Ui.INK);
+            e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            e.setBackground(null);
+            e.setSingleLine(true);
+            e.setInputType(InputType.TYPE_CLASS_TEXT);
+            e.setPadding(Ui.dp(40), 0, Ui.dp(36), 0);
+
+            final TextView clearBtn = Ui.text("×", 16f, Ui.INK3, true);
+            clearBtn.setGravity(Gravity.CENTER);
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(Ui.dp(24), Ui.dp(24), Gravity.END | Gravity.CENTER_VERTICAL);
+            clp.rightMargin = Ui.dp(10);
+            clearBtn.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+            Ui.tap(clearBtn, v -> {
+                query = "";
+                e.setText("");
+                renderList();
+            });
+
+            e.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    query = s.toString();
+                    clearBtn.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+                    renderList();
+                }
+                @Override public void afterTextChanged(Editable s) {}
+            });
+            wrap.addView(e, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(40)));
+            wrap.addView(clearBtn, clp);
+            return wrap;
+        }
+
+        private void applyMultiVisibility() {
+            if (searchWrap != null) {
+                searchWrap.setVisibility(multi ? View.GONE : View.VISIBLE);
+            }
+            if (segWrap != null) {
+                segWrap.setVisibility(multi ? View.GONE : View.VISIBLE);
+            }
+            if (countWrap != null) {
+                countWrap.setVisibility(multi ? View.GONE : View.VISIBLE);
+            }
+        }
+
+        private java.util.List<Data.Note> filtered() {
+            java.util.List<Data.Note> out = new ArrayList<>();
+            String q = query.trim().toLowerCase();
+            for (Data.Note n : Data.NOTES) {
                 if (filter == 1 && n.attachments.isEmpty()) {
                     continue;
                 }
-                list.addView(noteCard(n), cardParams(shown));
-                shown++;
+                if (!q.isEmpty()) {
+                    boolean hit = (n.title != null && n.title.toLowerCase().contains(q))
+                            || (n.body != null && n.body.toLowerCase().contains(q));
+                    if (!hit) {
+                        continue;
+                    }
+                }
+                out.add(n);
             }
-            if (shown == 0) {
+            return out;
+        }
+
+        private void renderList() {
+            java.util.List<Data.Note> shown = filtered();
+            list.removeAllViews();
+            boolean searching = !query.trim().isEmpty();
+            if (count != null) {
+                count.setText(searching ? "找到 " + shown.size() + " 条" : Data.NOTES.size() + " 条笔记");
+                count.setVisibility(searching && shown.isEmpty() ? View.GONE : View.VISIBLE);
+            }
+            int idx = 0;
+            for (Data.Note n : shown) {
+                list.addView(wrapCard(n), cardParams(idx));
+                idx++;
+            }
+            if (shown.isEmpty()) {
                 LinearLayout empty = Ui.card();
-                empty.addView(Ui.text("还没有笔记，新建第一条", 13f, Ui.INK3, false));
+                empty.addView(Ui.text(searching ? "没有匹配的备忘" : "还没有笔记，新建第一条", 13f, Ui.INK3, false));
+                TextView tip = Ui.text(searching ? "换个关键词试试" : "", 10.5f, Ui.INK3, false);
+                tip.setGravity(Gravity.CENTER);
+                tip.setPadding(0, Ui.dp(6), 0, 0);
+                empty.addView(tip);
                 list.addView(empty, cardParams(0));
             }
         }
 
-        private LinearLayout.LayoutParams cardParams(int index) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (index > 0) {
-                lp.topMargin = Ui.dp(12);
+        private View wrapCard(final Data.Note n) {
+            View card = noteCard(n, multi && sel.contains(n));
+            if (multi) {
+                return card;
             }
-            return lp;
+            com.home.assistant.ui.view.SwipeRow row = new com.home.assistant.ui.view.SwipeRow(Ui.ctx(), card, () -> {
+                Overlay.confirm(act, "删除「" + n.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
+                    Data.NOTES.remove(n);
+                    for (Data.Doc d : n.attachments) {
+                        FileBox.delete(act, d);
+                    }
+                    Data.log(Data.ME.name, "删除笔记「" + n.title + "」");
+                    Store.save(act);
+                    reload();
+                    Overlay.toast(act, "笔记已删除");
+                });
+            });
+            row.setOnOpen(r -> {
+                if (openRow != null && openRow != r) {
+                    openRow.close();
+                }
+                openRow = r;
+            });
+            return row;
         }
 
-        private View noteCard(final Data.Note n) {
-            LinearLayout c = Ui.card(Ui.CARD, 16, 16);
+        private View noteCard(final Data.Note n, boolean selected) {
+            LinearLayout c = Ui.card(selected ? Ui.TINT_WARM : Ui.CARD, 16, 16);
             LinearLayout top = Ui.row();
             TextView title = Ui.title(n.title, 15f);
             top.addView(title, Ui.weight(0, 1f));
+            if (multi) {
+                top.addView(check(n));
+            }
             c.addView(top);
 
             TextView body = Ui.text(RichText.rich(n.body.replace("\n", " ")), 12f, Ui.INK2, false);
@@ -128,10 +279,151 @@ public final class NotePages {
             meta.setPadding(0, Ui.dp(10), 0, 0);
             c.addView(meta);
 
-            Ui.tap(c, v -> {
-                act.push(new NoteDetail(act, n));
+            if (multi) {
+                Ui.tap(c, v -> toggleSel(n));
+            } else {
+                Ui.tap(c, v -> {
+                    if (openRow != null && openRow.isOpen()) {
+                        openRow.close();
+                        openRow = null;
+                        return;
+                    }
+                    act.push(new NoteDetail(act, n));
+                });
+            }
+            c.setOnLongClickListener(v -> {
+                enterMulti(n);
+                return true;
             });
             return c;
+        }
+
+        private View check(final Data.Note n) {
+            TextView c = Ui.text(sel.contains(n) ? "✓" : "", 12f, 0xFFFFFFFF, true);
+            c.setGravity(Gravity.CENTER);
+            c.setBackground(Ui.bg(sel.contains(n) ? Ui.BRAND : 0x00000000, 11));
+            if (!sel.contains(n)) {
+                c.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
+            }
+            c.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+            return c;
+        }
+
+        private void toggleSel(Data.Note n) {
+            if (sel.contains(n)) {
+                sel.remove(n);
+            } else {
+                sel.add(n);
+            }
+            renderList();
+            renderSelBar();
+        }
+
+        private void enterMulti(Data.Note n) {
+            multi = true;
+            sel.clear();
+            sel.add(n);
+            if (openRow != null) {
+                openRow.close();
+                openRow = null;
+            }
+            setRightLabel("取消");
+            applyMultiVisibility();
+            // 收起软键盘，别让输入法遮住选择栏
+            try {
+                android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+                if (imm != null) {
+                    imm.hideSoftInputFromWindow(act.getWindow().getDecorView().getWindowToken(), 0);
+                }
+            } catch (Exception ignored) {
+            }
+            renderList();
+            renderSelBar();
+        }
+
+        private void exitMulti() {
+            multi = false;
+            sel.clear();
+            if (openRow != null) {
+                openRow.close();
+                openRow = null;
+            }
+            setRightLabel("新建");
+            applyMultiVisibility();
+            renderList();
+            renderSelBar();
+        }
+
+        @Override
+        public boolean onBackPressed() {
+            if (openRow != null && openRow.isOpen()) {
+                openRow.close();
+                openRow = null;
+                return true;
+            }
+            if (multi) {
+                exitMulti();
+                return true;
+            }
+            return false;
+        }
+
+        private void renderSelBar() {
+            selBar.removeAllViews();
+            if (!multi) {
+                return;
+            }
+            LinearLayout bar = Ui.row();
+            bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+            bar.setBackground(Ui.bg(Ui.TINT_WARM, 12));
+            bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48)));
+            selCount = Ui.text("已选 " + sel.size() + " 项", 12f, Ui.INK, false);
+            bar.addView(selCount, Ui.weight(0, 1f));
+            java.util.List<Data.Note> visible = filtered();
+            boolean all = visible.size() > 0 && sel.containsAll(visible);
+            TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
+            Ui.tap(allBtn, v -> {
+                if (all) {
+                    sel.clear();
+                } else {
+                    sel.addAll(visible);
+                }
+                renderList();
+                renderSelBar();
+            });
+            bar.addView(allBtn);
+            TextView delBtn = Ui.text("删除", 12f, sel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = Ui.dp(16);
+            Ui.tap(delBtn, v -> {
+                if (sel.isEmpty()) {
+                    return;
+                }
+                Overlay.confirm(act, "删除选中的 " + sel.size() + " 条备忘？", "笔记里的附件会一起删除，删了就找不回来。", "删除", true, () -> {
+                    for (Data.Note n : sel) {
+                        Data.NOTES.remove(n);
+                        for (Data.Doc d : n.attachments) {
+                            FileBox.delete(act, d);
+                        }
+                    }
+                    Data.log(Data.ME.name, "删除 " + sel.size() + " 条笔记");
+                    Store.save(act);
+                    int cnt = sel.size();
+                    exitMulti();
+                    reload();
+                    Overlay.toast(act, "已删除 " + cnt + " 项");
+                });
+            });
+            bar.addView(delBtn, dlp);
+            selBar.addView(bar);
+        }
+
+        private LinearLayout.LayoutParams cardParams(int index) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (index > 0) {
+                lp.topMargin = Ui.dp(12);
+            }
+            return lp;
         }
     }
 

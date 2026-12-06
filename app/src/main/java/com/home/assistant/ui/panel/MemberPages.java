@@ -34,10 +34,11 @@ public final class MemberPages {
 
     public static class Members extends Page {
         private LinearLayout grid;
-        private TextView addBtn;
-        private boolean jiggling;
-        private final List<View> cards = new ArrayList<>();
-        private final List<ObjectAnimator> wiggle = new ArrayList<>();
+        private boolean multi;
+        private final java.util.Set<Data.Member> sel = new java.util.HashSet<>();
+        private LinearLayout selBar;
+        private TextView selCount;
+        private com.home.assistant.ui.view.SwipeRow openRow;
 
         public Members(HomeActivity a) {
             super(a);
@@ -51,24 +52,33 @@ public final class MemberPages {
             left.addView(Ui.title("家庭成员", 24f));
             TextView sub = Ui.text(Data.MEMBERS.size() + " 位成员", 13f, Ui.INK2, false);
             sub.setPadding(0, Ui.dp(5), 0, 0);
+            if (multi) {
+                sub.setVisibility(View.GONE);
+            }
             left.addView(sub);
             head.addView(left, Ui.weight(0, 1f));
-            TextView add = Ui.pill("添加", true);
-            addBtn = add;
+            TextView add = Ui.pill(multi ? "取消" : "添加", true);
             Ui.tap(add, v -> {
-                if (jiggling) {
-                    toggleWiggle();
-                    return;
+                if (multi) {
+                    exitMulti();
+                } else {
+                    act.pushUp(new MemberEdit(act, null, this::reload));
                 }
-
-                act.pushUp(new MemberEdit(act, null, () -> {
-                    reload();
-                }));
             });
             head.addView(add);
             add(head, 16);
 
+            selBar = Ui.col();
+            add(selBar, 0);
+            renderSelBar();
+
             grid = Ui.col();
+            scroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
+                if (openRow != null && openRow.isOpen()) {
+                    openRow.close();
+                    openRow = null;
+                }
+            });
             add(grid, 20);
             renderGrid();
 
@@ -82,11 +92,8 @@ public final class MemberPages {
         }
 
         private void renderGrid() {
-            stopWiggle();
             grid.removeAllViews();
-            cards.clear();
-            List<Data.Member> list = Data.MEMBERS;
-            if (list.isEmpty()) {
+            if (Data.MEMBERS.isEmpty()) {
                 LinearLayout empty = Ui.card();
                 empty.addView(Ui.text("还没有添加家庭成员", 13f, Ui.INK, true));
                 TextView tip = Ui.text("点右上角「添加」把家人加进来，生日会自动生成提醒。", 11f, Ui.INK3, false);
@@ -95,19 +102,18 @@ public final class MemberPages {
                 grid.addView(empty);
                 return;
             }
-            for (int i = 0; i < list.size(); i++) {
+            for (int i = 0; i < Data.MEMBERS.size(); i++) {
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(70));
                 if (i > 0) {
                     lp.topMargin = Ui.dp(13);
                 }
-                grid.addView(memberRow(list.get(i)), lp);
+                grid.addView(memberRow(Data.MEMBERS.get(i)), lp);
             }
         }
 
         private View memberRow(final Data.Member m) {
-            final FrameLayout wrap = new FrameLayout(Ui.ctx());
-            final LinearLayout c = Ui.card(Ui.CARD, 16f, 0);
+            final LinearLayout c = Ui.card(multi && sel.contains(m) ? Ui.TINT_WARM : Ui.CARD, 16f, 0);
             LinearLayout inner = Ui.row();
             inner.setPadding(Ui.dp(11), 0, Ui.dp(15), 0);
             c.addView(inner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(70)));
@@ -138,72 +144,131 @@ public final class MemberPages {
             colLp.leftMargin = Ui.dp(11);
             inner.addView(col, colLp);
 
-            FrameLayout chev = new FrameLayout(Ui.ctx());
-            chev.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(14), Ui.dp(14)));
-            chev.addView(Ui.icon("chev", 14, Ui.INK3), new FrameLayout.LayoutParams(Ui.dp(14), Ui.dp(14)));
-            inner.addView(chev);
+            if (multi) {
+                TextView check = Ui.text(sel.contains(m) ? "✓" : "", 12f, 0xFFFFFFFF, true);
+                check.setGravity(Gravity.CENTER);
+                if (sel.contains(m)) {
+                    check.setBackground(Ui.bg(Ui.BRAND, 11));
+                } else {
+                    check.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
+                }
+                check.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+                inner.addView(check);
+                Ui.tap(c, v -> toggleSel(m));
+                c.setOnLongClickListener(v -> {
+                    toggleSel(m);
+                    return true;
+                });
+                return c;
+            }
 
-            FrameLayout del = new FrameLayout(Ui.ctx());
-            del.setBackground(Ui.bg(Ui.DANGER, 11));
-            del.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
-            del.addView(Ui.icon("x", 10, 0xFFFFFFFF), new FrameLayout.LayoutParams(Ui.dp(10), Ui.dp(10), Gravity.CENTER));
-            del.setVisibility(View.GONE);
-            del.setOnClickListener(v -> {
-                confirmRemove(m);
-            });
-            inner.addView(del);
-
-            wrap.addView(c, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(70)));
-            cards.add(c);
-            c.setTag(new View[]{chev, del});
-
+            inner.addView(Ui.icon("chev", 14, Ui.INK3));
             Ui.tap(c, v -> {
-                if (jiggling) {
+                if (openRow != null && openRow.isOpen()) {
+                    openRow.close();
+                    openRow = null;
                     return;
                 }
                 act.push(new MemberDetail(act, m));
             });
             c.setOnLongClickListener(v -> {
                 v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                toggleWiggle();
+                enterMulti(m);
                 return true;
             });
-            return wrap;
+
+            com.home.assistant.ui.view.SwipeRow sr = new com.home.assistant.ui.view.SwipeRow(Ui.ctx(), c, () -> confirmRemove(m));
+            sr.setOnOpen(r -> {
+                if (openRow != null && openRow != r) {
+                    openRow.close();
+                }
+                openRow = r;
+            });
+            return sr;
         }
 
-        private void toggleWiggle() {
-            jiggling = !jiggling;
-
-            if (addBtn != null) {
-                addBtn.setText(jiggling ? "完成" : "添加");
+        private void toggleSel(Data.Member m) {
+            if (sel.contains(m)) {
+                sel.remove(m);
+            } else {
+                sel.add(m);
             }
-            for (View c : cards) {
-                View[] parts = (View[]) c.getTag();
-                if (parts != null) {
-                    parts[0].setVisibility(jiggling ? View.GONE : View.VISIBLE);
-                    parts[1].setVisibility(jiggling ? View.VISIBLE : View.GONE);
-                }
-                c.animate().rotation(0f).setDuration(120).start();
-            }
-            stopWiggle();
-            if (jiggling) {
-                for (View c : cards) {
-                    ObjectAnimator a = ObjectAnimator.ofFloat(c, "rotation", -2f, 2f);
-                    a.setDuration(160);
-                    a.setRepeatMode(ValueAnimator.REVERSE);
-                    a.setRepeatCount(ValueAnimator.INFINITE);
-                    a.start();
-                    wiggle.add(a);
-                }
-                Overlay.toast(act, "编辑模式：点 × 移出成员");
-            }
+            reload();
+            renderSelBar();
         }
 
-        private void stopWiggle() {
-            for (ObjectAnimator a : wiggle) {
-                a.cancel();
+        private void enterMulti(Data.Member m) {
+            multi = true;
+            sel.clear();
+            sel.add(m);
+            reload();
+        }
+
+        private void exitMulti() {
+            multi = false;
+            sel.clear();
+            reload();
+        }
+
+        @Override
+        public boolean onBackPressed() {
+            if (openRow != null && openRow.isOpen()) {
+                openRow.close();
+                openRow = null;
+                return true;
             }
-            wiggle.clear();
+            if (multi) {
+                exitMulti();
+                return true;
+            }
+            return false;
+        }
+
+        private void renderSelBar() {
+            selBar.removeAllViews();
+            if (!multi) {
+                return;
+            }
+            LinearLayout bar = Ui.row();
+            bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+            bar.setBackground(Ui.bg(Ui.TINT_WARM, 12));
+            bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48)));
+            selCount = Ui.text("已选 " + sel.size() + " 项", 12f, Ui.INK, false);
+            bar.addView(selCount, Ui.weight(0, 1f));
+            boolean all = Data.MEMBERS.size() > 0 && sel.containsAll(Data.MEMBERS);
+            TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
+            Ui.tap(allBtn, v -> {
+                if (all) {
+                    sel.clear();
+                } else {
+                    sel.addAll(Data.MEMBERS);
+                }
+                reload();
+                renderSelBar();
+            });
+            bar.addView(allBtn);
+            TextView delBtn = Ui.text("移出", 12f, sel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = Ui.dp(16);
+            Ui.tap(delBtn, v -> {
+                if (sel.isEmpty()) {
+                    return;
+                }
+                Overlay.confirm(act, "将选中的 " + sel.size() + " 位成员移出家庭？", "移出后他们将无法查看家庭档案，其创建的笔记与提醒会保留；生日提醒会一起删除。", "移出家庭", true, () -> {
+                    int cnt = sel.size();
+                    for (Data.Member m : sel) {
+                        Data.MEMBERS.remove(m);
+                        Data.dropBirthday(m.name);
+                    }
+                    Data.log(Data.ME.name, "移出成员 " + cnt + " 位");
+                    Store.save(act);
+                    Notify.reschedule(act);
+                    exitMulti();
+                    Overlay.toast(act, "已移出 " + cnt + " 位");
+                });
+            });
+            bar.addView(delBtn, dlp);
+            selBar.addView(bar);
         }
 
         private void confirmRemove(final Data.Member m) {
@@ -212,16 +277,10 @@ public final class MemberPages {
                 Data.dropBirthday(m.name);
                 Data.log(Data.ME.name, "移出成员「" + m.name + "」");
                 Store.save(act);
-                jiggling = false;
-                renderGrid();
+                Notify.reschedule(act);
+                reload();
                 Overlay.toast(act, m.name + " 已移出家庭");
             });
-        }
-
-        @Override
-        protected void onDetachedFromWindow() {
-            stopWiggle();
-            super.onDetachedFromWindow();
         }
     }
 
