@@ -10,8 +10,8 @@ val localProps = Properties().apply {
 }
 
 // 版本号规则：versionCode = major*10000 + minor*100 + patch，由 versionName 推导，避免两者走偏。
-// 2.9.0 → 20900。改 versionName 后不用再手改 versionCode（规则见 README「构建」）。
-val appVersionName = "2.9.0"
+// 2.10.0 → 21000。改 versionName 后不用再手改 versionCode（规则见 README「构建」）。
+val appVersionName = "2.10.0"
 val appVersionCode = appVersionName.split('.').let { parts ->
     require(parts.size == 3) { "versionName 必须是 major.minor.patch，当前为 $appVersionName" }
     parts[0].toInt() * 10000 + parts[1].toInt() * 100 + parts[2].toInt()
