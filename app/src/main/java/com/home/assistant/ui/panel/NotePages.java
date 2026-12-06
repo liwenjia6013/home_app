@@ -1,8 +1,12 @@
 package com.home.assistant.ui.panel;
 
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Spannable;
@@ -28,7 +32,12 @@ import com.home.assistant.ui.view.Segment;
 import com.home.assistant.ui.view.Toggle;
 import com.home.assistant.ui.view.Ui;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public final class NotePages {
+    private static final int REQ_NOTE_ATTACH = 4202;
+
     private NotePages() {
     }
 
@@ -47,10 +56,10 @@ public final class NotePages {
                     reload();
                 }));
             });
-            TextView sub = Ui.text(Data.NOTES.size() + " 条笔记 · " + Data.pinnedCount() + " 条置顶", 11f, Ui.INK3, false);
+            TextView sub = Ui.text(Data.NOTES.size() + " 条笔记", 11f, Ui.INK3, false);
             add(sub, 2);
 
-            String[] items = {"全部", "置顶", "含附件"};
+            String[] items = {"全部", "有附件"};
             Segment seg = new Segment(Ui.ctx(), items, filter);
             seg.onSelect(index -> {
                 filter = index;
@@ -67,10 +76,7 @@ public final class NotePages {
             list.removeAllViews();
             int shown = 0;
             for (final Data.Note n : Data.NOTES) {
-                if (filter == 1 && !n.pinned) {
-                    continue;
-                }
-                if (filter == 2 && TextUtils.isEmpty(n.attach)) {
+                if (filter == 1 && n.attachments.isEmpty()) {
                     continue;
                 }
                 list.addView(noteCard(n), cardParams(shown));
@@ -96,9 +102,6 @@ public final class NotePages {
             LinearLayout top = Ui.row();
             TextView title = Ui.title(n.title, 15f);
             top.addView(title, Ui.weight(0, 1f));
-            if (n.pinned) {
-                top.addView(Ui.smallPill("置顶", Ui.TINT_WARM, Ui.BRAND));
-            }
             c.addView(top);
 
             TextView body = Ui.text(RichText.rich(n.body.replace("\n", " ")), 12f, Ui.INK2, false);
@@ -108,11 +111,11 @@ public final class NotePages {
             body.setPadding(0, Ui.dp(9), 0, 0);
             c.addView(body);
 
-            if (!TextUtils.isEmpty(n.attach)) {
+            if (!n.attachments.isEmpty()) {
                 LinearLayout chipRow = Ui.row();
                 chipRow.setPadding(0, Ui.dp(10), 0, 0);
                 chipRow.addView(Ui.iconTile("file", 40, Ui.TINT_SAND, Ui.INK2));
-                TextView chip = Ui.text(n.attach, 10.5f, Ui.INK2, false);
+                TextView chip = Ui.text("附件 " + n.attachments.size() + " 份", 10.5f, Ui.INK2, false);
                 chip.setBackground(Ui.bg(Ui.CHIP, 8));
                 chip.setPadding(Ui.dp(9), Ui.dp(5), Ui.dp(9), Ui.dp(5));
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -143,37 +146,36 @@ public final class NotePages {
         @Override
         protected void build() {
             add(Ui.title(note.title, 24f), 6);
-            TextView meta = Ui.text(note.author + " · " + note.time + (note.pinned ? " · 已置顶" : ""), 10.5f, Ui.INK3, false);
+            TextView meta = Ui.text(note.author + " · " + note.time, 10.5f, Ui.INK3, false);
             meta.setPadding(0, Ui.dp(8), 0, Ui.dp(16));
             add(meta);
             add(Ui.body(RichText.rich(note.body)));
 
-            if (!TextUtils.isEmpty(note.attach)) {
-                add(Ui.section("附件", null), 14);
-                LinearLayout f = Ui.card();
-                LinearLayout row = Ui.row();
-                row.addView(Ui.iconTile("file", 34, Ui.TINT_SAND, Ui.INK2));
-                LinearLayout col = Ui.col();
-                col.addView(Ui.text(note.attach, 13f, Ui.INK, true));
-                TextView m = Ui.text(TextUtils.isEmpty(note.attachFile) ? "没有存原文件" : "已存原文件 · 点开预览", 10.5f, Ui.INK3, false);
-                m.setPadding(0, Ui.dp(4), 0, 0);
-                col.addView(m);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                lp.leftMargin = Ui.dp(12);
-                row.addView(col, lp);
-                row.addView(Ui.icon("chev", 14, Ui.INK3));
-                f.addView(row);
-                Ui.tap(f, v -> {
-                    if (TextUtils.isEmpty(note.attachFile)) {
-                        Overlay.toast(act, "这条附件是旧数据，没有原文件");
-                        return;
+            if (!note.attachments.isEmpty()) {
+                add(Ui.section("附件 · " + note.attachments.size() + " 份", null), 14);
+                LinearLayout card = Ui.card();
+                for (int i = 0; i < note.attachments.size(); i++) {
+                    card.addView(attachRow(note.attachments.get(i)));
+                    if (i < note.attachments.size() - 1) {
+                        card.addView(Ui.divider());
                     }
-                    Data.Doc d = new Data.Doc(note.attach, note.attach, note.attach,
-                            note.time, FileBox.size(act, note.attachFile), note.attachFile);
-                    act.push(new ArchivePages.DocDetail(act, d, null, null));
-                });
-                add(f);
+                }
+                add(card);
             }
+
+            // 添加附件
+            LinearLayout addCard = Ui.card();
+            LinearLayout addRow = Ui.row();
+            addRow.setGravity(Gravity.CENTER_VERTICAL);
+            addRow.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
+            addRow.addView(Ui.icon("plus", 18, Ui.BRAND));
+            TextView addTxt = Ui.text("添加附件", 13f, Ui.BRAND, true);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alp.leftMargin = Ui.dp(8);
+            addRow.addView(addTxt, alp);
+            Ui.tap(addRow, v -> pickAttachments());
+            addCard.addView(addRow);
+            add(addCard, 14);
 
             LinearLayout actions = Ui.row();
             TextView edit = Ui.pill("编辑笔记", true);
@@ -185,15 +187,13 @@ public final class NotePages {
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
             dlp.leftMargin = Ui.dp(10);
             actions.addView(del, dlp);
-            Ui.tap(edit, v -> {
-                act.pushUp(new NoteEdit(act, note, () -> {
-                    reload();
-                }));
-            });
+            Ui.tap(edit, v -> act.pushUp(new NoteEdit(act, note, this::reload)));
             Ui.tap(del, v -> {
                 Overlay.confirm(act, "删除「" + note.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                     Data.NOTES.remove(note);
-                    FileBox.delete(act, note.attachFile);
+                    for (Data.Doc d : note.attachments) {
+                        FileBox.delete(act, d);
+                    }
                     Data.log(Data.ME.name, "删除笔记「" + note.title + "」");
                     Store.save(act);
                     act.pop();
@@ -202,6 +202,151 @@ public final class NotePages {
             });
             add(actions, 22);
         }
+
+        private View attachRow(final Data.Doc d) {
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            row.addView(Ui.iconTile(FileBox.isImage(d.name) ? "image" : "file", 34, Ui.TINT_SAND, Ui.INK2));
+            LinearLayout col = Ui.col();
+            TextView nm = Ui.text(d.name, 13f, Ui.INK, true);
+            nm.setSingleLine(true);
+            nm.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(nm);
+            TextView m = Ui.text(Data.sizeText(d.size) + " · " + d.date, 10.5f, Ui.INK3, false);
+            m.setPadding(0, Ui.dp(4), 0, 0);
+            col.addView(m);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(12);
+            row.addView(col, lp);
+            row.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(row, v -> act.push(new ArchivePages.DocDetail(act, d, null, this::reload)));
+            row.setOnLongClickListener(v -> {
+                Overlay.confirm(act, "删除附件「" + d.name + "」？", "原文件会一起删掉。", "删除", true, () -> {
+                    note.attachments.remove(d);
+                    FileBox.delete(act, d);
+                    Data.log(Data.ME.name, "删除笔记附件「" + d.name + "」");
+                    Store.save(act);
+                    reload();
+                    Overlay.toast(act, "已删除");
+                });
+                return true;
+            });
+            return row;
+        }
+
+        private void pickAttachments() {
+            Overlay.sheet(act, "添加附件 · 单份不超过 20 MB",
+                    new String[]{"从文件选择", "从相册选择"},
+                    new String[]{"file", "image"},
+                    index -> {
+                        Intent i;
+                        if (index == 0) {
+                            i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                    .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                        } else if (Build.VERSION.SDK_INT >= 33) {
+                            i = new Intent(MediaStore.ACTION_PICK_IMAGES)
+                                    .putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit());
+                        } else {
+                            i = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                    .setType("image/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                        }
+                        act.startActivityForResult(i, REQ_NOTE_ATTACH);
+                    });
+        }
+
+        @Override
+        public boolean onResult(int requestCode, int resultCode, Intent data) {
+            if (requestCode != REQ_NOTE_ATTACH || resultCode != Activity.RESULT_OK || data == null) {
+                return false;
+            }
+            List<Uri> uris = new ArrayList<>();
+            ClipData cd = data.getClipData();
+            if (cd != null) {
+                for (int i = 0; i < cd.getItemCount(); i++) {
+                    Uri u = cd.getItemAt(i).getUri();
+                    if (u != null) {
+                        uris.add(u);
+                    }
+                }
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (uris.isEmpty()) {
+                return true;
+            }
+            importAttachments(uris);
+            return true;
+        }
+
+        private void importAttachments(List<Uri> uris) {
+            final boolean multi = uris.size() >= 2;
+            new Thread(() -> {
+                int done = 0, tooBig = 0, truncated = 0;
+                long total = 0;
+                List<Data.Doc> added = new ArrayList<>();
+                for (Uri u : uris) {
+                    long sz = sizeOf(u);
+                    if (sz > 20L * 1024 * 1024) {
+                        tooBig++;
+                        continue;
+                    }
+                    if (sz > 0 && total + sz > 200L * 1024 * 1024) {
+                        truncated++;
+                        continue;
+                    }
+                    try {
+                        Data.Doc d = FileBox.add(act, u, false);
+                        note.attachments.add(d);
+                        added.add(d);
+                        total += d.size;
+                        done++;
+                    } catch (Exception e) {
+                        tooBig++;
+                    }
+                }
+                if (multi && done >= 1) {
+                    int skipped = tooBig + truncated;
+                    Data.log(Data.ME.name, "批量上传 " + done + " 份 · 笔记附件" + (skipped > 0 ? "（" + skipped + " 份跳过）" : ""));
+                } else if (done == 1 && !added.isEmpty()) {
+                    Data.log(Data.ME.name, "上传「" + added.get(0).name + "」");
+                }
+                boolean saved = done > 0 && Store.save(act);
+                final String msg;
+                if (done > 0 && !saved) {
+                    for (Data.Doc d : added) {
+                        note.attachments.remove(d);
+                        FileBox.delete(act, d);
+                    }
+                    msg = "保存失败，这次上传没有存下，请检查存储空间";
+                } else if (done == 0) {
+                    msg = "没有文件存入：都超过 20 MB";
+                } else if (truncated > 0) {
+                    msg = "已存入 " + done + " 份，因超出单次 200 MB 上限跳过 " + truncated + " 份";
+                } else if (tooBig > 0) {
+                    msg = "已存入 " + done + " 份，" + tooBig + " 份超过 20 MB 未上传";
+                } else {
+                    msg = "已存入 " + done + " 份";
+                }
+                act.runOnUiThread(() -> {
+                    reload();
+                    Overlay.toast(act, msg);
+                });
+            }).start();
+        }
+
+        private long sizeOf(Uri u) {
+            try (android.database.Cursor c = act.getContentResolver().query(u, null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int i = c.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                    if (i >= 0 && !c.isNull(i)) {
+                        return c.getLong(i);
+                    }
+                }
+            } catch (Exception ignore) {
+            }
+            return -1;
+        }
     }
 
     public static class NoteEdit extends Page {
@@ -209,10 +354,8 @@ public final class NotePages {
         private final Data.Note editing;
         private final Runnable after;
         private EditText editor;
-        private Toggle pin;
         private TextView attachLabel;
-        private String attachName;
-        private String attachFile = "";
+        private final List<Data.Doc> attachments = new ArrayList<>();
 
         private final java.util.List<TextView> styleBtns = new java.util.ArrayList<>();
 
@@ -239,8 +382,7 @@ public final class NotePages {
             editor.setMinLines(8);
             editor.setPadding(0, Ui.dp(6), 0, 0);
             if (editing != null) {
-                attachName = editing.attach;
-                attachFile = editing.attachFile == null ? "" : editing.attachFile;
+                attachments.addAll(editing.attachments);
                 editor.setText(RichText.rich(editing.body));
                 editor.setSelection(editor.getText().length());
             }
@@ -250,35 +392,14 @@ public final class NotePages {
 
             add(Ui.section("属性", null), 16);
             LinearLayout opts = Ui.card();
-            LinearLayout pinRow = Ui.row();
-            pinRow.addView(Ui.text("置顶笔记", 13.5f, Ui.INK, false), Ui.weight(0, 1f));
-            pin = new Toggle(Ui.ctx(), editing != null && editing.pinned);
-            pinRow.addView(pin);
-            opts.addView(pinRow);
-            opts.addView(Ui.divider());
             LinearLayout fileRow = Ui.row();
             fileRow.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
             fileRow.addView(Ui.text("附件", 13.5f, Ui.INK, false), Ui.weight(0, 1f));
-            attachLabel = Ui.text(TextUtils.isEmpty(attachName) ? "添加" : attachName, 12f, Ui.INK3, false);
+            attachLabel = Ui.text(attachments.isEmpty() ? "添加" : "附件 " + attachments.size() + " 份", 12f, Ui.INK3, false);
             LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             alp.leftMargin = Ui.dp(8);
             fileRow.addView(attachLabel, alp);
-            Ui.tap(fileRow, v -> {
-                if (!TextUtils.isEmpty(attachFile)) {
-                    Overlay.sheet(act, "附件", new String[]{"换一个", "去掉附件"}, new String[]{"file", "trash"}, index -> {
-                        if (index == 0) {
-                            pick(false);
-                            return;
-                        }
-                        FileBox.delete(act, attachFile);
-                        attachFile = "";
-                        attachName = null;
-                        attachLabel.setText("添加");
-                    });
-                    return;
-                }
-                pick(false);
-            });
+            Ui.tap(fileRow, v -> pick(false));
             opts.addView(fileRow);
             add(opts);
 
@@ -289,7 +410,9 @@ public final class NotePages {
                 Ui.tap(del, v -> {
                     Overlay.confirm(act, "删除「" + editing.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                         Data.NOTES.remove(editing);
-                        FileBox.delete(act, attachFile);
+                        for (Data.Doc d : attachments) {
+                            FileBox.delete(act, d);
+                        }
                         Data.log(Data.ME.name, "删除笔记「" + editing.title + "」");
                         Store.save(act);
                         if (after != null) {
@@ -367,9 +490,8 @@ public final class NotePages {
             }
             try {
                 Data.Doc d = FileBox.add(act, data.getData(), false);
-                attachName = d.name;
-                attachFile = d.file;
-                attachLabel.setText(d.name);
+                attachments.add(d);
+                attachLabel.setText("附件 " + attachments.size() + " 份");
                 Overlay.toast(act, "已添加附件 " + d.name);
             } catch (Exception e) {
                 Overlay.toast(act, "添加失败：" + e.getMessage());
@@ -470,17 +592,16 @@ public final class NotePages {
 
             String marked = RichText.markup(editor.getText()).trim();
             if (editing == null) {
-                Data.Note n = new Data.Note(first, marked, Data.ME.name, "编辑于刚刚", pin.isOn(),
-                        TextUtils.isEmpty(attachName) ? null : attachName);
-                n.attachFile = attachFile;
+                Data.Note n = new Data.Note(first, marked, Data.ME.name, "编辑于刚刚", false,
+                        attachments.isEmpty() ? null : attachments.get(0).name);
+                n.attachments.addAll(attachments);
                 Data.NOTES.add(0, n);
             } else {
                 editing.title = first;
                 editing.body = marked;
-                editing.pinned = pin.isOn();
                 editing.time = "编辑于刚刚";
-                editing.attach = TextUtils.isEmpty(attachName) ? null : attachName;
-                editing.attachFile = attachFile;
+                editing.attachments.clear();
+                editing.attachments.addAll(attachments);
             }
             Data.log(Data.ME.name, (editing == null ? "新建" : "修改") + "笔记「" + first + "」");
             Store.save(act);

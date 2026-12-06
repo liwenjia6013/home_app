@@ -182,8 +182,6 @@ public final class Store {
             p.put("room", Data.PROPERTY.room);
             p.put("area", Data.PROPERTY.area);
             p.put("layout", Data.PROPERTY.layout);
-            p.put("deliver", Data.PROPERTY.deliver);
-            p.put("certNo", Data.PROPERTY.certNo);
             p.put("address", Data.PROPERTY.address);
             root.put("property", p);
 
@@ -208,8 +206,6 @@ public final class Store {
             Data.PROPERTY.room = p.optString("room");
             Data.PROPERTY.area = p.optString("area");
             Data.PROPERTY.layout = p.optString("layout");
-            Data.PROPERTY.deliver = p.optString("deliver");
-            Data.PROPERTY.certNo = p.optString("certNo");
             Data.PROPERTY.address = p.optString("address");
         }
         JSONArray contracts = root.optJSONArray("contracts");
@@ -260,8 +256,6 @@ public final class Store {
             Data.PROPERTY.room = pick(p, "room", Data.PROPERTY.room);
             Data.PROPERTY.area = pick(p, "area", Data.PROPERTY.area);
             Data.PROPERTY.layout = pick(p, "layout", Data.PROPERTY.layout);
-            Data.PROPERTY.deliver = pick(p, "deliver", Data.PROPERTY.deliver);
-            Data.PROPERTY.certNo = pick(p, "certNo", Data.PROPERTY.certNo);
             Data.PROPERTY.address = pick(p, "address", Data.PROPERTY.address);
         }
         mergeDocs(root.optJSONArray("contracts"), Data.CONTRACTS);
@@ -285,7 +279,9 @@ public final class Store {
     }
 
     public static List<String> storedFiles() {
-        List<String> out = new ArrayList<>();
+        // 按 rel 去重（LinkedHashSet 保持插入顺序）：老 attachFile 迁移生成的附件 file 与 attachFile 同值，
+        // 不在此去重会在 exportZip 里写两次同 entry 抛 ZipException，且「存档文件 N 个」会重复计数。
+        java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
         for (Data.Doc d : allDocs()) {
             if (d.hasFile()) {
                 out.add(d.file);
@@ -295,8 +291,13 @@ public final class Store {
             if (n.attachFile != null && !n.attachFile.isEmpty()) {
                 out.add(n.attachFile);
             }
+            for (Data.Doc d : n.attachments) {
+                if (d.hasFile()) {
+                    out.add(d.file);
+                }
+            }
         }
-        return out;
+        return new ArrayList<>(out);
     }
 
     public static void exportTo(Context context, Uri target) throws Exception {
@@ -710,7 +711,7 @@ public final class Store {
                     .put("date", d.date)
                     .put("size", d.size)
                     .put("file", d.file == null ? "" : d.file)
-                    .put("remind", d.remind));
+                    .put("members", names(d.members)));
         }
         return out;
     }
@@ -735,9 +736,7 @@ public final class Store {
                     .put("body", n.body)
                     .put("author", n.author)
                     .put("time", n.time)
-                    .put("pinned", n.pinned)
-                    .put("attach", n.attach == null ? "" : n.attach)
-                    .put("attachFile", n.attachFile));
+                    .put("attachments", docs(n.attachments)));
         }
         return out;
     }
@@ -812,6 +811,40 @@ public final class Store {
         return has(o, key) ? o.optBoolean(key, fallback) : fallback;
     }
 
+    /** 成员姓名列表 → JSONArray。 */
+    private static JSONArray names(java.util.List<String> list) {
+        JSONArray a = new JSONArray();
+        for (String s : list) {
+            if (s != null && !s.isEmpty()) {
+                a.put(s);
+            }
+        }
+        return a;
+    }
+
+    /** JSONArray → 成员姓名列表。 */
+    private static java.util.List<String> readNames(JSONArray a) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (int i = 0; a != null && i < a.length(); i++) {
+            String s = a.optString(i);
+            if (s != null && !s.isEmpty()) {
+                out.add(s);
+            }
+        }
+        return out;
+    }
+
+    /** 读一串 Doc（笔记附件用），解析失败返回空列表。 */
+    private static java.util.List<Data.Doc> readDocList(JSONArray array) {
+        java.util.List<Data.Doc> out = new java.util.ArrayList<>();
+        try {
+            mergeDocs(array, out);
+        } catch (Exception ignore) {
+            // 附件解析失败不影响主数据加载
+        }
+        return out;
+    }
+
     private static void readDocs(JSONArray array, List<Data.Doc> into) throws Exception {
         into.clear();
         mergeDocs(array, into);
@@ -838,7 +871,12 @@ public final class Store {
                     str(o, "date", base == null ? "" : base.date),
                     number(o, "size", base == null ? 0 : base.size),
                     file.isEmpty() ? null : file);
-            d.remind = bool(o, "remind", base != null && base.remind);
+            if (has(o, "members")) {
+                d.members = readNames(o.optJSONArray("members"));
+            } else if (base != null) {
+                // 老备份没有 members 字段 → 保留本机关联，避免合并清空
+                d.members = new java.util.ArrayList<>(base.members);
+            }
             if (base == null) {
                 into.add(d);
             } else {
@@ -874,9 +912,22 @@ public final class Store {
                     str(o, "body", base == null ? "" : base.body),
                     str(o, "author", base == null ? Data.ME.name : base.author),
                     str(o, "time", base == null ? "" : base.time),
-                    bool(o, "pinned", base != null && base.pinned),
+                    false,
                     attach.isEmpty() ? null : attach);
             n.attachFile = str(o, "attachFile", base == null ? "" : base.attachFile);
+            if (has(o, "attachments")) {
+                n.attachments = readDocList(o.optJSONArray("attachments"));
+            } else if (base != null) {
+                // 老备份没有 attachments 字段 → 保留本机（否则合并导入会把本机附件清空、后续清理段还会删原件）
+                n.attachments = new java.util.ArrayList<>(base.attachments);
+            } else {
+                n.attachments = new java.util.ArrayList<>();
+            }
+            // 旧数据迁移只在「本机没有这条笔记」时发生（base == null）：attach + attachFile 转 1 份附件
+            if (base == null && n.attachments.isEmpty() && !attach.isEmpty()) {
+                n.attachments.add(new Data.Doc(attach, attach, attach, n.time, 0L,
+                        n.attachFile == null || n.attachFile.isEmpty() ? null : n.attachFile));
+            }
             if (base == null) {
                 Data.NOTES.add(n);
             } else {

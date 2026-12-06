@@ -18,13 +18,10 @@ import android.widget.TextView;
 import com.home.assistant.R;
 import com.home.assistant.data.Data;
 
-import java.util.HashMap;
-import java.util.Map;
 
 public final class Ui {
     private static Context ctx;
     private static float density = 2.7f;
-    private static final Map<Long, GradientDrawable> CACHE = new HashMap<>();
 
     private Ui() {
     }
@@ -63,14 +60,12 @@ public final class Ui {
     public static final int SCRIM = 0x732A1F14;
 
     public static GradientDrawable bg(int color, float radiusDp) {
-        long key = ((long) color << 16) ^ (long) (radiusDp * 10);
-        GradientDrawable d = CACHE.get(key);
-        if (d == null) {
-            d = new GradientDrawable();
-            d.setColor(color);
-            d.setCornerRadius(dp(radiusDp));
-            CACHE.put(key, d);
-        }
+        // 不再跨 View 共享同一个 Drawable：Drawable 只能挂一个 Callback（View），
+        // 共享时某一次 setVisible(false)/setBounds 会把其它卡片的白底一起抹掉——
+        // 实测「息屏再亮屏后卡片失去白底、内容裸浮」就是它：每次新建，互不影响。
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radiusDp));
         return d;
     }
 

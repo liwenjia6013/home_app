@@ -88,7 +88,6 @@ public final class FileBox {
         String date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
         Data.Doc d = new Data.Doc(out.getName().substring(0, 8), name,
                 "添加于 " + date + " · " + Data.sizeText(total), date, total, "docs/" + out.getName());
-        d.remind = cert;
         return d;
     }
 

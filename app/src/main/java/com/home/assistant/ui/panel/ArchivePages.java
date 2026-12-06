@@ -9,6 +9,7 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.graphics.Bitmap;
+import android.graphics.Paint;
 import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
@@ -21,6 +22,7 @@ import android.widget.TextView;
 
 import com.home.assistant.R;
 import com.home.assistant.data.Data;
+import com.home.assistant.data.DocProvider;
 import com.home.assistant.data.FileBox;
 import com.home.assistant.data.Store;
 import com.home.assistant.ui.activity.HomeActivity;
@@ -29,15 +31,20 @@ import com.home.assistant.ui.view.Motion;
 import com.home.assistant.ui.view.Overlay;
 import com.home.assistant.ui.view.Toggle;
 import com.home.assistant.ui.view.Ui;
+import com.home.assistant.ui.view.Watermark;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 
 public final class ArchivePages {
     private static final int REQ_UPLOAD = 4101;
     private static final int REQ_SAVE_DOC = 4105;
+    private static final int REQ_WATERMARK_SAVE = 4106;
 
     private ArchivePages() {
     }
@@ -142,9 +149,6 @@ public final class ArchivePages {
             TextView meta = Ui.text(noDetail ? "小区 · 面积 · 户型待补充" : Data.PROPERTY.meta(), 11.5f, Ui.INK2, false);
             meta.setPadding(0, Ui.dp(5), 0, 0);
             col.addView(meta);
-            TextView no = Ui.text(Data.PROPERTY.certNo.isEmpty() ? "权证号待填写" : Data.PROPERTY.certNo, 10.5f, Ui.INK3, false);
-            no.setPadding(0, Ui.dp(5), 0, 0);
-            col.addView(no);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Ui.dp(12);
             r.addView(col, lp);
@@ -223,14 +227,9 @@ public final class ArchivePages {
             return docGroupSub(Data.CERTS, "还没有证件，点这里上传");
         }
 
-        /** 备忘卡副行：0 计数不显示（「0 条 · 0 条置顶」属负信息），全空给引导文案。 */
+        /** 备忘卡副行：只有 N 条（置顶已删）；0 条给引导文案。 */
         private String memoSubText() {
-            int notes = Data.NOTES.size();
-            int pinned = Data.pinnedCount();
-            if (notes == 0) {
-                return "还没有备忘，点这里写一条";
-            }
-            return pinned > 0 ? notes + " 条 · " + pinned + " 条置顶" : notes + " 条";
+            return Data.NOTES.isEmpty() ? "还没有备忘，点这里写一条" : Data.NOTES.size() + " 条";
         }
 
         // 一行警示：保存没成功、数据读不出来时用；action 为空则只显示文字
@@ -555,6 +554,10 @@ public final class ArchivePages {
             this.after = after;
         }
 
+        private boolean isCert() {
+            return group == Data.CERTS;
+        }
+
         @Override
         public boolean onResult(int requestCode, int resultCode, Intent data) {
             if (requestCode != REQ_SAVE_DOC) {
@@ -563,7 +566,6 @@ public final class ArchivePages {
             final Data.Doc target = pending;
             pending = null;
             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null || target == null) {
-                // 用户自己取消了，不算失败
                 return true;
             }
             final Uri uri = data.getData();
@@ -621,81 +623,347 @@ public final class ArchivePages {
             info.addView(Ui.kvRow("存档日期", doc.date));
             info.addView(Ui.divider());
             info.addView(Ui.kvRow("原文件", f != null && f.isFile() ? "已保存在本机" : "未附"));
+            if (isCert()) {
+                info.addView(Ui.divider());
+                info.addView(memberRow());
+            }
             add(info);
 
-            add(Ui.section("到期提醒", null), 8);
-            LinearLayout remind = Ui.card();
+            // 底部三动作：预览（主）+ 加水印导出/分享 + 更多
+            boolean previewable = doc.hasFile() && f != null && f.isFile()
+                    && (FileBox.isImage(doc.name) || FileBox.isPdf(doc.name));
+            TextView previewBtn = Ui.pill("预览", true);
+            previewBtn.setGravity(Gravity.CENTER);
+            previewBtn.setAlpha(previewable ? 1f : 0.5f);
+            Ui.tap(previewBtn, v -> openPreview());
+            add(previewBtn, 18);
+
+            boolean watermark = isCert() && FileBox.isImage(doc.name);
+            LinearLayout row2 = Ui.row();
+            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
+            TextView secondary = Ui.ghost(watermark ? "加水印导出" : "分享");
+            secondary.setGravity(Gravity.CENTER);
+            row2.addView(secondary, lp2);
+            TextView more = Ui.ghost("更多");
+            more.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
+            lp3.leftMargin = Ui.dp(10);
+            row2.addView(more, lp3);
+            Ui.tap(secondary, v -> {
+                if (watermark) {
+                    act.push(new WatermarkPage(act, doc));
+                } else {
+                    shareFile();
+                }
+            });
+            Ui.tap(more, v -> {
+                Overlay.sheet(act, "更多", new String[]{"分享", "另存为", "删除"}, new String[]{"share", "download", "trash"}, index -> {
+                    if (index == 0) {
+                        shareFile();
+                    } else if (index == 1) {
+                        saveAs();
+                    } else {
+                        deleteDoc();
+                    }
+                });
+            });
+            add(row2, 10);
+        }
+
+        /** 关联成员行（仅证件）：无关联显示「未关联 ›」，多人单行省略；点行进多选页。 */
+        private View memberRow() {
             LinearLayout row = Ui.row();
-            LinearLayout col = Ui.col();
-            col.addView(Ui.text("证件到期提醒", 13.5f, Ui.INK, true));
-            TextView sub = Ui.text("开启后，到期前 30 天在本机提醒你", 10.5f, Ui.INK3, false);
-            sub.setPadding(0, Ui.dp(4), 0, 0);
-            col.addView(sub);
-            row.addView(col, Ui.weight(0, 1f));
-            Toggle toggle = new Toggle(Ui.ctx(), doc.remind);
-            toggle.setOnChange(on -> {
-                doc.remind = on;
-                Store.save(act);
-            });
-            row.addView(toggle);
-            remind.addView(row);
-            add(remind);
+            row.setPadding(0, Ui.dp(9), 0, Ui.dp(9));
+            row.addView(Ui.text("关联成员", 12.5f, Ui.INK3, false));
+            TextView val = Ui.text(membersText(), 11f, Ui.INK3, false);
+            val.setSingleLine(true);
+            val.setEllipsize(TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            vlp.leftMargin = Ui.dp(8);
+            row.addView(val, vlp);
+            row.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(row, v -> act.push(new MemberPicker(act, doc, this::reload)));
+            return row;
+        }
 
-            LinearLayout actions = Ui.row();
-            LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
-            lp1.rightMargin = Ui.dp(10);
-            TextView down = Ui.ghost("下载");
-            down.setGravity(Gravity.CENTER);
-            actions.addView(down, lp1);
-            TextView share = Ui.ghost("分享");
-            share.setGravity(Gravity.CENTER);
-            actions.addView(share, new LinearLayout.LayoutParams(0, Ui.dp(42), 1f));
-            Ui.tap(down, v -> {
-                if (FileBox.file(act, doc) == null) {
-                    Overlay.toast(act, "这份档案没有原文件，重新上传后才能导出");
-                    return;
+        private String membersText() {
+            List<String> valid = new ArrayList<>();
+            for (String m : doc.members) {
+                if (isRealMember(m)) {
+                    valid.add(m);
                 }
-                // 「下载」不再是写死的下载目录，而是让用户自己选位置（所有系统版本都能用）
-                pending = doc;
-                Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType(FileBox.mime(doc.name))
-                        .putExtra(Intent.EXTRA_TITLE, doc.name);
-                act.startActivityForResult(pick, REQ_SAVE_DOC);
-            });
-            Ui.tap(share, v -> {
-                try {
-                    Uri uri = FileBox.shareUri(act, doc);
-                    Intent send = new Intent(Intent.ACTION_SEND).setType(FileBox.mime(doc.name))
-                            .putExtra(Intent.EXTRA_STREAM, uri)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    act.startActivity(Intent.createChooser(send, "分享档案"));
-                } catch (Exception e) {
-                    Overlay.toast(act, reason(e));
-                }
-            });
-            add(actions, 18);
+            }
+            if (valid.isEmpty()) {
+                return "未关联 ›";
+            }
+            if (valid.size() == 1) {
+                return valid.get(0);
+            }
+            if (valid.size() == 2) {
+                return valid.get(0) + "、" + valid.get(1);
+            }
+            return valid.get(0) + "、" + valid.get(1) + " 等 " + valid.size() + " 人";
+        }
 
+        private boolean isRealMember(String name) {
+            for (Data.Member m : Data.MEMBERS) {
+                if (m.name.equals(name)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void openPreview() {
+            if (!doc.hasFile() || FileBox.file(act, doc) == null) {
+                Overlay.toast(act, "还没有原文件，重新上传后可预览");
+                return;
+            }
+            if (!FileBox.isImage(doc.name) && !FileBox.isPdf(doc.name)) {
+                Overlay.toast(act, "这个格式不支持系统预览，可以分享或另存");
+                return;
+            }
+            Uri uri = DocProvider.uriFor(doc.file);
+            Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, FileBox.mime(doc.name))
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (i.resolveActivity(act.getPackageManager()) == null) {
+                Overlay.toast(act, "没有能打开这个文件的应用");
+                return;
+            }
+            act.startActivity(i);
+        }
+
+        private void shareFile() {
+            try {
+                Uri uri = FileBox.shareUri(act, doc);
+                Intent send = new Intent(Intent.ACTION_SEND).setType(FileBox.mime(doc.name))
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                act.startActivity(Intent.createChooser(send, "分享档案"));
+            } catch (Exception e) {
+                Overlay.toast(act, reason(e));
+            }
+        }
+
+        private void saveAs() {
+            if (FileBox.file(act, doc) == null) {
+                Overlay.toast(act, "这份档案没有原文件，重新上传后才能导出");
+                return;
+            }
+            pending = doc;
+            Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(FileBox.mime(doc.name))
+                    .putExtra(Intent.EXTRA_TITLE, doc.name);
+            act.startActivityForResult(pick, REQ_SAVE_DOC);
+        }
+
+        private void deleteDoc() {
             if (group == null) {
                 return;
             }
-            TextView del = Ui.ghost("删除这份档案");
-            del.setTextColor(Ui.DANGER);
-            del.setGravity(Gravity.CENTER);
-            Ui.tap(del, v -> {
-                Overlay.confirm(act, "删除「" + doc.name + "」？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
-                    group.remove(doc);
-                    FileBox.delete(act, doc);
-                    Data.log(Data.ME.name, "删除「" + doc.name + "」");
-                    Store.save(act);
-                    if (after != null) {
-                        after.run();
-                    }
-                    act.pop();
-                    Overlay.toast(act, "已删除");
-                });
+            Overlay.confirm(act, "删除「" + doc.name + "」？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
+                group.remove(doc);
+                FileBox.delete(act, doc);
+                Data.log(Data.ME.name, "删除「" + doc.name + "」");
+                Store.save(act);
+                if (after != null) {
+                    after.run();
+                }
+                act.pop();
+                Overlay.toast(act, "已删除");
             });
-            add(del, 12);
+        }
+    }
+
+    /** 关联成员多选页：checkbox 复选，右上「完成」写回。 */
+    public static class MemberPicker extends Page {
+        private final Data.Doc doc;
+        private final Runnable after;
+        private final List<String> selected = new ArrayList<>();
+
+        public MemberPicker(HomeActivity a, Data.Doc doc, Runnable after) {
+            super(a, "关联成员", "完成", null);
+            this.doc = doc;
+            this.after = after;
+            this.selected.addAll(doc.members);
+        }
+
+        @Override
+        protected void build() {
+            setRightAction(() -> {
+                doc.members.clear();
+                doc.members.addAll(selected);
+                Store.save(act);
+                if (after != null) {
+                    after.run();
+                }
+                act.pop();
+                Overlay.toast(act, "已更新关联成员");
+            });
+            if (Data.MEMBERS.isEmpty()) {
+                add(Ui.text("还没有家庭成员，先去成员页添加", 12f, Ui.INK3, false), 8);
+                return;
+            }
+            LinearLayout card = Ui.card();
+            for (int i = 0; i < Data.MEMBERS.size(); i++) {
+                final Data.Member m = Data.MEMBERS.get(i);
+                final String name = m.name;
+                LinearLayout row = Ui.row();
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+                row.addView(Ui.initials(name, 34));
+                LinearLayout col = Ui.col();
+                col.addView(Ui.text(name, 13.5f, Ui.INK, false));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.leftMargin = Ui.dp(12);
+                row.addView(col, lp);
+                final TextView box = Ui.text(selected.contains(name) ? "✓" : "", 16f, Ui.BRAND, true);
+                row.addView(box);
+                Ui.tap(row, v -> {
+                    if (selected.contains(name)) {
+                        selected.remove(name);
+                    } else {
+                        selected.add(name);
+                    }
+                    box.setText(selected.contains(name) ? "✓" : "");
+                });
+                card.addView(row);
+                if (i < Data.MEMBERS.size() - 1) {
+                    card.addView(Ui.divider());
+                }
+            }
+            add(card, 8);
+        }
+    }
+
+    /** 水印导出页：大图预览 + 文案输入 + 保存/分享，纯 Canvas 叠斜向平铺水印。 */
+    public static class WatermarkPage extends Page {
+        private final Data.Doc doc;
+        private final String date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
+        private Bitmap base;
+        private Bitmap result;
+        private ImageView preview;
+        private EditText input;
+
+        public WatermarkPage(HomeActivity a, Data.Doc doc) {
+            super(a, "加水印导出", "保存", null);
+            this.doc = doc;
+        }
+
+        @Override
+        protected void build() {
+            setRightAction(this::saveToFile);
+            base = FileBox.image(act, doc, 2000);
+            if (base == null) {
+                add(Ui.text("读不到原图，无法加水印", 12f, Ui.INK3, false), 8);
+                return;
+            }
+            preview = new ImageView(Ui.ctx());
+            preview.setBackground(Ui.bg(Ui.TINT_SAND, 18));
+            preview.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(320)));
+            preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            add(preview, 4);
+
+            add(Ui.section("水印文案", null), 8);
+            LinearLayout card = Ui.card();
+            input = new EditText(Ui.ctx());
+            input.setText("仅供 家庭档案 使用");
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(20)});
+            input.setTextColor(Ui.INK);
+            input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+            input.setBackground(null);
+            input.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+            input.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) { refresh(); }
+                @Override public void afterTextChanged(android.text.Editable e) {}
+            });
+            card.addView(input);
+            add(card);
+
+            TextView note = Ui.text("水印只加在导出的副本上，原图不变", 10.5f, Ui.INK3, false);
+            add(note, 8);
+
+            LinearLayout row = Ui.row();
+            TextView save = Ui.ghost("保存到文件");
+            save.setGravity(Gravity.CENTER);
+            row.addView(save, new LinearLayout.LayoutParams(0, Ui.dp(42), 1f));
+            TextView share = Ui.ghost("分享");
+            share.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
+            slp.leftMargin = Ui.dp(10);
+            row.addView(share, slp);
+            Ui.tap(save, v -> saveToFile());
+            Ui.tap(share, v -> share());
+            add(row, 18);
+
+            refresh();
+        }
+
+        private void refresh() {
+            String text = input.getText().toString();
+            if (text.trim().isEmpty()) {
+                text = "仅供 家庭档案 使用";
+            }
+            float density = Ui.ctx().getResources().getDisplayMetrics().density;
+            result = Watermark.apply(base, text, date, density);
+            preview.setImageBitmap(result);
+            // 不主动 recycle：旧位图被 ImageView 替换后无强引用，交给 GC；避免与保存线程 compress 竞态
+        }
+
+        private void saveToFile() {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("image/png")
+                    .putExtra(Intent.EXTRA_TITLE, "水印-" + doc.name);
+            act.startActivityForResult(i, REQ_WATERMARK_SAVE);
+        }
+
+        @Override
+        public boolean onResult(int requestCode, int resultCode, Intent data) {
+            if (requestCode != REQ_WATERMARK_SAVE) {
+                return false;
+            }
+            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+                return true;
+            }
+            Uri uri = data.getData();
+            // 把待压缩位图传进线程，避免保存期间用户在输入框改动导致 result 被换/回收
+            final Bitmap toSave = result;
+            new Thread(() -> {
+                String msg;
+                try (FileOutputStream os = (FileOutputStream) act.getContentResolver().openOutputStream(uri, "wt")) {
+                    if (os == null) {
+                        throw new IllegalStateException("无法写入所选位置");
+                    }
+                    toSave.compress(Bitmap.CompressFormat.PNG, 100, os);
+                    os.flush();
+                    msg = "已保存带水印副本";
+                } catch (Exception e) {
+                    msg = "导出失败：" + reason(e);
+                }
+                String text = msg;
+                act.runOnUiThread(() -> Overlay.toast(act, text));
+            }).start();
+            return true;
+        }
+
+        private void share() {
+            try {
+                File f = new File(act.getCacheDir(), "watermark-" + System.currentTimeMillis() + ".png");
+                try (FileOutputStream os = new FileOutputStream(f)) {
+                    result.compress(Bitmap.CompressFormat.PNG, 100, os);
+                    os.flush();
+                }
+                Uri uri = DocProvider.uriForCache(f.getName());
+                Intent send = new Intent(Intent.ACTION_SEND).setType("image/png")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                act.startActivity(Intent.createChooser(send, "分享带水印副本"));
+            } catch (Exception e) {
+                Overlay.toast(act, "分享失败：" + reason(e));
+            }
         }
     }
 
@@ -715,7 +983,7 @@ public final class ArchivePages {
         @Override
         protected void build() {
             setRightAction(this::save);
-            TextView head = Ui.text("房号与权证号修改后需重新上传凭证，审核通过才生效。", 11f, Ui.INK3, false);
+            TextView head = Ui.text("房号修改后需重新上传凭证。", 11f, Ui.INK3, false);
             head.setLineSpacing(Ui.dp(3), 1f);
             add(head, 4);
 
@@ -736,10 +1004,6 @@ public final class ArchivePages {
             // 家庭住址（用户要求：原来只能在档案页看一眼，没处维护）：可空，清空即没填
             address.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(60)});
             card.addView(Ui.fieldRow("家庭住址", Data.PROPERTY.address, "选填 · 填了可一键复制", address));
-            card.addView(Ui.divider());
-            card.addView(Ui.kvRow("交付时间", Data.PROPERTY.deliver));
-            card.addView(Ui.divider());
-            card.addView(Ui.kvRow("权证号", Data.PROPERTY.certNo));
             add(card, 14);
 
             TextView save = Ui.pill("保存修改", true);

@@ -242,6 +242,7 @@ echo "== 富文本工具栏"
 tap_text "家庭备忘"; tap_text "新建"
 expect "加粗"; expect "斜体"; expect "列表"; expect "标题"; expect "附件"
 tap_text "返回"; expect "家庭备忘"
+expect "全部"; expect "有附件"
 tap_text "返回"; expect "家庭档案"
 
 echo "== 成员出生日期：改成点选选择器（不再手输，选不出非法组合）"
@@ -342,6 +343,33 @@ if grep -qF "今天到期" "$XML"; then
 else
   echo "FAIL 今天到期的账单没有显示「今天到期」"; exit 1
 fi
+echo "== 本轮新增功能：预览 / 关联成员 / 水印 / 多附件（seed 数据）"
+cat > "$TMPD/seed.json" <<'SEED_EOF'
+{"schema":2,"app":"home.assistant","property":{},"contracts":[{"id":"c1","name":"合同一.pdf","note":"","date":"2026-12-06","size":0,"file":"docs/c1.pdf","members":[]}],"certs":[{"id":"p1","name":"证件一.jpg","note":"","date":"2026-12-06","size":0,"file":"docs/p1.jpg","members":["Smoke"]}],"notes":[{"title":"SmokeNote","body":"正文","author":"我","time":"12-06","attachments":[{"id":"a1","name":"附件一.jpg","note":"","date":"2026-12-06","size":0,"file":"docs/a1.jpg","members":[]}]}],"members":[{"name":"Smoke"}],"reminders":[],"bills":[],"updates":[],"settings":{}}
+SEED_EOF
+"$ADB" push "$TMPD/seed.json" /data/local/tmp/seed.json >/dev/null
+"$ADB" shell am force-stop $PKG
+# seed 走 /data/local/tmp（scoped storage 下 app 读不到 /sdcard）；p1.jpg 用真实 1x1 PNG，水印页才读得到图
+"$ADB" shell "run-as $PKG sh -c 'mkdir -p files/docs; cp /data/local/tmp/seed.json files/family.json; printf x > files/docs/c1.pdf; printf x > files/docs/a1.jpg; echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC | base64 -d > files/docs/p1.jpg'"
+"$ADB" shell am start -n com.home.assistant/.ui.activity.HomeActivity >/dev/null
+sleep 3
+mark_dirty
+# 合同详情：预览入口（不点，避免拉起系统查看器打断冒烟）
+tap_text "合同文件"; tap_text "合同一.pdf"; expect "预览"; expect "更多"
+tap_text "返回"; expect "合同文件"
+tap_text "返回"; expect "家庭档案"
+# 证件详情：关联成员行 + 加水印导出
+tap_text "证件资料"; tap_text "证件一.jpg"; expect "关联成员"; expect "Smoke"; expect "加水印导出"
+tap_text "加水印导出"; expect "水印文案"; expect "仅供 家庭档案 使用"
+tap_text "返回"; expect "证件一.jpg"
+tap_text "返回"; expect "证件资料"
+tap_text "返回"; expect "家庭档案"
+# 笔记详情：多附件列表 + 添加附件
+tap_text "家庭备忘"; expect "SmokeNote"
+tap_text "SmokeNote"; expect "附件 · 1 份"; expect "添加附件"
+tap_text "返回"; expect "家庭备忘"
+tap_text "返回"; expect "家庭档案"
+
 tap_text "档案"
 
 report_time

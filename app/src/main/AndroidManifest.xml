@@ -4,6 +4,18 @@
     <!-- 提醒到点在本机弹通知；Android 13+ 还要运行时授权，见 data/Notify.ask() -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- 预览用 ACTION_VIEW 前，先声明要查的意图类型，否则 API 30+ 包可见性下 resolveActivity 恒 null -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="image/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/pdf" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -25,6 +37,13 @@
         <receiver
             android:name=".data.NotifyReceiver"
             android:exported="false" />
+
+        <!-- 给系统预览/分享/水印导出提供 content:// URI（项目无 AndroidX，自写最小 provider） -->
+        <provider
+            android:name=".data.DocProvider"
+            android:authorities="com.home.assistant.docprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 
 </manifest>

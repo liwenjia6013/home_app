@@ -149,6 +149,8 @@ public final class Data {
         public boolean pinned;
         public String attach;
         public String attachFile = "";
+        /** 多份附件（新结构）；旧数据 attach/attachFile 读入时迁成 1 份。 */
+        public java.util.List<Data.Doc> attachments = new java.util.ArrayList<>();
 
         public Note(String title, String body, String author, String time, boolean pinned, String attach) {
             this.title = title;
@@ -253,7 +255,8 @@ public final class Data {
         public String date;
         public long size;
         public String file;
-        public boolean remind;
+        /** 关联的家庭成员姓名（证件专用；与 Data.MEMBERS.name 一致）。 */
+        public java.util.List<String> members = new java.util.ArrayList<>();
 
         public Doc(String id, String name, String note, String date, long size, String file) {
             this.id = id;
@@ -530,16 +533,6 @@ public final class Data {
             return String.format(Locale.CHINA, "%.1f KB", bytes / 1024f);
         }
         return String.format(Locale.CHINA, "%.1f MB", bytes / 1048576f);
-    }
-
-    public static int pinnedCount() {
-        int n = 0;
-        for (Note x : NOTES) {
-            if (x.pinned) {
-                n++;
-            }
-        }
-        return n;
     }
 
     public static String idGroups(String id) {
