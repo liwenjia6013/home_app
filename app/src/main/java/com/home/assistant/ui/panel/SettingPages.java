@@ -41,20 +41,17 @@ public final class SettingPages {
         protected void build() {
             navInset();
             LinearLayout head = Ui.row();
-            LinearLayout left = Ui.col();
-            left.addView(Ui.text("个人与系统", 11f, Ui.INK3, false));
             TextView t = Ui.title("设置", 24f);
-            t.setPadding(0, Ui.dp(6), 0, 0);
-            left.addView(t);
-            head.addView(left, Ui.weight(0, 1f));
-            add(head, 12);
+            t.setPadding(0, Ui.dp(16), 0, 0);
+            head.addView(t, Ui.weight(0, 1f));
+            add(head, 16);
 
             LinearLayout profile = Ui.card();
             LinearLayout row = Ui.row();
             row.addView(Ui.familyAvatar(54));
             LinearLayout col = Ui.col();
             col.addView(Ui.title(Data.ME.name, 16f));
-            TextView meta = Ui.text((Data.ME.phones.isEmpty() ? "未填写手机号" : Data.idGroups(Data.ME.phones.get(0))) + " · 家庭创建者", 11f, Ui.INK3, false);
+            TextView meta = Ui.text("家庭创建者", 11f, Ui.INK3, false);
             meta.setPadding(0, Ui.dp(5), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -69,7 +66,6 @@ public final class SettingPages {
 
             LinearLayout stats = Ui.card();
             LinearLayout statsRow = Ui.row();
-            statsRow.addView(stat(String.valueOf(Data.BILLS.size()), "缴费记录"));
             statsRow.addView(stat(String.valueOf(Store.storedFiles().size()), "存档文件"));
             statsRow.addView(stat(String.valueOf(Data.MEMBERS.size()), "家庭成员"));
             stats.addView(statsRow);
@@ -225,12 +221,6 @@ public final class SettingPages {
             add(Ui.section("账号资料", null), 12);
             LinearLayout card = Ui.card();
             card.addView(Ui.kvRow("昵称", Data.ME.name));
-            card.addView(Ui.divider());
-            card.addView(Ui.kvRow("手机号", Data.ME.phones.isEmpty() ? "未填写" : Data.idGroups(Data.ME.phones.get(0))));
-            card.addView(Ui.divider());
-            card.addView(Ui.kvRow("家庭角色", "户主（创建者）"));
-            card.addView(Ui.divider());
-            card.addView(Ui.kvRow("身份证", Data.ME.id.isEmpty() ? "未填写" : Data.idGroups(Data.ME.id)));
             add(card);
         }
     }

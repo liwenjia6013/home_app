@@ -328,6 +328,14 @@ public class HomeActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == ArchivePages.REQ_WATERMARK_STORAGE) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            View top = content.getChildAt(content.getChildCount() - 1);
+            if (top instanceof Page) {
+                ((Page) top).onPermissionResult(requestCode, granted);
+            }
+            return;
+        }
         if (requestCode != Notify.REQ_NOTIFICATIONS) {
             return;
         }

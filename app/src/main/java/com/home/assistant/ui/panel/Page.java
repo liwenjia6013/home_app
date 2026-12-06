@@ -136,6 +136,10 @@ public abstract class Page extends FrameLayout {
         return false;
     }
 
+    /** 运行时权限结果路由：默认无处理，子类按需重写（如保存到相册的存储权限）。 */
+    public void onPermissionResult(int requestCode, boolean granted) {
+    }
+
     protected abstract void build();
 
     protected void add(View v) {

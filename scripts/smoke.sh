@@ -214,6 +214,11 @@ tap_text "提醒"; expect "回到今天"; expect "今天"; expect "未来提醒"
 expect "这一天没有提醒"; expect "接下来 7 天没有提醒"
 tap_text "成员"; expect "家庭成员"; expect "0 位成员"; expect "还没有添加家庭成员"
 tap_text "设置"; expect "账号与安全"
+# 设置页减两项：「缴费记录」「个人与系统」都删了，0 命中
+if grep -qE "缴费记录|个人与系统" "$XML"; then
+  echo "FAIL 设置页不该有「缴费记录」「个人与系统」"; exit 1
+fi
+echo "ok  设置页无「缴费记录」「个人与系统」"
 # 设置页两个新入口：数据与备份（替掉原「云端备份」）、最近更新
 expect "数据与备份"; expect "最近更新"; expect "还没有改动记录"
 
@@ -362,7 +367,7 @@ tap_text "返回"; expect "合同文件"
 tap_text "返回"; expect "家庭档案"
 # 证件详情：关联成员行 + 加水印导出
 tap_text "证件资料"; tap_text "证件一.jpg"; expect "关联成员"; expect "Smoke"; expect "加水印导出"
-tap_text "加水印导出"; expect "水印文案"; expect "仅供 家庭档案 使用"
+tap_text "加水印导出"; expect "水印文案"; expect "仅供 家庭档案 使用"; expect "保存到相册"
 tap_text "返回"; expect "证件一.jpg"
 tap_text "返回"; expect "证件资料"
 tap_text "返回"; expect "家庭档案"

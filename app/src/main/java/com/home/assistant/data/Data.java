@@ -856,6 +856,18 @@ public final class Data {
                 + d.substring(10, 14) + " " + d.substring(14, 18);
     }
 
+    /** 手机号分段展示：只去空格/连字符后恰好 11 位纯数字才 3-4-4（138 1234 5678）；含字母或非 11 位原样返回；null 返回 null。 */
+    public static String phoneGroups(String phone) {
+        if (phone == null) {
+            return null;
+        }
+        String d = phone.replace(" ", "").replace("-", "");
+        if (!d.matches("\\d{11}")) {
+            return phone;
+        }
+        return d.substring(0, 3) + " " + d.substring(3, 7) + " " + d.substring(7);
+    }
+
     private Data() {
     }
 }

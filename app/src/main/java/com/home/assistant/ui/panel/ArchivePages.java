@@ -1,10 +1,15 @@
 package com.home.assistant.ui.panel;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ClipData;
+import android.content.ContentValues;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.MediaScannerConnection;
 import android.os.Build;
+import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
@@ -35,6 +40,7 @@ import com.home.assistant.ui.view.Watermark;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -45,6 +51,7 @@ public final class ArchivePages {
     private static final int REQ_UPLOAD = 4101;
     private static final int REQ_SAVE_DOC = 4105;
     private static final int REQ_WATERMARK_SAVE = 4106;
+    public static final int REQ_WATERMARK_STORAGE = 4107;
 
     private ArchivePages() {
     }
@@ -164,16 +171,11 @@ public final class ArchivePages {
         protected void build() {
             navInset();
 
-            // 页头：标题 + 头像（上传入口已挪进合同/证件二级页）
+            // 页头：只留标题（右上头像快捷入口已删），按提醒页写法 padding 8/10 + 固定高 58
             LinearLayout head = Ui.row();
+            head.setPadding(0, Ui.dp(8), 0, Ui.dp(10));
             head.addView(Ui.title("家庭档案", 24f), Ui.weight(0, 1f));
-            View avatar = Ui.familyAvatar(46);
-            avatar.setOnClickListener(v -> {
-                act.showTab(3);
-                act.push(new SettingPages.Profile(act));
-            });
-            head.addView(avatar);
-            add(head, 0, Ui.dp(64));
+            add(head, 0, Ui.dp(58));
 
             // 数据读不出来时先示警，不能让用户以为档案真的空了（不自动覆盖损坏文件）
             if (Data.CORRUPT) {
@@ -897,20 +899,19 @@ public final class ArchivePages {
     /** 水印导出页：大图预览 + 文案输入 + 保存/分享，纯 Canvas 叠斜向平铺水印。 */
     public static class WatermarkPage extends Page {
         private final Data.Doc doc;
-        private final String date = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date());
         private Bitmap base;
         private Bitmap result;
         private ImageView preview;
         private EditText input;
+        private boolean saving;
 
         public WatermarkPage(HomeActivity a, Data.Doc doc) {
-            super(a, "加水印导出", "保存", null);
+            super(a, "加水印导出", null, null);
             this.doc = doc;
         }
 
         @Override
         protected void build() {
-            setRightAction(this::saveToFile);
             base = FileBox.image(act, doc, 2000);
             if (base == null) {
                 add(Ui.text("读不到原图，无法加水印", 12f, Ui.INK3, false), 8);
@@ -943,15 +944,15 @@ public final class ArchivePages {
             add(note, 8);
 
             LinearLayout row = Ui.row();
-            TextView save = Ui.ghost("保存到文件");
+            TextView save = Ui.pill("保存到相册", true);
             save.setGravity(Gravity.CENTER);
-            row.addView(save, new LinearLayout.LayoutParams(0, Ui.dp(42), 1f));
+            row.addView(save, new LinearLayout.LayoutParams(0, Ui.dp(44), 1f));
             TextView share = Ui.ghost("分享");
             share.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, Ui.dp(44), 1f);
             slp.leftMargin = Ui.dp(10);
             row.addView(share, slp);
-            Ui.tap(save, v -> saveToFile());
+            Ui.tap(save, v -> saveToAlbum());
             Ui.tap(share, v -> share());
             add(row, 18);
 
@@ -964,46 +965,104 @@ public final class ArchivePages {
                 text = "仅供 家庭档案 使用";
             }
             float density = Ui.ctx().getResources().getDisplayMetrics().density;
-            result = Watermark.apply(base, text, date, density);
+            result = Watermark.apply(base, text, density);
             preview.setImageBitmap(result);
             // 不主动 recycle：旧位图被 ImageView 替换后无强引用，交给 GC；避免与保存线程 compress 竞态
         }
 
-        private void saveToFile() {
-            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("image/png")
-                    .putExtra(Intent.EXTRA_TITLE, "水印-" + doc.name);
-            act.startActivityForResult(i, REQ_WATERMARK_SAVE);
-        }
-
-        @Override
-        public boolean onResult(int requestCode, int resultCode, Intent data) {
-            if (requestCode != REQ_WATERMARK_SAVE) {
-                return false;
+        private void saveToAlbum() {
+            if (saving) {
+                return;
             }
-            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
-                return true;
+            // API 26–28 要存储权限；29+ 走 MediaStore 免权限
+            if (Build.VERSION.SDK_INT < 29
+                    && act.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                act.requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQ_WATERMARK_STORAGE);
+                return;
             }
-            Uri uri = data.getData();
-            // 把待压缩位图传进线程，避免保存期间用户在输入框改动导致 result 被换/回收
+            saving = true;
             final Bitmap toSave = result;
             new Thread(() -> {
                 String msg;
-                try (FileOutputStream os = (FileOutputStream) act.getContentResolver().openOutputStream(uri, "wt")) {
-                    if (os == null) {
-                        throw new IllegalStateException("无法写入所选位置");
-                    }
-                    toSave.compress(Bitmap.CompressFormat.PNG, 100, os);
-                    os.flush();
-                    msg = "已保存带水印副本";
+                try {
+                    writeToAlbum(toSave);
+                    msg = "已保存到相册";
                 } catch (Exception e) {
-                    msg = "导出失败：" + reason(e);
+                    msg = "保存失败：" + reason(e);
                 }
                 String text = msg;
-                act.runOnUiThread(() -> Overlay.toast(act, text));
+                act.runOnUiThread(() -> {
+                    saving = false;
+                    Overlay.toast(act, text);
+                });
             }).start();
-            return true;
+        }
+
+        @Override
+        public void onPermissionResult(int requestCode, boolean granted) {
+            if (requestCode != REQ_WATERMARK_STORAGE) {
+                return;
+            }
+            if (granted) {
+                saveToAlbum();
+            } else {
+                Overlay.toast(act, "没有相册写入权限，无法保存");
+            }
+        }
+
+        /** 写到系统相册：29+ MediaStore（Pictures/家庭小管家，IS_PENDING）；26–28 公共 Pictures 子目录 + scanFile。 */
+        private void writeToAlbum(Bitmap bmp) throws Exception {
+            String name = "水印-" + baseName() + "-" + new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.CHINA).format(new Date()) + ".png";
+            if (Build.VERSION.SDK_INT >= 29) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/家庭小管家");
+                values.put(MediaStore.Images.Media.IS_PENDING, 1);
+                Uri uri = act.getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) {
+                    throw new IllegalStateException("无法写入相册");
+                }
+                try (OutputStream os = act.getContentResolver().openOutputStream(uri)) {
+                    if (os == null) {
+                        throw new IllegalStateException("无法写入相册");
+                    }
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, os);
+                    os.flush();
+                }
+                values.clear();
+                values.put(MediaStore.Images.Media.IS_PENDING, 0);
+                act.getContentResolver().update(uri, values, null, null);
+            } else {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "家庭小管家");
+                if (!dir.exists() && !dir.mkdirs()) {
+                    throw new IllegalStateException("无法创建相册目录");
+                }
+                File f = new File(dir, name);
+                try (FileOutputStream os = new FileOutputStream(f)) {
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, os);
+                    os.flush();
+                }
+                MediaScannerConnection.scanFile(act, new String[]{f.getAbsolutePath()}, new String[]{"image/png"}, null);
+            }
+        }
+
+        private String baseName() {
+            String n = doc.name == null ? "" : doc.name.trim();
+            int i = n.lastIndexOf('.');
+            if (i >= 0) {
+                n = n.substring(0, i);
+            }
+            // sanitize 掉非法文件名字符，替换成 _
+            StringBuilder sb = new StringBuilder();
+            for (int k = 0; k < n.length(); k++) {
+                char ch = n.charAt(k);
+                boolean bad = ch == '/' || ch == ':' || ch == '*' || ch == '?' || ch == '"'
+                        || ch == '<' || ch == '>' || ch == '|' || ch == '\\';
+                sb.append(bad ? '_' : ch);
+            }
+            String out = sb.toString().trim();
+            return out.isEmpty() ? "未命名" : out;
         }
 
         private void share() {

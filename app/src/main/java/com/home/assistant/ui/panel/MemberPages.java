@@ -270,7 +270,7 @@ public final class MemberPages {
             info.addView(infoRow("身份证号", Data.idGroups(m.id), m.id, "已复制身份证号"));
             for (int i = 0; i < m.phones.size(); i++) {
                 String label = i == 0 ? "手机号" : "手机号 " + (i + 1);
-                info.addView(infoRow(label, Data.idGroups(m.phones.get(i)), m.phones.get(i), "已复制手机号"));
+                info.addView(infoRow(label, Data.phoneGroups(m.phones.get(i)), m.phones.get(i), "已复制手机号"));
             }
             add(info, 13);
 
