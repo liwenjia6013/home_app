@@ -267,6 +267,9 @@ expect "确定"; expect "公历"; expect "农历"
 tap_text "确定"                    # 默认今天，直接确定
 tap_text "保存"
 expect "家庭成员"
+# 成员详情：关联证件卡（原「家庭档案」卡已删，未关联时显空态）
+tap_text "Smoke"; expect "关联证件"; expect "还没有关联证件"; expect "在证件详情里可以关联家庭成员"
+tap_text "返回"; expect "家庭成员"
 if "$ADB" shell "run-as $PKG cat /data/data/$PKG/files/family.json" | grep -qF "生日提醒 · Smoke"; then
   echo "ok  生日提醒 · Smoke 已落库"
 else

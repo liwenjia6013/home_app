@@ -274,38 +274,54 @@ public final class MemberPages {
             }
             add(info, 13);
 
-            List<Data.Doc> docs = Store.allDocs();
+            List<Data.Doc> certs = Data.certDocsOf(m.name);
             LinearLayout files = Ui.card(Ui.CARD, 16f, 0);
             files.setPadding(Ui.dp(15), Ui.dp(13), Ui.dp(15), Ui.dp(11));
-            files.addView(Ui.text("家庭档案 · " + docs.size() + " 份", 13f, Ui.INK, false));
-            int shown = Math.min(3, docs.size());
+            files.addView(Ui.text(certs.isEmpty() ? "关联证件" : "关联证件 · " + certs.size() + " 份", 13f, Ui.INK, false));
+            int shown = Math.min(3, certs.size());
             for (int i = 0; i < shown; i++) {
-                final Data.Doc d = docs.get(i);
+                final Data.Doc d = certs.get(i);
                 LinearLayout row = Ui.row();
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(30));
-                if (i == 0) {
-                    rlp.topMargin = Ui.dp(6);
-                }
-                row.setLayoutParams(rlp);
-                row.addView(Ui.text(d.name, 12f, Ui.INK, false), Ui.weight(0, 1f));
+                row.setMinimumHeight(Ui.dp(62));
+                row.addView(ArchivePages.thumbTile(act, d, 40, 8));
+                LinearLayout ccol = Ui.col();
+                TextView nm = Ui.text(d.name, 13f, Ui.INK, true);
+                nm.setSingleLine(true);
+                nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                ccol.addView(nm);
+                TextView cmeta = Ui.text(Data.sizeText(d.size) + " · " + d.date, 10.5f, Ui.INK3, false);
+                cmeta.setSingleLine(true);
+                cmeta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                cmeta.setPadding(0, Ui.dp(3), 0, 0);
+                ccol.addView(cmeta);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                lp.leftMargin = Ui.dp(12);
+                row.addView(ccol, lp);
                 row.addView(Ui.icon("chev", 14, Ui.INK3));
-                Ui.tap(row, v -> {
-                    act.push(new ArchivePages.DocDetail(act, d, null, null));
-                });
+                Ui.tap(row, v -> act.push(new ArchivePages.DocDetail(act, d, Data.CERTS, this::reload)));
                 files.addView(row);
             }
-            LinearLayout all = Ui.row();
-            all.setGravity(Gravity.CENTER_VERTICAL);
-            all.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(30)));
-            all.addView(Ui.text(docs.isEmpty() ? "还没有上传档案" : "查看全部档案", 12f, Ui.BRAND, true), Ui.weight(0, 1f));
-            all.addView(Ui.icon("chev", 14, Ui.BRAND));
-            Ui.tap(all, v -> {
-                act.popToTab();
-                act.showTab(0);
-            });
-            files.addView(all);
+            if (certs.isEmpty()) {
+                TextView empty = Ui.text("还没有关联证件", 12f, Ui.INK3, false);
+                empty.setPadding(0, Ui.dp(6), 0, 0);
+                files.addView(empty);
+                TextView emptySub = Ui.text("在证件详情里可以关联家庭成员", 10.5f, Ui.INK3, false);
+                emptySub.setPadding(0, Ui.dp(3), 0, 0);
+                files.addView(emptySub);
+            } else if (certs.size() > 3) {
+                LinearLayout all = Ui.row();
+                all.setGravity(Gravity.CENTER_VERTICAL);
+                all.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(30)));
+                all.addView(Ui.text("查看全部 " + certs.size() + " 份", 12f, Ui.BRAND, true), Ui.weight(0, 1f));
+                all.addView(Ui.icon("chev", 14, Ui.BRAND));
+                Ui.tap(all, v -> {
+                    act.popToTab();
+                    act.showTab(0);
+                    act.push(new ArchivePages.Certs(act));
+                });
+                files.addView(all);
+            }
             add(files, 13);
 
             TextView edit = Ui.pill("编辑资料", true);
@@ -937,6 +953,8 @@ public final class MemberPages {
                 m.phones.clear();
                 m.phones.addAll(phones);
                 Data.syncBirthday(m, oldName);
+                // 改名同步：证件关联成员里的旧名换成新名，否则改名后关联证件全丢
+                Data.renameMemberInCerts(oldName, name);
             }
             Data.log(Data.ME.name, (m == null ? "添加成员「" : "修改成员「") + name + "」");
             Store.save(act);

@@ -527,6 +527,55 @@ public final class Data {
         }
     }
 
+    /** 该成员关联的证件（Data.CERTS 里 members 含该姓名，只算证件不算合同），按 date 倒序。 */
+    public static List<Doc> certDocsOf(String name) {
+        List<Doc> out = new ArrayList<>();
+        if (name == null || name.isEmpty()) {
+            return out;
+        }
+        for (Doc d : CERTS) {
+            if (d.members != null && d.members.contains(name)) {
+                out.add(d);
+            }
+        }
+        out.sort((a, b) -> {
+            String da = a.date == null ? "" : a.date;
+            String db = b.date == null ? "" : b.date;
+            return db.compareTo(da);
+        });
+        return out;
+    }
+
+    /** 成员改名时同步证件关联成员里的旧名 → 新名（否则改名后关联证件全丢）。 */
+    public static void renameMemberInCerts(String oldName, String newName) {
+        if (oldName == null || newName == null || oldName.isEmpty() || oldName.equals(newName)) {
+            return;
+        }
+        for (Doc d : CERTS) {
+            if (d.members == null) {
+                continue;
+            }
+            // 旧名替换成新名
+            for (int i = 0; i < d.members.size(); i++) {
+                if (oldName.equals(d.members.get(i))) {
+                    d.members.set(i, newName);
+                }
+            }
+            // 去重：新名在同一个 members 数组里只保留一次（如已有「李四姐」又要把「李四」改成「李四姐」）
+            java.util.Iterator<String> it = d.members.iterator();
+            boolean seen = false;
+            while (it.hasNext()) {
+                if (newName.equals(it.next())) {
+                    if (seen) {
+                        it.remove();
+                    } else {
+                        seen = true;
+                    }
+                }
+            }
+        }
+    }
+
     public static final class Update {
         public String who;
         public String what;
