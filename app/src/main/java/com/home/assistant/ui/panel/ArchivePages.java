@@ -183,11 +183,12 @@ public final class ArchivePages {
                         () -> act.push(new SettingPages.Backup(act))), 14);
             }
 
-            // 房产信息卡直接放在档案页首屏（原 PropertyHome 二级页取消）；下面三张入口卡进合同/证件/备忘
+            // 房产信息卡直接放在档案页首屏（原 PropertyHome 二级页取消）；下面四张入口卡进合同/证件/福利/备忘
             add(houseCard(), 12);
-            add(entryCard("folder", Ui.TINT_SAND, "合同文件", contractsSub(), v -> act.push(new Contracts(act))), 16, Ui.dp(96));
-            add(entryCard("shield", Ui.TINT_SAND, "证件资料", certsSub(), v -> act.push(new Certs(act))), 12, Ui.dp(96));
-            add(entryCard("pin", Ui.TINT_CLAY, "家庭备忘", memoSubText(), v -> act.push(new NotePages.Notes(act))), 12, Ui.dp(96));
+            add(entryCard("folder", Ui.TINT_SAND, "合同文件", contractsSub(), v -> act.push(new Contracts(act))), 16, Ui.dp(92));
+            add(entryCard("shield", Ui.TINT_SAND, "证件资料", certsSub(), v -> act.push(new Certs(act))), 12, Ui.dp(92));
+            add(entryCard("wallet", Ui.TINT_CLAY, "公司福利", welfareSub(), v -> act.push(new WelfarePages.WelfareList(act))), 12, Ui.dp(92));
+            add(entryCard("pin", Ui.TINT_CLAY, "家庭备忘", memoSubText(), v -> act.push(new NotePages.Notes(act))), 12, Ui.dp(92));
 
             String saveErr = Store.saveError();
             if (!saveErr.isEmpty()) {
@@ -294,6 +295,11 @@ public final class ArchivePages {
         /** 备忘卡副行：只有 N 条（置顶已删）；0 条给引导文案。 */
         private String memoSubText() {
             return Data.NOTES.isEmpty() ? "还没有备忘，点这里写一条" : Data.NOTES.size() + " 条";
+        }
+
+        /** 公司福利卡副行：0 张给引导文案，N 张给数量。 */
+        private String welfareSub() {
+            return Data.WELFARE.isEmpty() ? "福利卡号和密码，点一下复制" : Data.WELFARE.size() + " 张卡 · 点开使用";
         }
 
         // 一行警示：保存没成功、数据读不出来时用；action 为空则只显示文字

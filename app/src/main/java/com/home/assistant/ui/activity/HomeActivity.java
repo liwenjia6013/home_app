@@ -1,6 +1,7 @@
 package com.home.assistant.ui.activity;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -79,7 +80,9 @@ public class HomeActivity extends Activity {
         root.addView(navBar, nlp);
 
         setContentView(root);
-        showTab(0);
+        // 小组件点击带 tab extra 进来，落在对应 Tab（默认档案 0，小组件传 1=提醒）
+        int startTab = getIntent().getIntExtra("tab", 0);
+        showTab(startTab >= 0 && startTab < 4 ? startTab : 0);
         notifyAllowed = Notify.allowed(this);
         // 启动时也要重排：闹钟只在内存里排着，进程被杀后就会丢，下次进来补上最近一条。
         Notify.reschedule(this);
@@ -332,6 +335,16 @@ public class HomeActivity extends Activity {
                     .withEndAction(() -> {
                         navBar.setVisibility(View.GONE);
                     }).start();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        int t = intent.getIntExtra("tab", -1);
+        if (t >= 0 && t < 4) {
+            showTab(t);
         }
     }
 

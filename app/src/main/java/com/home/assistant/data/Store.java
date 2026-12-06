@@ -88,6 +88,8 @@ public final class Store {
         lastSaved = root.optString("savedAtText");
         saveError = "";
         autoBackup(context);
+        // 数据变更后立即刷一次桌面小组件（新增/修改/删除提醒、生日立即可见，不必等次日）
+        com.home.assistant.widget.ReminderWidgetProvider.broadcastRefresh(context);
         return true;
     }
 
@@ -212,6 +214,7 @@ public final class Store {
             root.put("reminders", reminders());
             root.put("bills", bills());
             root.put("me", me());
+            root.put("welfare", welfare());
         } catch (Exception e) {
             Log.w(TAG, "toJson failed", e);
         }
@@ -257,6 +260,7 @@ public final class Store {
         readReminders(root.optJSONArray("reminders"));
         readBills(root.optJSONArray("bills"));
         readMe(root.optJSONObject("me"));
+        readWelfare(root.optJSONArray("welfare"));
     }
 
     public static void merge(JSONObject root) throws Exception {
@@ -285,6 +289,7 @@ public final class Store {
         mergeMembers(root.optJSONArray("members"));
         mergeReminders(root.optJSONArray("reminders"));
         mergeBills(root.optJSONArray("bills"));
+        mergeWelfare(root.optJSONArray("welfare"));
     }
 
     private static String pick(JSONObject o, String key, String fallback) {
@@ -832,6 +837,68 @@ public final class Store {
         }
         String name = o.optString("name", "").trim();
         Data.ME.name = name.isEmpty() ? "我" : name;
+    }
+
+    /** 福利卡列表 → JSONArray。 */
+    private static JSONArray welfare() throws Exception {
+        JSONArray out = new JSONArray();
+        for (Data.WelfareCard w : Data.WELFARE) {
+            out.put(new JSONObject()
+                    .put("name", w.name)
+                    .put("link", w.link == null ? "" : w.link)
+                    .put("cardNo", w.cardNo == null ? "" : w.cardNo)
+                    .put("password", w.password == null ? "" : w.password));
+        }
+        return out;
+    }
+
+    /** 读福利卡（覆盖语义，load/恢复用）。 */
+    private static void readWelfare(JSONArray array) {
+        Data.WELFARE.clear();
+        for (int i = 0; array != null && i < array.length(); i++) {
+            JSONObject o = array.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            String name = o.optString("name", "").trim();
+            if (name.isEmpty()) {
+                continue;
+            }
+            Data.WELFARE.add(new Data.WelfareCard(name,
+                    o.optString("link", "").trim(),
+                    o.optString("cardNo", "").trim(),
+                    o.optString("password", "")));
+        }
+    }
+
+    /** 合并导入福利卡：按 name，同名以后导入的为准；本机独有的保留。 */
+    private static void mergeWelfare(JSONArray array) {
+        for (int i = 0; array != null && i < array.length(); i++) {
+            JSONObject o = array.optJSONObject(i);
+            if (o == null) {
+                continue;
+            }
+            String name = o.optString("name", "").trim();
+            if (name.isEmpty()) {
+                continue;
+            }
+            Data.WelfareCard w = new Data.WelfareCard(name,
+                    o.optString("link", "").trim(),
+                    o.optString("cardNo", "").trim(),
+                    o.optString("password", ""));
+            int idx = -1;
+            for (int k = 0; k < Data.WELFARE.size(); k++) {
+                if (Data.WELFARE.get(k).name.equals(name)) {
+                    idx = k;
+                    break;
+                }
+            }
+            if (idx < 0) {
+                Data.WELFARE.add(w);
+            } else {
+                Data.WELFARE.set(idx, w);
+            }
+        }
     }
 
     // 读备份统一走 has + opt*：字段缺失就沿用本机值（合并语义），老备份不会因为少一个键就整次导入失败

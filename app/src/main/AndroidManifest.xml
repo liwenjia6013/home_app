@@ -26,6 +26,7 @@
         <activity
             android:name=".ui.activity.HomeActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:screenOrientation="portrait"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -38,6 +39,52 @@
         <receiver
             android:name=".data.NotifyReceiver"
             android:exported="false" />
+
+        <!-- 桌面小组件：三种规格，各一个 provider，共用同一渲染类 -->
+        <receiver
+            android:name=".widget.ReminderWidgetProvider"
+            android:exported="false"
+            android:label="家庭小管家 · 今日">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_2x2_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.ReminderWidgetProvider2x4"
+            android:exported="false"
+            android:label="家庭小管家 · 今日 + 7 天">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_2x4_info" />
+        </receiver>
+        <receiver
+            android:name=".widget.ReminderWidgetProvider4x4"
+            android:exported="false"
+            android:label="家庭小管家 · 大号">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_4x4_info" />
+        </receiver>
+
+        <!-- 每日 00:05 刷新小组件；日期/时间/时区变化兜底 -->
+        <receiver
+            android:name=".widget.WidgetTickReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
         <!-- 给系统预览/分享/水印导出提供 content:// URI（项目无 AndroidX，自写最小 provider） -->
         <provider

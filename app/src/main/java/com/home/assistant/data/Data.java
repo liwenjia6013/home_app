@@ -527,6 +527,20 @@ public final class Data {
         }
     }
 
+    public static final class WelfareCard {
+        public String name;
+        public String link;
+        public String cardNo;
+        public String password;
+
+        public WelfareCard(String name, String link, String cardNo, String password) {
+            this.name = name;
+            this.link = link;
+            this.cardNo = cardNo;
+            this.password = password;
+        }
+    }
+
     /** 该成员关联的证件（Data.CERTS 里 members 含该姓名，只算证件不算合同），按 date 倒序。 */
     public static List<Doc> certDocsOf(String name) {
         List<Doc> out = new ArrayList<>();
@@ -597,6 +611,7 @@ public final class Data {
     public static final List<Doc> CONTRACTS = new ArrayList<>();
     public static final List<Doc> CERTS = new ArrayList<>();
     public static final List<Update> UPDATES = new ArrayList<>();
+    public static final List<WelfareCard> WELFARE = new ArrayList<>();
 
     public static final Property PROPERTY = new Property();
     public static final org.json.JSONObject SETTINGS = new org.json.JSONObject();
@@ -822,6 +837,7 @@ public final class Data {
         CERTS.clear();
         CONTRACTS.clear();
         UPDATES.clear();
+        WELFARE.clear();
         PROPERTY.name = "";
         PROPERTY.room = "";
         PROPERTY.area = "";

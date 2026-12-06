@@ -208,6 +208,7 @@ expect "家庭档案"
 expect "点开填写小区与户型"; expect "家庭住址"; expect "还没填写，点开补充"
 expect "合同文件"; expect "还没有合同，点这里上传"
 expect "证件资料"; expect "还没有证件，点这里上传"
+expect "公司福利"; expect "福利卡号和密码，点一下复制"
 expect "家庭备忘"; expect "还没有备忘，点这里写一条"
 # 页头标题已定为「提醒」；本轮起账单/空态卡/家人生日卡都删，日历下方是「当日提醒」「未来提醒」
 tap_text "提醒"; expect "回到今天"; expect "今天"; expect "未来提醒"; expect "＋ 新增提醒"
@@ -258,6 +259,8 @@ mark_dirty
 expect "合同文件"
 tap_text "返回"; expect "家庭档案"
 tap_text "证件资料"; expect "还没有证件"; expect "还没有证件，点右上角上传"
+tap_text "返回"; expect "家庭档案"
+tap_text "公司福利"; expect "还没有福利卡"; expect "点右上「新增」录入公司发的福利卡"; expect "＋ 新增"
 tap_text "返回"; expect "家庭档案"
 
 echo "== 富文本工具栏"
