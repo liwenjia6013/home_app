@@ -46,6 +46,8 @@ public final class Data {
         public String birthLunar = "";
         /** "1" = 闰月出生；其它 = 平月。只影响展示，折算一律按平月。 */
         public String birthLeap = "";
+        /** 生日提前提醒天数：-1 不提醒 / 1 / 3 / 7；老数据无此字段时读入端按全局 ahead 迁移。 */
+        public int birthAheadIdx = -1;
 
         public String note = "";
         public final List<String> phones = new ArrayList<>();
@@ -210,7 +212,14 @@ public final class Data {
         public String tail = "";
         /** 关联成员名（空 = 未关联）；只加不改，老数据读不到就是空。 */
         public String member = "";
+        /** 重复规则下标：0 不重复 / 1 每天 / 2 每周 / 3 自定义（配合 repeatN / repeatUnit）。 */
         public int repeatIndex;
+        /** 自定义重复间隔（repeatIndex==3 时生效）：每 repeatN 个 repeatUnit。 */
+        public int repeatN = 1;
+        /** 重复单位：0 天 / 1 周 / 2 月 / 3 年。 */
+        public int repeatUnit = 3;
+        /** 提前提醒天数：-1 不提醒 / 1 / 3 / 7（列表与日历打点提前展示；通知仍按实际日期）。 */
+        public int aheadIdx = -1;
 
         public Reminder(String title, String note, String when, String repeat, int repeatIndex) {
             this.title = title;
@@ -219,6 +228,246 @@ public final class Data {
             this.repeat = repeat;
             this.repeatIndex = repeatIndex;
         }
+    }
+
+    /** 重复规则下标：0 不重复 / 1 每天 / 2 每周 / 3 自定义。 */
+    public static final int REPEAT_ONCE = 0;
+    public static final int REPEAT_DAILY = 1;
+    public static final int REPEAT_WEEKLY = 2;
+    public static final int REPEAT_CUSTOM = 3;
+    /** 重复单位：0 天 / 1 周 / 2 月 / 3 年。 */
+    public static final int UNIT_DAY = 0;
+    public static final int UNIT_WEEK = 1;
+    public static final int UNIT_MONTH = 2;
+    public static final int UNIT_YEAR = 3;
+
+    public static String unitName(int unit) {
+        switch (unit) {
+            case UNIT_DAY: return "天";
+            case UNIT_WEEK: return "周";
+            case UNIT_MONTH: return "月";
+            default: return "年";
+        }
+    }
+
+    /** 重复规则的人话文案（列表副行 / 通知正文用），与展开逻辑共用一个口径。 */
+    public static String repeatText(Reminder r) {
+        if (r == null) {
+            return "不重复";
+        }
+        switch (r.repeatIndex) {
+            case REPEAT_DAILY: return "每天";
+            case REPEAT_WEEKLY: return "每周";
+            case REPEAT_CUSTOM: return "每 " + r.repeatN + " " + unitName(r.repeatUnit);
+            default: return "不重复";
+        }
+    }
+
+    /** 提前提醒天数 → 文案：-1 不提醒 / 1·3·7 提前 N 天。 */
+    public static String aheadText(int days) {
+        return days <= 0 ? "不提醒" : "提前 " + days + " 天";
+    }
+
+    /** 提前提醒 4 档的展示文案与对应天数（-1 不提醒 / 1 / 3 / 7）。 */
+    public static final String[] AHEAD_LABELS = {"不提醒", "提前 1 天", "提前 3 天", "提前 7 天"};
+    public static final int[] AHEAD_DAYS = {-1, 1, 3, 7};
+
+    /** 提前提醒天数 → 分段下标。 */
+    public static int aheadIndex(int days) {
+        for (int i = 0; i < AHEAD_DAYS.length; i++) {
+            if (AHEAD_DAYS[i] == days) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    /** 锚点 [年,月,日]：提醒的起始日期（date 形如 2026年12月8日）；无年份时年 = 0。 */
+    public static int[] anchorOf(Reminder r) {
+        if (r == null) {
+            return null;
+        }
+        java.util.regex.Matcher mt = java.util.regex.Pattern
+                .compile("(?:(\\d{4})年)?(\\d{1,2})月(\\d{1,2})日")
+                .matcher(r.date == null ? "" : r.date);
+        if (!mt.find()) {
+            return null;
+        }
+        int y = mt.group(1) == null ? 0 : Integer.parseInt(mt.group(1));
+        int m = Integer.parseInt(mt.group(2));
+        int d = Integer.parseInt(mt.group(3));
+        if (m < 1 || m > 12 || d < 1 || d > 31) {
+            return null;
+        }
+        // 兜底：非法锚点日（如手改 json 的 4月31日）钳到当月最后一天，避免 LocalDate.of 抛 DateTimeException
+        // （旧排期就是 clamp 语义：2月29→2/28、4月31→4/30）。无年份时用平年 2000 求当月天数，只为防崩。
+        d = Math.min(d, java.time.YearMonth.of(y > 0 ? y : 2000, m).lengthOfMonth());
+        return new int[]{y, m, d};
+    }
+
+    /**
+     * 这条提醒在公历 (y,m,d) 这一天是否命中（重复规则展开，不含提前提醒）。
+     * 天/周类 = 锚点 + k×间隔天；月 = 每月同一日（月末钳制）、k×N 步进；年 = 每年同一月日（月末钳制）。
+     * 打点与通知排期共用这一套，不要别处再写一份。
+     */
+    public static boolean firesOn(Reminder r, int y, int m, int d) {
+        if (r == null) {
+            return false;
+        }
+        int[] a = anchorOf(r);
+        if (a == null) {
+            return false;
+        }
+        int ay = a[0], am = a[1], ad = a[2];
+        int idx = r.repeatIndex;
+        if (idx == REPEAT_ONCE) {
+            return am == m && ad == d && (ay == 0 || ay == y);
+        }
+        // 每天 / 每周 / 自定义 N 天·N 周：锚点 + k×间隔天
+        int step = 0;
+        if (idx == REPEAT_DAILY) {
+            step = 1;
+        } else if (idx == REPEAT_WEEKLY) {
+            step = 7;
+        } else if (idx == REPEAT_CUSTOM && r.repeatUnit == UNIT_DAY) {
+            step = Math.max(1, r.repeatN);
+        } else if (idx == REPEAT_CUSTOM && r.repeatUnit == UNIT_WEEK) {
+            step = Math.max(1, r.repeatN) * 7;
+        }
+        if (step > 0) {
+            int ayy = ay == 0 ? y : ay;
+            java.time.LocalDate anchor = java.time.LocalDate.of(ayy, am, ad);
+            java.time.LocalDate day = java.time.LocalDate.of(y, m, d);
+            long diff = java.time.temporal.ChronoUnit.DAYS.between(anchor, day);
+            return diff >= 0 && diff % step == 0;
+        }
+        if (idx == REPEAT_CUSTOM && r.repeatUnit == UNIT_MONTH) {
+            int n = Math.max(1, r.repeatN);
+            int ayy = ay == 0 ? y : ay;
+            int dm = y * 12 + (m - 1);
+            int amm = ayy * 12 + (am - 1);
+            int diff = dm - amm;
+            return diff >= 0 && diff % n == 0 && d == clampDay(y, m, ad);
+        }
+        if (idx == REPEAT_CUSTOM && r.repeatUnit == UNIT_YEAR) {
+            int n = Math.max(1, r.repeatN);
+            int ayy = ay == 0 ? y : ay;
+            int diff = y - ayy;
+            return diff >= 0 && diff % n == 0 && m == am && d == clampDay(y, m, ad);
+        }
+        return false;
+    }
+
+    /**
+     * 下一次触发时刻（毫秒），0 = 不再触发。与 {@link #firesOn} 共用同一套重复展开规则；
+     * 时刻取提醒的 time（无则 09:00）。通知排期从这里拿，别处不要另写一份。
+     */
+    public static long nextOccurrence(Reminder r, long now) {
+        if (r == null) {
+            return 0;
+        }
+        int[] a = anchorOf(r);
+        if (a == null) {
+            return 0;
+        }
+        int ay = a[0], am = a[1], ad = a[2];
+        int hh = 9, mm = 0;
+        java.util.regex.Matcher cm = java.util.regex.Pattern.compile("(\\d{1,2}):(\\d{2})")
+                .matcher((r.time == null ? "" : r.time) + " " + (r.when == null ? "" : r.when));
+        if (cm.find()) {
+            hh = Integer.parseInt(cm.group(1));
+            mm = Integer.parseInt(cm.group(2));
+        }
+        java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+        java.time.LocalDateTime nowL = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDateTime();
+        java.time.LocalTime time = java.time.LocalTime.of(hh, mm);
+        java.time.LocalDate anchor = java.time.LocalDate.of(ay == 0 ? nowL.getYear() : ay, am, ad);
+
+        int idx = r.repeatIndex;
+        if (idx == REPEAT_ONCE) {
+            java.time.LocalDateTime at = java.time.LocalDateTime.of(anchor, time);
+            return at.isAfter(nowL) ? at.atZone(zone).toInstant().toEpochMilli() : 0;
+        }
+        int step = 0;
+        if (idx == REPEAT_DAILY) {
+            step = 1;
+        } else if (idx == REPEAT_WEEKLY) {
+            step = 7;
+        } else if (idx == REPEAT_CUSTOM && r.repeatUnit == UNIT_DAY) {
+            step = Math.max(1, r.repeatN);
+        } else if (idx == REPEAT_CUSTOM && r.repeatUnit == UNIT_WEEK) {
+            step = Math.max(1, r.repeatN) * 7;
+        }
+        if (step > 0) {
+            long since = java.time.temporal.ChronoUnit.DAYS.between(anchor, nowL.toLocalDate());
+            long start = Math.max(0, since / step - 1);
+            for (long i = start; ; i++) {
+                java.time.LocalDate cand = anchor.plusDays(i * step);
+                if (java.time.LocalDateTime.of(cand, time).isAfter(nowL)) {
+                    return java.time.LocalDateTime.of(cand, time).atZone(zone).toInstant().toEpochMilli();
+                }
+                if (i - start > step + 2) {
+                    return 0;
+                }
+            }
+        }
+        if (idx == REPEAT_CUSTOM && r.repeatUnit == UNIT_MONTH) {
+            int n = Math.max(1, r.repeatN);
+            java.time.YearMonth anchorYm = java.time.YearMonth.from(anchor);
+            java.time.YearMonth nowYm = java.time.YearMonth.from(nowL);
+            long diff = java.time.temporal.ChronoUnit.MONTHS.between(anchorYm, nowYm);
+            long start = Math.max(0, diff / n - 1);
+            for (long i = start; ; i++) {
+                java.time.YearMonth ym = anchorYm.plusMonths(i * n);
+                java.time.LocalDate cand = ym.atDay(Math.min(ad, ym.lengthOfMonth()));
+                if (java.time.LocalDateTime.of(cand, time).isAfter(nowL)) {
+                    return java.time.LocalDateTime.of(cand, time).atZone(zone).toInstant().toEpochMilli();
+                }
+                if (i - start > n + 2) {
+                    return 0;
+                }
+            }
+        }
+        if (idx == REPEAT_CUSTOM && r.repeatUnit == UNIT_YEAR) {
+            int n = Math.max(1, r.repeatN);
+            int by = anchor.getYear();
+            int nowY = nowL.getYear();
+            long diff = nowY - by;
+            long start = Math.max(0, diff / n - 1);
+            for (long i = start; ; i++) {
+                int candYear = by + (int) (i * n);
+                int cd = Math.min(ad, java.time.YearMonth.of(candYear, am).lengthOfMonth());
+                java.time.LocalDate cand = java.time.LocalDate.of(candYear, am, cd);
+                if (java.time.LocalDateTime.of(cand, time).isAfter(nowL)) {
+                    return java.time.LocalDateTime.of(cand, time).atZone(zone).toInstant().toEpochMilli();
+                }
+                if (i - start > n + 2) {
+                    return 0;
+                }
+            }
+        }
+        return 0;
+    }
+
+    /** 从 from（含）起，这条提醒下一次命中的公历日；不再触发返回 null。 */
+    public static java.time.LocalDate nextFireDate(Reminder r, java.time.LocalDate from) {
+        long fromMs = from.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() - 1L;
+        long t = nextOccurrence(r, fromMs);
+        if (t <= 0) {
+            return null;
+        }
+        return java.time.Instant.ofEpochMilli(t).atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+    }
+
+    /** 即将到来的周岁：下一次生日年份 − 出生年（29 岁的人显示「30 岁生日」）。无生日/非法返回 -1。 */
+    public static int nextAge(Member m) {
+        int[] nb = nextBirthdayOf(m);
+        if (nb == null || m == null || m.birth == null || !m.birth.matches("\\d{4}-\\d{2}-\\d{2}")) {
+            return -1;
+        }
+        int by = Integer.parseInt(m.birth.substring(0, 4));
+        int age = nb[0] - by;
+        return age < 0 ? -1 : age;
     }
 
     public static final class Property {
@@ -366,7 +615,11 @@ public final class Data {
         found.date = next;
         found.time = "09:00";
         found.repeat = "每年";
-        found.repeatIndex = 1;
+        // 生日提醒 = 每年一次，用新重复模型表达成「自定义 · 每 1 年」；
+        // repeatIndex 的语义本轮已改（1 = 每天），不改成 3 会被当成每天响。
+        found.repeatIndex = REPEAT_CUSTOM;
+        found.repeatN = 1;
+        found.repeatUnit = UNIT_YEAR;
     }
 
     /**

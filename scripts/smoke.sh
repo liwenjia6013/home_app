@@ -233,9 +233,10 @@ expect "从云端恢复"; expect "备份内容"
 tap_text "返回"; expect "最近更新"
 tap_text "档案"
 tap_text "提醒"
-# 铃铛 → 提醒设置（唯一入口）
-tap_text "提醒设置"; expect "提前提醒"; expect "提醒方式"; expect "按账单单独设置"
-tap_text "返回"; expect "回到今天"
+# 未来提醒切换：未来 7 天 / 全部（右上角铃铛「提醒设置」本轮已删除，改为卡内分段）
+expect "未来 7 天"; expect "全部"
+tap_text "全部"; expect "今天之后没有提醒"
+tap_text "未来 7 天"; expect "接下来 7 天没有提醒"
 tap_text "档案"
 # 房产卡点整卡进 PropertyInfo 编辑页（无「房产信息」二级页）；合同/证件页各自进出
 tap_text "点开填写小区与户型"; expect "小区名称"; expect "房号"; expect "户型"; expect "家庭住址"; expect "保存"
@@ -273,7 +274,7 @@ else
 fi
 tap_text "提醒"
 # 生日归进「当日提醒」：今天那格打点 + 当日卡出现生日行
-expect "回到今天"; expect "今天"; expect "未来提醒"; expect "生日"
+expect "回到今天"; expect "今天"; expect "未来提醒"; expect "生日"; expect "岁生日"
 # 生日取的是今天，所以今天那格必须打点（日历打点 = 账单 + 自定义提醒 + 生日自动项）
 Y="$("$ADB" shell date +%Y | tr -d '\r')"
 MM="$("$ADB" shell date +%m | tr -d '\r')"
@@ -295,11 +296,13 @@ tap_text "回到今天"; expect "$YM"
 tap_text "提醒"
 echo "== 新增提醒编辑页（C/D 屏）"
 tap_text "＋ 新增提醒"
-expect "关联成员"; expect "提前提醒（只读）"; expect "保存提醒"
+expect "重复规则"; expect "提前提醒"; expect "保存提醒"
+expect "不重复"; expect "每天"; expect "每周"; expect "自定义"
+expect "不提醒"; expect "提前 1 天"; expect "提前 3 天"; expect "提前 7 天"
 # D 屏：空标题点吸底 CTA → 红框 + 红字 + toast，不离开页面、不崩溃
 tap_text "保存提醒"; sleep 1
 expect "提醒事项不能为空"
-expect "关联成员"
+expect "保存提醒"
 tap_class "EditText"; fill_text "SmokeReminder"
 sleep 1   # 键盘动画期间 dump 偶尔抓不到吸底 CTA，等一下再点（曾偶发 FAIL）
 tap_text "保存提醒"

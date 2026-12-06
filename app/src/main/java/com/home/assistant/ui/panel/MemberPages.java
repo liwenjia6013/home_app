@@ -506,6 +506,8 @@ public final class MemberPages {
         private EditText idInput;
         private Segment roleSegment;
         private LinearLayout phoneBox;
+        private TextView birthAheadValue;
+        private int aheadIdx;
         private final List<EditText> phoneInputs = new ArrayList<>();
 
         public MemberEdit(HomeActivity a, Data.Member m) {
@@ -557,6 +559,21 @@ public final class MemberPages {
             birthRow.addView(Ui.icon("chev", 14, Ui.INK3));
             Ui.tap(birthRow, v -> openBirthSheet());
             card.addView(birthRow);
+            card.addView(Ui.divider());
+            aheadIdx = m == null ? -1 : m.birthAheadIdx;
+            LinearLayout aheadRow = Ui.row();
+            aheadRow.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            aheadRow.setContentDescription("生日提前提醒");
+            aheadRow.addView(Ui.text("生日提前提醒", 12.5f, Ui.INK2, false),
+                    new LinearLayout.LayoutParams(Ui.dp(86), ViewGroup.LayoutParams.WRAP_CONTENT));
+            birthAheadValue = Ui.text(Data.aheadText(aheadIdx), 13.5f, Ui.INK, true);
+            birthAheadValue.setSingleLine(true);
+            birthAheadValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            birthAheadValue.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            aheadRow.addView(birthAheadValue, Ui.weight(0, 1f));
+            aheadRow.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(aheadRow, v -> pickBirthAhead());
+            card.addView(aheadRow);
             card.addView(Ui.divider());
             idInput = new EditText(Ui.ctx());
             card.addView(Ui.fieldRow("身份证号", m == null ? "" : m.id, "18 位身份证号", idInput));
@@ -869,6 +886,14 @@ public final class MemberPages {
             return 0;
         }
 
+        /** 生日提前提醒 4 档：不提醒 / 提前 1 天 / 提前 3 天 / 提前 7 天。 */
+        private void pickBirthAhead() {
+            Overlay.sheet(act, "生日提前提醒", Data.AHEAD_LABELS, null, index -> {
+                aheadIdx = Data.AHEAD_DAYS[index];
+                birthAheadValue.setText(Data.aheadText(aheadIdx));
+            });
+        }
+
         private void save() {
             String name = nameInput.getText().toString().trim();
             if (name.isEmpty()) {
@@ -897,6 +922,7 @@ public final class MemberPages {
                         idInput.getText().toString().trim());
                 nm.phones.addAll(phones);
                 pick.applyTo(nm);
+                nm.birthAheadIdx = aheadIdx;
                 Data.MEMBERS.add(nm);
                 Data.syncBirthday(nm, "");
             } else {
@@ -905,6 +931,7 @@ public final class MemberPages {
                 m.role = roles[roleSegment.selected()];
                 m.birth = birth;
                 pick.applyTo(m);
+                m.birthAheadIdx = aheadIdx;
                 m.id = idInput.getText().toString().trim();
                 m.phones.clear();
                 m.phones.addAll(phones);

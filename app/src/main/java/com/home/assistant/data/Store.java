@@ -751,6 +751,7 @@ public final class Store {
                     .put("birthCal", m.birthCal == null ? "" : m.birthCal)
                     .put("birthLunar", m.birthLunar == null ? "" : m.birthLunar)
                     .put("birthLeap", m.birthLeap == null ? "" : m.birthLeap)
+                    .put("birthAheadIdx", m.birthAheadIdx)
                     .put("id", m.id)
                     .put("note", m.note)
                     .put("phones", new JSONArray(m.phones)));
@@ -768,6 +769,9 @@ public final class Store {
                     .put("when", r.when)
                     .put("repeat", r.repeat)
                     .put("repeatIndex", r.repeatIndex)
+                    .put("repeatN", r.repeatN)
+                    .put("repeatUnit", r.repeatUnit)
+                    .put("aheadIdx", r.aheadIdx)
                     .put("date", r.date == null ? "" : r.date)
                     .put("time", r.time == null ? "" : r.time)
                     .put("tail", r.tail == null ? "" : r.tail)
@@ -967,6 +971,16 @@ public final class Store {
             m.birthCal = str(o, "birthCal", base == null ? "" : base.birthCal);
             m.birthLunar = str(o, "birthLunar", base == null ? "" : base.birthLunar);
             m.birthLeap = str(o, "birthLeap", base == null ? "" : base.birthLeap);
+            if (has(o, "birthAheadIdx")) {
+                m.birthAheadIdx = integer(o, "birthAheadIdx", -1);
+            } else if (base != null) {
+                m.birthAheadIdx = base.birthAheadIdx;
+            } else {
+                // 老成员无 birthAheadIdx：沿用旧全局 ahead（下标 0/1/2/3 → 0/1/3/7 天，「当天」0 天按不提醒 -1）
+                int idx = Data.num("ahead", 2);
+                int days = idx == 1 ? 1 : (idx == 2 ? 3 : (idx == 3 ? 7 : 0));
+                m.birthAheadIdx = days == 0 ? -1 : days;
+            }
             JSONArray phones = o.optJSONArray("phones");
             if (phones != null) {
                 for (int k = 0; k < phones.length(); k++) {
@@ -1016,11 +1030,35 @@ public final class Store {
                     break;
                 }
             }
+            // 重复规则：新格式有 repeatN/repeatUnit；老格式只有 repeatIndex（0 不重复 / 1 每年 / 2 每月 / 3 自定义每 1 年）。
+            int repeatIndex, repeatN, repeatUnit;
+            if (has(o, "repeatN") || has(o, "repeatUnit")) {
+                repeatIndex = integer(o, "repeatIndex", base == null ? 0 : base.repeatIndex);
+                repeatN = integer(o, "repeatN", base == null ? 1 : base.repeatN);
+                repeatUnit = integer(o, "repeatUnit", base == null ? 3 : base.repeatUnit);
+            } else if (base != null) {
+                // 旧备份没带新字段、本机已有：沿用本机（本机独有保留，别拿旧备份的老 repeatIndex 覆盖新格式）
+                repeatIndex = base.repeatIndex;
+                repeatN = base.repeatN;
+                repeatUnit = base.repeatUnit;
+            } else {
+                int old = integer(o, "repeatIndex", 0);
+                switch (old) {
+                    case 1: repeatIndex = Data.REPEAT_CUSTOM; repeatN = 1; repeatUnit = Data.UNIT_YEAR; break;   // 每年
+                    case 2: repeatIndex = Data.REPEAT_CUSTOM; repeatN = 1; repeatUnit = Data.UNIT_MONTH; break;  // 每月
+                    case 3: repeatIndex = Data.REPEAT_CUSTOM; repeatN = 1; repeatUnit = Data.UNIT_YEAR; break;   // 自定义每 1 年
+                    default: repeatIndex = Data.REPEAT_ONCE; repeatN = 1; repeatUnit = Data.UNIT_YEAR; break;    // 不重复
+                }
+            }
             Data.Reminder r = new Data.Reminder(title,
                     str(o, "note", base == null ? "" : base.note),
                     str(o, "when", base == null ? "" : base.when),
                     str(o, "repeat", base == null ? "不重复" : base.repeat),
-                    integer(o, "repeatIndex", base == null ? 0 : base.repeatIndex));
+                    repeatIndex);
+            r.repeatN = repeatN;
+            r.repeatUnit = repeatUnit;
+            r.aheadIdx = integer(o, "aheadIdx", base == null ? -1 : base.aheadIdx);
+            r.repeat = Data.repeatText(r);
             r.date = str(o, "date", base == null ? r.date : base.date);
             r.time = str(o, "time", base == null ? r.time : base.time);
             r.tail = str(o, "tail", base == null ? "" : base.tail);

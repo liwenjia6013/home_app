@@ -18,10 +18,6 @@ import android.provider.Settings;
 
 import com.home.assistant.R;
 
-import java.util.Calendar;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 /**
  * 提醒的本地通知：渠道、权限、排期、发送全在这里，别处不要再碰 AlarmManager。
  *
@@ -43,9 +39,6 @@ public final class Notify {
     /** 每条提醒最后一次已投递的触发时刻，防同一次触发被投递两遍（键 = 前缀 + 提醒 id，同名不同条各记各的）。 */
     private static final String KEY_DONE = "done:";
     /** 通知 id = 基数 + 提醒 id：每条提醒一个稳定 id，同一时刻多条各自一条通知，不会互相覆盖。 */
-
-    private static final Pattern DATE = Pattern.compile("(\\d{4})[-年/](\\d{1,2})[-月/](\\d{1,2})");
-    private static final Pattern CLOCK = Pattern.compile("(\\d{1,2}):(\\d{2})");
 
     private Notify() {
     }
@@ -220,68 +213,11 @@ public final class Notify {
 
     /**
      * 这条提醒的下一次触发时刻（毫秒）；0 表示不再触发。
-     * repeatIndex：0 不重复 / 1 每年 / 2 每月 / 3 自定义（编辑页只读「每 1 年」，按每年展开）。
-     * 月末日期钳到当月最后一天，和 Bill.days() 同一套钳制思路（2 月 29 日的生日也会落在 2 月 28 日）。
+     * 重复展开（每天/每周/每月/每年/自定义 N 天·周·月·年）与月末钳制统一收在 {@link Data#nextOccurrence}，
+     * 与日历打点 {@link Data#firesOn} 共用同一套规则，这里只做转发，别处不要再写一份排期逻辑。
      */
     public static long nextAt(Data.Reminder r, long now) {
-        if (r == null) {
-            return 0;
-        }
-        Matcher dm = DATE.matcher(text(r.date) + " " + text(r.when));
-        if (!dm.find()) {
-            return 0;
-        }
-        int y = Integer.parseInt(dm.group(1));
-        int m = Integer.parseInt(dm.group(2));
-        int d = Integer.parseInt(dm.group(3));
-        if (m < 1 || m > 12 || d < 1 || d > 31) {
-            return 0;
-        }
-        int hh = 9;
-        int mm = 0;
-        Matcher cm = CLOCK.matcher(text(r.time) + " " + text(r.when));
-        if (cm.find()) {
-            hh = Integer.parseInt(cm.group(1));
-            mm = Integer.parseInt(cm.group(2));
-        }
-
-        Calendar ref = Calendar.getInstance();
-        ref.setTimeInMillis(now);
-        int nowYear = ref.get(Calendar.YEAR);
-        int nowMonth = ref.get(Calendar.MONTH) + 1;
-
-        int rule = Math.max(0, Math.min(3, r.repeatIndex));
-        if (rule == 1 || rule == 3) {
-            // 每年只看月日：存的是出生年也能算对，无需依赖 date 里的年份；
-            // 自定义档在编辑页固定是「每 1 年」，和每年同一套展开（与日历打点口径一致）
-            long t = at(nowYear, m, d, hh, mm);
-            return t > now ? t : at(nowYear + 1, m, d, hh, mm);
-        }
-        if (rule == 2) {
-            long t = at(nowYear, nowMonth, d, hh, mm);
-            if (t > now) {
-                return t;
-            }
-            int ny = nowMonth == 12 ? nowYear + 1 : nowYear;
-            int nm = nowMonth == 12 ? 1 : nowMonth + 1;
-            return at(ny, nm, d, hh, mm);
-        }
-        long t = at(y, m, d, hh, mm);
-        return t > now ? t : 0;
-    }
-
-    private static long at(int y, int m, int d, int hh, int mm) {
-        Calendar c = Calendar.getInstance();
-        c.clear();
-        c.set(Calendar.YEAR, y);
-        c.set(Calendar.MONTH, Math.max(0, Math.min(11, m - 1)));
-        int max = c.getActualMaximum(Calendar.DAY_OF_MONTH);
-        c.set(Calendar.DAY_OF_MONTH, Math.max(1, Math.min(d, max)));
-        c.set(Calendar.HOUR_OF_DAY, Math.max(0, Math.min(23, hh)));
-        c.set(Calendar.MINUTE, Math.max(0, Math.min(59, mm)));
-        c.set(Calendar.SECOND, 0);
-        c.set(Calendar.MILLISECOND, 0);
-        return c.getTimeInMillis();
+        return Data.nextOccurrence(r, now);
     }
 
     /* ---------------- 发送 ---------------- */
@@ -356,9 +292,5 @@ public final class Notify {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE));
         }
         nm.notify(id, b.build());
-    }
-
-    private static String text(String s) {
-        return s == null ? "" : s;
     }
 }
