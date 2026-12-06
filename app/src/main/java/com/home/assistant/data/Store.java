@@ -121,6 +121,24 @@ public final class Store {
         wiped = true;
     }
 
+    /** 清空数据（保留验证方式）：删 family.json/docs/头像、清云端配置与通知标记、清内存、写回空数据。 */
+    public static void clearAll(Context context) {
+        new File(context.getFilesDir(), FILE).delete();
+        File[] docs = new File(context.getFilesDir(), "docs").listFiles();
+        for (int i = 0; docs != null && i < docs.length; i++) {
+            docs[i].delete();
+        }
+        new File(context.getFilesDir(), "avatar.jpg").delete();
+        prefs(context).edit().clear().apply();
+        Notify.clearAsked(context);
+        Data.clearAll();
+        // 解除「进程内不再落盘」保护：否则后续编辑全部不保存
+        wiped = false;
+        save(context);
+        // 清空后立即重排：取消已排的提醒/生日闹钟，别等它到点才发现无提醒
+        Notify.reschedule(context);
+    }
+
     private static void quarantine(File f) {
         if (f == null || !f.isFile()) {
             return;
@@ -193,6 +211,7 @@ public final class Store {
             root.put("members", members());
             root.put("reminders", reminders());
             root.put("bills", bills());
+            root.put("me", me());
         } catch (Exception e) {
             Log.w(TAG, "toJson failed", e);
         }
@@ -237,6 +256,7 @@ public final class Store {
         readMembers(root.optJSONArray("members"));
         readReminders(root.optJSONArray("reminders"));
         readBills(root.optJSONArray("bills"));
+        readMe(root.optJSONObject("me"));
     }
 
     public static void merge(JSONObject root) throws Exception {
@@ -381,7 +401,12 @@ public final class Store {
             if (merge) {
                 merge(root);
             } else {
+                // 恢复（整份替换）：老备份没有 me 键时保留本机昵称，别重置成「我」
+                String keepName = Data.ME.name;
                 apply(root);
+                if (root.optJSONObject("me") == null) {
+                    Data.ME.name = keepName;
+                }
             }
             Data.fillBirthdays();
             // save() 是 boolean、失败不抛：磁盘满时必须按失败走，不能清错误态/prune 还报「已导入」
@@ -792,6 +817,21 @@ public final class Store {
                     .put("paid", b.paid));
         }
         return out;
+    }
+
+    /** 昵称落盘（family.json 顶层 me.name）。 */
+    private static JSONObject me() throws Exception {
+        return new JSONObject().put("name", Data.ME.name == null || Data.ME.name.isEmpty() ? "我" : Data.ME.name);
+    }
+
+    /** 读昵称：缺失/空按「我」。 */
+    private static void readMe(JSONObject o) {
+        if (o == null) {
+            Data.ME.name = "我";
+            return;
+        }
+        String name = o.optString("name", "").trim();
+        Data.ME.name = name.isEmpty() ? "我" : name;
     }
 
     // 读备份统一走 has + opt*：字段缺失就沿用本机值（合并语义），老备份不会因为少一个键就整次导入失败

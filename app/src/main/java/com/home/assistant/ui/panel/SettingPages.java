@@ -6,10 +6,12 @@ import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.home.assistant.R;
+import com.home.assistant.data.AppLock;
 import com.home.assistant.data.Data;
 import com.home.assistant.data.FileBox;
 import com.home.assistant.data.Notify;
@@ -72,7 +74,7 @@ public final class SettingPages {
             add(stats, 12);
 
             LinearLayout menu = Ui.card();
-            menu.addView(menuRow("lock", "账号与安全", Data.on("fingerprint", true) ? "已开启指纹锁" : "指纹锁已关闭", v -> {
+            menu.addView(menuRow("lock", "账号与安全", securitySub(), v -> {
                 act.push(new Security(act));
             }));
             menu.addView(Ui.divider());
@@ -84,45 +86,30 @@ public final class SettingPages {
                 act.push(new Updating(act));
             }));
             menu.addView(Ui.divider());
-            menu.addView(menuRow("shield", "隐私与权限", null, v -> {
-                act.push(new Privacy(act));
-            }));
-            menu.addView(Ui.divider());
-            // B5：通知被拒后必须留一个能重新开启的入口，值文案本身就是那句话
             menu.addView(menuRow("bell", "提醒通知", Notify.statusText(act), v -> {
                 if (Notify.ask(act)) {
                     Overlay.toast(act, "通知已开启，提醒会到点弹出");
                 }
             }));
-            menu.addView(Ui.divider());
-            menu.addView(menuRow("info", "关于家庭小管家", version(), v -> {
-                act.push(new About(act));
-            }));
             add(menu, 12);
 
-            TextView out = Ui.ghost("退出登录");
-            out.setTextColor(Ui.DANGER);
-            out.setGravity(Gravity.CENTER);
-            Ui.tap(out, v -> {
-                Overlay.confirm(act, "退出登录？",
-                        "退出后本机数据会清空（建议先导出备份），家庭其他成员不受影响，下次进入需重新验证指纹。",
-                        "退出登录", true, () -> {
-                            Store.wipe(act);
-                            Overlay.toast(act, "已退出登录 · 本机数据已清空");
-                            body.postDelayed(() -> {
-                                act.finishAffinity();
-                                // ponytail: 静态数据不会自己回到种子状态，结束进程保证下次是干净启动
-                                android.os.Process.killProcess(android.os.Process.myPid());
-                            }, 700L);
-                        });
-            });
-            // 与菜单卡间距 12（文档 v1.2 坐标系）：6 行菜单卡 352 + 12 + 44，退出登录底留在导航上方
-            add(out, 12, Ui.dp(44));
+            TextView version = Ui.text("家庭小管家 v" + appVersion(act), 10.5f, Ui.INK3, false);
+            version.setGravity(Gravity.CENTER);
+            add(version, 16);
 
-            TextView tip = Ui.text("数据全部存在本机；换机用「数据与备份」搬过去，退出登录会清空本机数据", 10.5f, Ui.INK3, false);
+            TextView tip = Ui.text("数据全部存在本机；换机用「数据与备份」搬过去", 10.5f, Ui.INK3, false);
             tip.setGravity(Gravity.CENTER);
             tip.setLineSpacing(Ui.dp(3), 1f);
-            add(tip, 18);
+            add(tip, 10);
+        }
+
+        /** 账号与安全副行：当前验证方式。 */
+        private String securitySub() {
+            switch (AppLock.mode(act)) {
+                case AppLock.MODE_PIN: return "6 位密码";
+                case AppLock.MODE_KEYGUARD: return "锁屏验证";
+                default: return "未开启验证";
+            }
         }
 
         /** 「数据与备份」副行三态：有备份 / 有位置没备份 / 没位置。 */
@@ -220,8 +207,70 @@ public final class SettingPages {
 
             add(Ui.section("账号资料", null), 12);
             LinearLayout card = Ui.card();
-            card.addView(Ui.kvRow("昵称", Data.ME.name));
+            LinearLayout nickRow = Ui.row();
+            nickRow.setPadding(0, Ui.dp(9), 0, Ui.dp(9));
+            nickRow.addView(Ui.text("昵称", 12.5f, Ui.INK3, false));
+            nickRow.addView(Ui.spacer());
+            TextView nickValue = Ui.text(Data.ME.name, 13f, Ui.INK, false);
+            nickValue.setGravity(Gravity.END);
+            nickRow.addView(nickValue);
+            LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(Ui.dp(15), Ui.dp(15));
+            chevLp.leftMargin = Ui.dp(6);
+            nickRow.addView(Ui.icon("chev", 15, Ui.INK3), chevLp);
+            Ui.tap(nickRow, v -> act.push(new EditNickname(act, this::reload)));
+            card.addView(nickRow);
             add(card);
+        }
+    }
+
+    /** 修改昵称页：12 字上限、禁空白、禁与成员同名。 */
+    public static class EditNickname extends Page {
+        private final Runnable after;
+        private EditText input;
+
+        public EditNickname(HomeActivity a, Runnable after) {
+            super(a, "修改昵称", "保存", null);
+            this.after = after;
+        }
+
+        @Override
+        protected void build() {
+            setRightAction(this::save);
+            LinearLayout card = Ui.card();
+            input = new EditText(Ui.ctx());
+            input.setText(Data.ME.name);
+            input.setTextColor(Ui.INK);
+            input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f);
+            input.setBackground(null);
+            input.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
+            input.setSingleLine(true);
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12)});
+            card.addView(input);
+            add(card, 4);
+            TextView hint = Ui.text("昵称只显示在这台设备上，不会上传", 10.5f, Ui.INK3, false);
+            add(hint, 8);
+            input.requestFocus();
+        }
+
+        private void save() {
+            String name = input.getText().toString().trim();
+            if (name.isEmpty()) {
+                Overlay.toast(act, "昵称不能为空");
+                return;
+            }
+            for (Data.Member m : Data.MEMBERS) {
+                if (m.name.equals(name)) {
+                    Overlay.toast(act, "已有同名家庭成员，换一个");
+                    return;
+                }
+            }
+            Data.ME.name = name;
+            Store.save(act);
+            if (after != null) {
+                after.run();
+            }
+            act.pop();
+            Overlay.toast(act, "昵称已更新");
         }
     }
 
@@ -232,35 +281,106 @@ public final class SettingPages {
 
         @Override
         protected void build() {
+            add(Ui.section("验证方式", null), 2);
             LinearLayout card = Ui.card();
-            card.addView(Ui.kvRow("绑定手机", Data.ME.phones.isEmpty() ? "未填写" : Data.idGroups(Data.ME.phones.get(0))));
-            card.addView(Ui.divider());
-            card.addView(Ui.kvRow("登录密码", "使用系统锁屏密码"));
-            card.addView(Ui.divider());
-            LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(9), 0, Ui.dp(9));
-            row.addView(Ui.text("指纹锁", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
-            Toggle lock = new Toggle(Ui.ctx(), Data.on("fingerprint", true));
-            lock.setOnChange(on -> {
-                Data.set("fingerprint", on);
-                Store.save(act);
-                reload();
-            });
-            row.addView(lock);
-            card.addView(row);
-            card.addView(Ui.divider());
-            card.addView(Ui.kvRow("登录设备", "本机"));
+            Segment seg = new Segment(Ui.ctx(), new String[]{"关闭", "锁屏验证", "6 位密码"}, AppLock.mode(act));
+            card.addView(seg);
+            if (AppLock.mode(act) == AppLock.MODE_PIN) {
+                TextView change = Ui.text("修改密码", 13f, Ui.BRAND, true);
+                change.setPadding(0, Ui.dp(12), 0, 0);
+                Ui.tap(change, v -> act.push(new ChangePin(act)));
+                card.addView(change);
+            }
             add(card, 2);
+            seg.onSelect(index -> onModeSelected(index));
 
             LinearLayout note = Ui.card(Ui.TINT_SAND, 16, 14);
-            TextView t = Ui.text(Data.on("fingerprint", true) ? "指纹锁已开启，打开 App 时需验证" : "指纹锁已关闭，打开 App 不再验证", 11.5f, Ui.INK2, false);
+            TextView t = Ui.text(descFor(AppLock.mode(act)), 11.5f, Ui.INK2, false);
             t.setLineSpacing(Ui.dp(4), 1f);
             note.addView(t);
-            TextView t2 = Ui.text("只在这台设备上使用，换机前请先导出备份", 10.5f, Ui.INK3, false);
-            t2.setLineSpacing(Ui.dp(3), 1f);
-            t2.setPadding(0, Ui.dp(6), 0, 0);
-            note.addView(t2);
             add(note, 14);
+
+            TextView hint = Ui.text("离开 App 超过 5 分钟再回来，需要重新验证", 10.5f, Ui.INK3, false);
+            hint.setPadding(0, Ui.dp(8), 0, 0);
+            add(hint, 8);
+        }
+
+        private String descFor(int mode) {
+            switch (mode) {
+                case AppLock.MODE_PIN:
+                    return "打开 App 时输入 6 位密码；密码只存在本机，忘记可用手机锁屏重置";
+                case AppLock.MODE_KEYGUARD: {
+                    android.app.KeyguardManager km = (android.app.KeyguardManager) act.getSystemService(android.content.Context.KEYGUARD_SERVICE);
+                    return km != null && km.isKeyguardSecure()
+                            ? "打开 App 时用系统验证（指纹、人脸或锁屏密码，由系统弹出）"
+                            : "本机没有设置锁屏密码，暂时无法用锁屏验证，可改用 6 位密码";
+                }
+                default:
+                    return "已关闭验证，打开 App 不再验证";
+            }
+        }
+
+        private void onModeSelected(int index) {
+            if (index == AppLock.MODE_OFF) {
+                AppLock.setMode(act, AppLock.MODE_OFF);
+                Store.save(act);
+                reload();
+                return;
+            }
+            if (index == AppLock.MODE_KEYGUARD) {
+                android.app.KeyguardManager km = (android.app.KeyguardManager) act.getSystemService(android.content.Context.KEYGUARD_SERVICE);
+                if (km == null || !km.isKeyguardSecure()) {
+                    Overlay.toast(act, "本机还没有设置锁屏密码，请先在系统设置里设置");
+                    reload();
+                    return;
+                }
+                AppLock.setMode(act, AppLock.MODE_KEYGUARD);
+                Store.save(act);
+                reload();
+                return;
+            }
+            act.push(new LockPages.SetPin(act, this::reload));
+        }
+    }
+
+    /** 修改密码：先验当前 6 位，通过后进「设置 6 位密码」页。 */
+    public static class ChangePin extends Page {
+        private EditText input;
+
+        public ChangePin(HomeActivity a) {
+            super(a, "修改密码", "验证", null);
+        }
+
+        @Override
+        protected void build() {
+            setRightAction(this::verify);
+            LinearLayout card = Ui.card();
+            TextView l = Ui.text("输入当前 6 位密码", 10.5f, Ui.INK3, false);
+            card.addView(l);
+            input = new EditText(Ui.ctx());
+            input.setTextColor(Ui.INK);
+            input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18f);
+            input.setBackground(null);
+            input.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            input.setSingleLine(true);
+            input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
+            card.addView(input);
+            add(card, 4);
+            input.requestFocus();
+        }
+
+        private void verify() {
+            String pin = input.getText().toString();
+            if (pin.length() != 6) {
+                Overlay.toast(act, "请输入 6 位数字");
+                return;
+            }
+            if (!AppLock.verify(act, pin)) {
+                Overlay.toast(act, "密码错误");
+                return;
+            }
+            act.push(new LockPages.SetPin(act, null));
         }
     }
 
@@ -373,91 +493,8 @@ public final class SettingPages {
 
         @Override
         protected void build() {
-            boolean ready = Store.cloudFolder(act) != null;
-
-            /* 1. 状态卡：上次备份 + 云端名与内容 + 失败原因 + 右侧「立即备份」 */
-            LinearLayout status = Ui.card(ready ? Ui.TINT_SAGE : Ui.TINT_SAND, 16, 16);
-            LinearLayout row = Ui.row();
-            row.addView(Ui.iconTile("cloud", 36, Ui.CARD, ready ? Ui.OK : Ui.INK2));
-            LinearLayout col = Ui.col();
-            col.addView(Ui.text(Store.lastCloud(act), 14f, Ui.INK, true));
-            // 0 计数一律不显示（验收 12「任何位置」）：有原文件/笔记才写数量，全空给引导文案
-            TextView m = Ui.text(cloudSummary(), 11f, Ui.INK2, false);
-            m.setPadding(0, Ui.dp(5), 0, 0);
-            col.addView(m);
-            String err = Store.cloudError(act);
-            if (!err.isEmpty()) {
-                TextView e = Ui.text("上次失败：" + err, 10.5f, Ui.DANGER, false);
-                e.setPadding(0, Ui.dp(5), 0, 0);
-                col.addView(e);
-            }
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = Ui.dp(12);
-            row.addView(col, lp);
-
-            final TextView backup = Ui.pill(ready ? "立即备份" : "选择位置后备份", true);
-            backup.setGravity(Gravity.CENTER);
-            backup.setMinWidth(Ui.dp(88));
-            backup.setPadding(Ui.dp(12), Ui.dp(8), Ui.dp(12), Ui.dp(8));
-            Ui.tap(backup, v -> {
-                if (Store.cloudFolder(act) == null) {
-                    pickFolder();
-                    return;
-                }
-                backup.setText("备份中…");
-                backup.setEnabled(false);
-                new Thread(() -> {
-                    String msg;
-                    try {
-                        Store.backupCloud(act.getApplicationContext());
-                        msg = "已备份到 " + Store.cloudName(act);
-                    } catch (Exception e) {
-                        msg = "备份失败：" + Store.reason(e);
-                    }
-                    final String text = msg;
-                    act.runOnUiThread(() -> {
-                        backup.setText("立即备份");
-                        backup.setEnabled(true);
-                        Overlay.toast(act, text);
-                        reload();
-                    });
-                }).start();
-            });
-            LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            pillLp.leftMargin = Ui.dp(8);
-            row.addView(backup, pillLp);
-            status.addView(row);
-            // 正常态固定 92；有「上次失败」时按内容自适应，否则失败原因第二行会被裁掉
-            if (err.isEmpty()) {
-                add(status, 2, Ui.dp(92));
-            } else {
-                add(status, 2);
-            }
-
-            /* 2. 本机数据（只读） */
-            add(Ui.section("本机数据", null), 4);
-            LinearLayout local = Ui.card();
-            local.addView(Ui.kvRow("上次保存", Store.lastSaved().isEmpty() ? "还没保存过" : Store.lastSaved()));
-            local.addView(Ui.divider());
-            // 同一口径：0 计数一律省略（「存档文件 0 个」也算负信息），全空时给引导文案
-            int files = Store.storedFiles().size();
-            String counts = ArchivePages.dataCountText(Data.CONTRACTS.size(), Data.CERTS.size(), "");
-            StringBuilder fileText = new StringBuilder();
-            if (files > 0) {
-                fileText.append(files).append(" 个");
-            }
-            if (!counts.isEmpty()) {
-                if (fileText.length() > 0) {
-                    fileText.append(" · ");
-                }
-                fileText.append(counts);
-            }
-            local.addView(Ui.kvRow("存档文件", fileText.length() == 0 ? "还没有存档文件" : fileText.toString()));
-            add(local, 0);
-
-            /* 3. 导出与导入 */
-            add(Ui.section("导出与导入", null), 6);
+            /* 1. 导出与导入 */
+            add(Ui.section("导出与导入", null), 2);
             LinearLayout io = Ui.card();
             io.addView(actionRow("download", "导出备份", "ZIP · 档案数据 + 原文件", () -> {
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
@@ -472,7 +509,7 @@ public final class SettingPages {
             }));
             add(io, 0);
 
-            /* 4. 云端备份：位置 + 自动备份 */
+            /* 2. 云端备份：位置 + 自动备份 + 立即备份 */
             add(Ui.section("云端备份", null), 6);
             LinearLayout cloud = Ui.card();
             LinearLayout wrow = Ui.row();
@@ -486,9 +523,11 @@ public final class SettingPages {
             cloud.addView(wrow);
             cloud.addView(Ui.divider());
             cloud.addView(autoRow());
+            cloud.addView(Ui.divider());
+            cloud.addView(backupNowRow());
             add(cloud, 0);
 
-            /* 5. 从云端恢复（danger，放最后一块可操作区） */
+            /* 3. 从云端恢复 */
             add(Ui.section("从云端恢复", null), 6);
             LinearLayout danger = Ui.card();
             LinearLayout rrow = Ui.row();
@@ -509,9 +548,7 @@ public final class SettingPages {
                     Overlay.toast(act, "先选一个云端备份位置");
                     return;
                 }
-                // 文案用合并版：旧版有「原文件一起还原」，新版有「建议先导出备份」，两个信息都要
                 Overlay.confirm(act, "用云端备份覆盖本机？", "本机档案会被云端那份替换，原文件一起还原。建议先导出备份。", "恢复", true, () -> {
-                    // 防连点：恢复中把这一行置灰，完成后再由 reload 复原
                     rt.setText("恢复中…");
                     rrow.setEnabled(false);
                     rrow.setAlpha(0.6f);
@@ -534,23 +571,76 @@ public final class SettingPages {
             danger.addView(rrow);
             add(danger, 0);
 
-            /* 6. 备份内容（只读） */
-            add(Ui.section("备份内容", null), 6);
-            LinearLayout detail = Ui.card();
-            detail.addView(Ui.kvRow("备份范围", "档案 · 笔记 · 提醒 · 成员 · 账单"));
-            detail.addView(Ui.divider());
-            detail.addView(Ui.kvRow("档案", docsSummary()));
-            detail.addView(Ui.divider());
-            detail.addView(Ui.kvRow("笔记", Data.NOTES.isEmpty() ? "还没有笔记" : Data.NOTES.size() + " 条"));
-            detail.addView(Ui.divider());
-            detail.addView(Ui.kvRow("备份包", "family-backup.zip"));
-            add(detail, 0);
+            /* 4. 清空数据（danger） */
+            add(Ui.section("清空数据", null), 6);
+            LinearLayout clear = Ui.card();
+            LinearLayout crow = Ui.row();
+            crow.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            crow.addView(Ui.iconTile("trash", 34, Ui.TINT_SAND, Ui.DANGER));
+            LinearLayout ccol = Ui.col();
+            ccol.addView(Ui.text("清空数据", 13.5f, Ui.DANGER, false));
+            TextView cs = Ui.text("删除本机全部数据，无法恢复", 10.5f, Ui.INK3, false);
+            cs.setPadding(0, Ui.dp(3), 0, 0);
+            ccol.addView(cs);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            clp.leftMargin = Ui.dp(12);
+            crow.addView(ccol, clp);
+            crow.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(crow, v -> {
+                Overlay.confirm(act, "清空本机全部数据？",
+                        "档案、合同、证件、成员、提醒、备忘、账单、头像和最近更新都会删除，无法恢复。建议先导出备份。",
+                        "清空", true, () -> {
+                            Store.clearAll(act);
+                            Overlay.toast(act, "已清空本机数据");
+                            reload();
+                        });
+            });
+            clear.addView(crow);
+            add(clear, 0);
 
-            /* 7. 页尾说明 */
-            TextView tip = Ui.text("恢复会覆盖本机，建议先导出一次；本机数据全部存在手机里。", 10.5f, Ui.INK3, false);
+            /* 5. 页尾说明 */
+            TextView tip = Ui.text("数据全部存在本机；换机用「数据与备份」搬过去，清空前建议先导出备份", 10.5f, Ui.INK3, false);
             tip.setGravity(Gravity.CENTER);
             tip.setLineSpacing(Ui.dp(3), 1f);
             add(tip, 16);
+        }
+
+        /** 云端段里的「立即备份」行：副行上次备份时间，右侧 pill。 */
+        private View backupNowRow() {
+            LinearLayout row = Ui.row();
+            row.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
+            LinearLayout col = Ui.col();
+            col.addView(Ui.text("立即备份", 13f, Ui.INK, false));
+            TextView sub = Ui.text(Store.lastCloud(act), 10.5f, Ui.INK3, false);
+            sub.setPadding(0, Ui.dp(3), 0, 0);
+            col.addView(sub);
+            row.addView(col, Ui.weight(0, 1f));
+            final TextView btn = Ui.pill("立即备份", true);
+            btn.setGravity(Gravity.CENTER);
+            Ui.tap(btn, v -> {
+                if (Store.cloudFolder(act) == null) {
+                    pickFolder();
+                    return;
+                }
+                btn.setText("备份中…");
+                btn.setEnabled(false);
+                new Thread(() -> {
+                    String msg;
+                    try {
+                        Store.backupCloud(act.getApplicationContext());
+                        msg = "已备份到 " + Store.cloudName(act);
+                    } catch (Exception e) {
+                        msg = "备份失败：" + Store.reason(e);
+                    }
+                    final String text = msg;
+                    act.runOnUiThread(() -> {
+                        Overlay.toast(act, text);
+                        reload();
+                    });
+                }).start();
+            });
+            row.addView(btn);
+            return row;
         }
 
         private void pickFolder() {
@@ -601,39 +691,6 @@ public final class SettingPages {
         }
 
         /** 状态卡副行：云端名 + 有数据的项，全空给引导文案（不出现「0 个原文件、0 条笔记」）。 */
-        private String cloudSummary() {
-            int files = Store.storedFiles().size();
-            int notes = Data.NOTES.size();
-            StringBuilder sb = new StringBuilder(Store.cloudName(act));
-            if (files > 0) {
-                sb.append(" · ").append(files).append(" 个原文件");
-            }
-            if (notes > 0) {
-                sb.append(" · ").append(notes).append(" 条笔记");
-            }
-            if (files == 0 && notes == 0) {
-                sb.append(" · 还没有原文件和笔记");
-            }
-            return sb.toString();
-        }
-
-        /** 备份内容里的「档案」行：0 计数省略，全空给引导文案。 */
-        private String docsSummary() {
-            int docs = Store.allDocs().size();
-            int files = Store.storedFiles().size();
-            StringBuilder sb = new StringBuilder();
-            if (docs > 0) {
-                sb.append(docs).append(" 份");
-            }
-            if (files > 0) {
-                if (sb.length() > 0) {
-                    sb.append(" · ");
-                }
-                sb.append("原文件 ").append(files).append(" 个");
-            }
-            return sb.length() == 0 ? "还没有档案" : sb.toString();
-        }
-
         private String stamp() {
             return new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.CHINA).format(new java.util.Date());
         }
@@ -686,263 +743,6 @@ public final class SettingPages {
             });
             row.addView(toggle);
             return row;
-        }
-    }
-
-    public static class Privacy extends Page {
-        private static final int REQ_EXPORT = 4303;
-
-        public Privacy(HomeActivity a) {
-            super(a, "隐私与权限", null, null);
-        }
-
-        @Override
-        public boolean onResult(int requestCode, int resultCode, Intent data) {
-            if (requestCode != REQ_EXPORT || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
-                return false;
-            }
-            final Uri target = data.getData();
-            Overlay.toast(act, "正在打包…");
-            new Thread(() -> {
-                String msg;
-                try {
-                    Store.exportTo(act.getApplicationContext(), target);
-                    msg = "已导出到所选位置";
-                } catch (Exception e) {
-                    msg = "导出失败：" + Store.reason(e);
-                }
-                final String text = msg;
-                act.runOnUiThread(() -> Overlay.toast(act, text));
-            }).start();
-            return true;
-        }
-
-        @Override
-        protected void build() {
-            TextView label = Ui.text("谁能看到家庭档案", 12f, Ui.INK3, false);
-            label.setPadding(0, Ui.dp(4), 0, Ui.dp(8));
-            add(label);
-            Segment seg = new Segment(Ui.ctx(), new String[]{"全部家庭成员", "仅户主可见"}, Data.num("privacyMode", 0));
-            add(seg, 2);
-            final TextView desc = Ui.text(Data.num("privacyMode", 0) == 0 ? "成员可查看并编辑档案、账单" : "成员只能看到被共享的内容", 11f, Ui.INK3, false);
-            desc.setPadding(0, Ui.dp(10), 0, 0);
-            add(desc);
-            seg.onSelect(index -> {
-                Data.set("privacyMode", index);
-                Store.save(act);
-                desc.setText(index == 0 ? "成员可查看并编辑档案、账单" : "成员只能看到被共享的内容");
-            });
-
-            add(Ui.section("安全", null), 18);
-            LinearLayout enc = Ui.card();
-            LinearLayout row = Ui.row();
-            row.setGravity(Gravity.TOP);
-            row.addView(Ui.iconTile("lock", 34, Ui.TINT_SAGE, Ui.OK));
-            LinearLayout col = Ui.col();
-            col.addView(Ui.text("文件只存本机", 13f, Ui.INK, true));
-            TextView t = Ui.text("档案原文件放在 App 私有目录，App 不发任何网络请求；只有你选的云端备份目录会收到 ZIP", 10.5f, Ui.INK3, false);
-            t.setLineSpacing(Ui.dp(3), 1f);
-            t.setPadding(0, Ui.dp(5), 0, 0);
-            col.addView(t);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = Ui.dp(12);
-            row.addView(col, lp);
-            enc.addView(row);
-            add(enc);
-
-            // B5：通知关着的时候提醒是沉默失效的，这里给一句实话和一个能点的入口
-            add(Ui.section("提醒通知", null), 18);
-            LinearLayout push = Ui.card();
-            LinearLayout prow = Ui.row();
-            prow.setGravity(Gravity.TOP);
-            prow.addView(Ui.iconTile("bell", 34, Ui.TINT_WARM, Ui.BRAND));
-            LinearLayout pcol = Ui.col();
-            pcol.addView(Ui.text(Notify.allowed(act) ? "已允许在本机弹通知" : "通知已关闭", 13f, Ui.INK, true));
-            TextView psub = Ui.text(Notify.allowed(act)
-                    ? "账单到期、自建提醒和生日到点会在这台设备上弹一条通知（不会发到其他人手机上）"
-                    : "通知被关闭，提醒到点不会弹任何东西。点这里重新开启，或到系统设置里打开「家庭小管家」的通知权限", 10.5f, Ui.INK3, false);
-            psub.setLineSpacing(Ui.dp(3), 1f);
-            psub.setPadding(0, Ui.dp(5), 0, 0);
-            pcol.addView(psub);
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            plp.leftMargin = Ui.dp(12);
-            prow.addView(pcol, plp);
-            prow.addView(Ui.icon("chev", 14, Ui.INK3));
-            push.addView(prow);
-            Ui.tap(push, v -> {
-                if (Notify.ask(act)) {
-                    Overlay.toast(act, "通知已开启，提醒会到点弹出");
-                }
-            });
-            add(push);
-
-            LinearLayout opts = Ui.card();
-            opts.setPadding(Ui.dp(16), Ui.dp(4), Ui.dp(16), Ui.dp(4));
-            LinearLayout loc = Ui.row();
-            loc.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            loc.addView(Ui.text("记录时使用位置", 13f, Ui.INK, false), Ui.weight(0, 1f));
-            Toggle l = new Toggle(Ui.ctx(), Data.on("useLocation", false));
-            l.setOnChange(on -> {
-                Data.set("useLocation", on);
-                Store.save(act);
-            });
-            loc.addView(l);
-            opts.addView(loc);
-            opts.addView(Ui.divider());
-            LinearLayout export = Ui.row();
-            export.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
-            LinearLayout ecol = Ui.col();
-            ecol.addView(Ui.text("导出我的数据", 13f, Ui.INK, false));
-            TextView fm = Ui.text("ZIP · 档案原文件 + family.json", 10.5f, Ui.INK3, false);
-            fm.setPadding(0, Ui.dp(4), 0, 0);
-            ecol.addView(fm);
-            export.addView(ecol, Ui.weight(0, 1f));
-            export.addView(Ui.icon("chev", 14, Ui.INK3));
-            Ui.tap(export, v -> {
-                Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                i.setType("application/zip");
-                i.putExtra(Intent.EXTRA_TITLE, "family-backup.zip");
-                act.startActivityForResult(i, REQ_EXPORT);
-            });
-            opts.addView(export);
-            add(opts, 12);
-
-            TextView tip = Ui.text("导出的 ZIP 里含全部证件与合同原文件，存到云端前先确认对方可信", 10.5f, Ui.INK3, false);
-            tip.setLineSpacing(Ui.dp(3), 1f);
-            add(tip, 14);
-        }
-    }
-
-    public static class About extends Page {
-        public About(HomeActivity a) {
-            super(a, "关于家庭小管家", null, null);
-        }
-
-        @Override
-        protected void build() {
-            LinearLayout head = Ui.col();
-            head.setGravity(Gravity.CENTER_HORIZONTAL);
-            head.setPadding(0, Ui.dp(18), 0, Ui.dp(6));
-            View app = Ui.rounded(R.drawable.family, 72, 72, 18);
-            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(Ui.dp(72), Ui.dp(72));
-            alp.gravity = Gravity.CENTER_HORIZONTAL;
-            app.setLayoutParams(alp);
-            head.addView(app);
-            TextView name = Ui.title("家庭小管家", 18f);
-            name.setGravity(Gravity.CENTER);
-            name.setPadding(0, Ui.dp(12), 0, 0);
-            head.addView(name);
-            TextView ver = Ui.text("v" + appVersion(act) + " · 本地数据版", 11f, Ui.INK3, false);
-            ver.setGravity(Gravity.CENTER);
-            ver.setPadding(0, Ui.dp(6), 0, 0);
-            head.addView(ver);
-            add(head, 4);
-
-            LinearLayout update = Ui.card();
-            LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
-            row.addView(Ui.text("检查更新", 13.5f, Ui.INK, false), Ui.weight(0, 1f));
-            final TextView badge = Ui.smallPill("检查", Ui.TINT_SAND, Ui.INK2);
-            row.addView(badge);
-            Ui.tap(row, v -> {
-                badge.setText("检查中…");
-                row.postDelayed(() -> {
-                    badge.setText("已是最新");
-                    badge.setBackground(Ui.bg(Ui.TINT_SAGE, 8));
-                    badge.setTextColor(Ui.OK);
-                    Overlay.toast(act, "当前 v" + appVersion(act) + " 已是最新版本");
-                }, 500L);
-            });
-            update.addView(row);
-            add(update, 16);
-
-            LinearLayout links = Ui.card();
-            String[] items = {"用户协议", "隐私政策", "意见反馈"};
-            for (int i = 0; i < items.length; i++) {
-                final String label = items[i];
-                LinearLayout r = Ui.row();
-                r.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
-                r.addView(Ui.text(label, 13f, Ui.INK, false), Ui.weight(0, 1f));
-                r.addView(Ui.icon("chev", 14, Ui.INK3));
-                Ui.tap(r, v -> {
-                    if (label.equals("意见反馈")) {
-                        Intent mail = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:help@jiachanguanjia.cn"));
-                        mail.putExtra(Intent.EXTRA_SUBJECT, "家庭小管家 v" + appVersion(act) + " 反馈");
-                        try {
-                            act.startActivity(mail);
-                        } catch (Exception e) {
-                            Overlay.copy(act, "help@jiachanguanjia.cn", "没有邮件 App，邮箱已复制");
-                        }
-                        return;
-                    }
-                    act.push(new Info(act, label, label.equals("隐私政策") ? PRIVACY : TERMS));
-                });
-                links.addView(r);
-                if (i < items.length - 1) {
-                    links.addView(Ui.divider());
-                }
-            }
-            links.addView(Ui.divider());
-            LinearLayout mail = Ui.row();
-            mail.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
-            LinearLayout col = Ui.col();
-            col.addView(Ui.text("客服邮箱", 13f, Ui.INK, false));
-            TextView addr = Ui.text("help@jiachanguanjia.cn", 10.5f, Ui.INK3, false);
-            addr.setPadding(0, Ui.dp(4), 0, 0);
-            col.addView(addr);
-            mail.addView(col, Ui.weight(0, 1f));
-            TextView copy = Ui.smallPill("复制", Ui.TINT_WARM, Ui.BRAND);
-            Ui.tap(copy, v -> {
-                Overlay.copy(act, "help@jiachanguanjia.cn", "邮箱已复制");
-            });
-            mail.addView(copy);
-            links.addView(mail);
-            add(links, 12);
-
-            TextView copyright = Ui.text("2025 家庭小管家 · 浙ICP备 2023011886 号", 10f, Ui.INK3, false);
-            copyright.setGravity(Gravity.CENTER);
-            add(copyright, 22);
-        }
-    }
-
-    static final String[] TERMS = {
-            "家庭小管家是一个本地运行的家庭档案工具，档案、笔记、提醒、账单只保存在这台设备上。",
-            "你可以随时把自己的数据导出成 ZIP，或备份到自己选的云端文件夹；数据去向由你决定。",
-            "档案原文件单个不超过 20 MB，删除后无法恢复，请按需导出备份。",
-            "App 不提供账号服务，也没有服务器，因此没有云端的找回或恢复能力，换机请先导出备份。",
-            "本页为软件使用说明，不构成法律文件。"
-    };
-
-    static final String[] PRIVACY = {
-            "数据存在哪：filesDir/family.json 存结构化数据，filesDir/docs 存档案原文件，文件名是随机 id。",
-            "有没有联网：App 不请求任何网络接口，也不含统计、广告 SDK。",
-            "数据与备份：只有你在「数据与备份」里选中的云端目录会被写入一个 family-backup.zip，读写权限由系统授权给你选的那个目录。",
-            "权限：只有读取你主动挑选的文件、写入你主动挑选的目录，没有后台定位与通讯录权限。",
-            "删除数据：卸载 App 会连同 filesDir 一起删除；想保留请先导出 ZIP。"
-    };
-
-    public static class Info extends Page {
-        private final String[] paragraphs;
-
-        public Info(HomeActivity a, String title, String[] paragraphs) {
-            super(a, title, null, null);
-            this.paragraphs = paragraphs;
-        }
-
-        @Override
-        protected void build() {
-            LinearLayout card = Ui.card();
-            for (int i = 0; i < paragraphs.length; i++) {
-                TextView t = Ui.text(paragraphs[i], 12f, Ui.INK2, false);
-                t.setLineSpacing(Ui.dp(5), 1f);
-                t.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
-                card.addView(t);
-                if (i < paragraphs.length - 1) {
-                    card.addView(Ui.divider());
-                }
-            }
-            add(card, 2);
         }
     }
 }

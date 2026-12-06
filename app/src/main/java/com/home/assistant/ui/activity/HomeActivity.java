@@ -12,10 +12,12 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.home.assistant.R;
+import com.home.assistant.data.AppLock;
 import com.home.assistant.data.Data;
 import com.home.assistant.data.Notify;
 import com.home.assistant.data.Store;
 import com.home.assistant.ui.panel.ArchivePages;
+import com.home.assistant.ui.panel.LockPages;
 import com.home.assistant.ui.panel.MemberPages;
 import com.home.assistant.ui.panel.Page;
 import com.home.assistant.ui.panel.ReminderPages;
@@ -53,6 +55,9 @@ public class HomeActivity extends Activity {
     private boolean notifyAskChecked = false;
     // 记录上一次看到的通知可用状态，只在真的变了才刷新当前页（避免每次回前台都重建列表）。
     private boolean notifyAllowed;
+    private FrameLayout root;
+    private FrameLayout lockView;
+    private boolean forgotPending;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -60,7 +65,7 @@ public class HomeActivity extends Activity {
         Ui.install(getApplicationContext());
         Store.load(this);
 
-        FrameLayout root = new FrameLayout(this);
+        root = new FrameLayout(this);
         root.setBackgroundResource(R.drawable.bg_page);
 
         content = new FrameLayout(this);
@@ -81,21 +86,75 @@ public class HomeActivity extends Activity {
         lockGate();
     }
 
-    // ponytail: 只用系统 KeyguardManager，不引 androidx.biometric；没设锁屏的设备直接跳过
+    // 门禁按验证方式分流：关闭 / 手机锁屏验证（统一 KeyguardManager 系统凭证）/ 6 位密码。
     private void lockGate() {
-        if (!Data.on("fingerprint", true)) {
+        int mode = AppLock.mode(this);
+        if (mode == AppLock.MODE_OFF) {
+            unlocked = true;
             return;
         }
+        if (mode == AppLock.MODE_KEYGUARD) {
+            keyguardGate();
+            return;
+        }
+        if (!AppLock.hasPin(this)) {
+            unlocked = true;
+            return;
+        }
+        showPinLock();
+    }
+
+    private void keyguardGate() {
         android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
-        android.content.Intent i = km != null && km.isKeyguardSecure()
-                ? km.createConfirmDeviceCredentialIntent("家庭小管家", "验证指纹或锁屏密码") : null;
-        if (i != null) {
-            gatePending = true;
-            startActivityForResult(i, REQ_LOCK);
+        if (km == null || !km.isKeyguardSecure()) {
+            // 无锁屏直接放行，避免把用户锁在门外
+            unlocked = true;
             return;
         }
-        // 设备没设锁屏：没有可验证的东西，直接放行，否则每次回前台都会白跑一趟。
+        // 用系统凭证弹窗：现代系统会自动给出指纹/人脸/锁屏密码，26–27 只有 PIN/图案
+        android.content.Intent i = km.createConfirmDeviceCredentialIntent("家庭小管家", "验证指纹、人脸或锁屏密码");
+        gatePending = true;
+        startActivityForResult(i, REQ_LOCK);
+    }
+
+    private void showPinLock() {
+        if (lockView != null) {
+            return;
+        }
+        lockView = LockPages.pinLock(this, new LockPages.Callback() {
+            @Override public void onUnlock() {
+                root.removeView(lockView);
+                lockView = null;
+                onGateSuccess();
+            }
+            @Override public void onQuit() {
+                finishAffinity();
+            }
+            @Override public void onForgot() {
+                forgotPin();
+            }
+        });
+        root.addView(lockView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private void forgotPin() {
+        android.app.KeyguardManager km = (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+        if (km == null || !km.isKeyguardSecure()) {
+            Overlay.confirm(this, "无法用锁屏验证重置", "本机没有锁屏，忘记密码只能卸载重装，本机数据会一起删除。", "知道了", false, () -> {});
+            return;
+        }
+        Overlay.confirm(this, "用手机锁屏验证重置？", "验证通过后可以重新设置 6 位密码，数据不会被清空。", "去验证", true, () -> {
+            forgotPending = true;
+            startActivityForResult(km.createConfirmDeviceCredentialIntent("家庭小管家", "验证指纹或锁屏密码"), REQ_LOCK);
+        });
+    }
+
+    private void onGateSuccess() {
         unlocked = true;
+        pausedAt = SystemClock.elapsedRealtime();
+        if (tab >= 0 && tabs[tab] != null && extra.isEmpty()) {
+            tabs[tab].reload();
+        }
     }
 
     private FrameLayout buildNav() {
@@ -298,10 +357,8 @@ public class HomeActivity extends Activity {
         // 5 分钟免验：已验过证、且离开 < LOCK_GRACE_MS 才放行；否则作废验证重新走锁屏门
         if (!unlocked || SystemClock.elapsedRealtime() - pausedAt >= LOCK_GRACE_MS) {
             unlocked = false;
-            if (Data.on("fingerprint", true)) {
-                lockGate();
-                return;
-            }
+            lockGate();
+            return;
         }
         askNotifyOnce();
     }
@@ -356,18 +413,25 @@ public class HomeActivity extends Activity {
         if (requestCode == REQ_LOCK) {
             gatePending = false;
             if (resultCode != RESULT_OK) {
-                finishAffinity();
-            } else {
-                unlocked = true;
-                // 验证通过把 pausedAt 记成「现在」：now-pausedAt≈0，下次 onResume 不会立刻被判超时循环弹锁；
-                // 置 0 等于「很久以前」，会马上超时。真正离开时 onPause 会重新记时间。
-                pausedAt = SystemClock.elapsedRealtime();
-                // 指纹/锁屏验证通过后，当前 tab 仍是「锁门前」构建的旧视图，不重建就会显示过期排版
-                // （用户实测：退出 + 指纹进入后档案页还是旧布局，点按钮触发 reload 才变新）。
-                // 只在没有压着二级页时重建，与 onResume 里通知权限变化时的 reload 保持一致。
-                if (tab >= 0 && tabs[tab] != null && extra.isEmpty()) {
-                    tabs[tab].reload();
+                if (forgotPending) {
+                    forgotPending = false;
+                } else {
+                    finishAffinity();
                 }
+                return;
+            }
+            if (forgotPending) {
+                forgotPending = false;
+                // 忘记密码重置：移除锁屏，进「设置 6 位密码」
+                if (lockView != null) {
+                    root.removeView(lockView);
+                    lockView = null;
+                }
+                unlocked = true;
+                pausedAt = SystemClock.elapsedRealtime();
+                push(new LockPages.SetPin(this, null));
+            } else {
+                onGateSuccess();
             }
             return;
         }

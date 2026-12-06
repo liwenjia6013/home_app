@@ -219,11 +219,15 @@ if grep -qE "缴费记录|个人与系统" "$XML"; then
   echo "FAIL 设置页不该有「缴费记录」「个人与系统」"; exit 1
 fi
 echo "ok  设置页无「缴费记录」「个人与系统」"
-# 设置页两个新入口：数据与备份（替掉原「云端备份」）、最近更新
-expect "数据与备份"; expect "最近更新"; expect "还没有改动记录"
+# 设置页删隐私/关于/退出登录，底部显示版本号
+if grep -qE "隐私与权限|关于家庭小管家|退出登录" "$XML"; then
+  echo "FAIL 设置页不该有「隐私与权限/关于家庭小管家/退出登录」"; exit 1
+fi
+echo "ok  设置页无「隐私与权限/关于家庭小管家/退出登录」"
+expect "数据与备份"; expect "最近更新"; expect "家庭小管家 v"
 
 echo "== 二级页 + 返回"
-tap_text "账号与安全"; expect "指纹锁"
+tap_text "账号与安全"; expect "验证方式"; expect "关闭"; expect "锁屏验证"; expect "6 位密码"
 tap_text "返回"; expect "数据与备份"
 # 最近更新二级页：空态副行 + 空态文案，只读无清空
 tap_text "最近更新"; expect "还没有改动记录"; expect "改档案、备忘、提醒后，这里会留一条"
@@ -234,7 +238,7 @@ tap_text "数据与备份"; expect "云端备份位置"; expect "导出备份"; 
 "$ADB" shell input swipe 540 1800 540 800 300
 sleep 1
 mark_dirty
-expect "从云端恢复"; expect "备份内容"
+expect "从云端恢复"; expect "清空数据"
 tap_text "返回"; expect "最近更新"
 tap_text "档案"
 tap_text "提醒"
@@ -306,7 +310,7 @@ echo "== 新增提醒编辑页（C/D 屏）"
 tap_text "＋ 新增提醒"
 expect "重复规则"; expect "提前提醒"; expect "保存提醒"
 expect "不重复"; expect "每天"; expect "每周"; expect "自定义"
-expect "不提醒"; expect "提前 1 天"; expect "提前 3 天"; expect "提前 7 天"
+expect "不提前"; expect "提前 1 天"; expect "提前 3 天"; expect "提前 7 天"
 # D 屏：空标题点吸底 CTA → 红框 + 红字 + toast，不离开页面、不崩溃
 tap_text "保存提醒"; sleep 1
 expect "提醒事项不能为空"

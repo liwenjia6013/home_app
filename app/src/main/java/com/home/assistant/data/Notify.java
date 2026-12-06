@@ -97,6 +97,11 @@ public final class Notify {
         requestOnce(a);
     }
 
+    /** 清空数据时重置「已问过通知权限」标记，下次可重新申请。 */
+    public static void clearAsked(Context c) {
+        prefs(c).edit().remove(KEY_ASKED).apply();
+    }
+
     /**
      * B5d：保存提醒后补一次申请。首装空档案首次进入时没有待排期提醒、不会问，
      * 用户刚建的第一条提醒建完就该问一次，否则要等下次启动才弹（那条提醒可能永远不响）。

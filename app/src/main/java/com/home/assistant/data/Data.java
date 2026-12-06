@@ -263,13 +263,13 @@ public final class Data {
         }
     }
 
-    /** 提前提醒天数 → 文案：-1 不提醒 / 1·3·7 提前 N 天。 */
+    /** 提前提醒天数 → 文案：-1 不提前 / 1·3·7 提前 N 天。 */
     public static String aheadText(int days) {
-        return days <= 0 ? "不提醒" : "提前 " + days + " 天";
+        return days <= 0 ? "不提前" : "提前 " + days + " 天";
     }
 
-    /** 提前提醒 4 档的展示文案与对应天数（-1 不提醒 / 1 / 3 / 7）。 */
-    public static final String[] AHEAD_LABELS = {"不提醒", "提前 1 天", "提前 3 天", "提前 7 天"};
+    /** 提前提醒 4 档的展示文案与对应天数（-1 不提前=当天到点响 / 1 / 3 / 7）。 */
+    public static final String[] AHEAD_LABELS = {"不提前", "提前 1 天", "提前 3 天", "提前 7 天"};
     public static final int[] AHEAD_DAYS = {-1, 1, 3, 7};
 
     /** 提前提醒天数 → 分段下标。 */
@@ -811,6 +811,26 @@ public final class Data {
         for (String k : keys) {
             SETTINGS.remove(k);
         }
+    }
+
+    /** 清空业务数据（清空数据功能用）：列表/房产/设置/昵称回「我」。不动验证设置（app_lock）。 */
+    public static void clearAll() {
+        MEMBERS.clear();
+        NOTES.clear();
+        BILLS.clear();
+        REMINDERS.clear();
+        CERTS.clear();
+        CONTRACTS.clear();
+        UPDATES.clear();
+        PROPERTY.name = "";
+        PROPERTY.room = "";
+        PROPERTY.area = "";
+        PROPERTY.layout = "";
+        PROPERTY.deliver = "";
+        PROPERTY.certNo = "";
+        PROPERTY.address = "";
+        clearSettings();
+        ME.name = "我";
     }
 
     public static boolean on(String key, boolean fallback) {

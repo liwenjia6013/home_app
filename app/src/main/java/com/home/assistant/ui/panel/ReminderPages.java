@@ -805,7 +805,7 @@ public final class ReminderPages {
             segment.onSelect(index -> renderCustom(index == 3));
             renderCustom(segment.selected() == 3);
 
-            // 卡片 4：提前提醒（4 段：不提醒 / 提前 1 天 / 提前 3 天 / 提前 7 天）
+            // 卡片 4：提前提醒（4 段：不提前 / 提前 1 天 / 提前 3 天 / 提前 7 天）
             LinearLayout ahead = Ui.cardTight(Ui.CARD_EDIT);
             ahead.addView(Ui.text("提前提醒", 10.5f, Ui.INK3, false));
             int aheadIdx = editing == null ? -1 : editing.aheadIdx;
@@ -814,6 +814,9 @@ public final class ReminderPages {
                     ViewGroup.LayoutParams.WRAP_CONTENT);
             aheadLp.topMargin = Ui.dp(10);
             ahead.addView(aheadSegment, aheadLp);
+            TextView aheadHint = Ui.text("「不提前」＝当天到点提醒", 10.5f, Ui.INK3, false);
+            aheadHint.setPadding(0, Ui.dp(6), 0, 0);
+            ahead.addView(aheadHint);
             add(ahead, Ui.GAP_EDIT);
 
             if (editing != null) {
