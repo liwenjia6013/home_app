@@ -60,10 +60,22 @@ sleep 3
 # 拉一份 UI 树到本地再解析。不要直接 grep 原始 XML：空 text 节点会先吃掉一整行，
 # 挂在同一个节点上的 content-desc（例如「返回」）就再也匹配不到。
 pull() {
-  "$ADB" shell uiautomator dump /sdcard/smoke.xml >/dev/null 2>&1 || true
-  "$ADB" shell cat /sdcard/smoke.xml > "$XML"
-  DUMPS=$((DUMPS + 1))
-  NEED_DUMP=0
+  # 全新安装/冷启动时首帧可能擦着 3 秒窗口，单手 dump 会拿到 null root 或不生成文件；
+  # 这里重试最多 3 次，且每次先删旧文件，避免把上一轮的树当成这一轮的（假通过/假失败都来过）。
+  local try
+  for try in 1 2 3; do
+    "$ADB" shell rm -f /sdcard/smoke.xml >/dev/null 2>&1 || true
+    if "$ADB" shell uiautomator dump /sdcard/smoke.xml >/dev/null 2>&1; then
+      if "$ADB" shell cat /sdcard/smoke.xml > "$XML" 2>/dev/null && [ -s "$XML" ]; then
+        DUMPS=$((DUMPS + 1))
+        NEED_DUMP=0
+        return 0
+      fi
+    fi
+    [ "$try" -lt 3 ] && sleep 2
+  done
+  echo "FAIL uiautomator dump 连续 3 次没拿到节点树"
+  exit 1
 }
 
 # 一次 dump 服务一屏多条断言：只有「上一屏的树已经过时」时才重抓。
