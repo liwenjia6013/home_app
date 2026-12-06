@@ -249,7 +249,9 @@ public final class Notify {
             markDelivered(c, r.id, at);
             if (allowed(c)) {
                 String body = r.note != null && !r.note.isEmpty() ? r.note : "到点了，点开看看";
-                post(c, r.title, body, idOf(r.id));
+                // 提前提醒：标题带「（提前 N 天）」说明为什么比日期早响
+                String notifTitle = r.aheadIdx > 0 ? r.title + "（提前 " + r.aheadIdx + " 天）" : r.title;
+                post(c, notifTitle, body, idOf(r.id));
             }
         }
         reschedule(c);

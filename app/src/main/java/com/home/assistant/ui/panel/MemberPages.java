@@ -14,6 +14,7 @@ import android.widget.TextView;
 
 import com.home.assistant.data.Data;
 import com.home.assistant.data.Lunar;
+import com.home.assistant.data.Notify;
 import com.home.assistant.data.Store;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.IconView;
@@ -939,6 +940,8 @@ public final class MemberPages {
             }
             Data.log(Data.ME.name, (m == null ? "添加成员「" : "修改成员「") + name + "」");
             Store.save(act);
+            // 生日提前提醒改了也要立即重排闹钟，否则旧闹钟还在、更早的新通知会被整条跳过
+            Notify.reschedule(act);
             if (after != null) {
                 after.run();
             }

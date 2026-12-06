@@ -172,53 +172,32 @@ public final class ReminderPages {
             return new int[]{y, bm, Math.min(bd, max)};
         }
 
-        /** 该日历日是否有生日相关事件（当天生日 + 提前 N 天那条），用于打点。 */
+        /** 该日历日是否有生日相关事件（只在生日当天打点），用于日历打点。 */
         private boolean hasBirthday(int y, int m, int d) {
             for (Data.Member mem : Data.MEMBERS) {
                 int[] bd = birthdayInYear(mem, y);
                 if (bd != null && bd[1] == m && bd[2] == d) {
                     return true;
                 }
-                int ahead = mem.birthAheadIdx;
-                if (ahead > 0) {
-                    for (int by : new int[]{y, y + 1}) {
-                        int[] b = birthdayInYear(mem, by);
-                        if (b == null) {
-                            continue;
-                        }
-                        java.time.LocalDate bday = java.time.LocalDate.of(b[0], b[1], b[2]);
-                        java.time.LocalDate ad = bday.minusDays(ahead);
-                        if (ad.getYear() == y && ad.getMonthValue() == m && ad.getDayOfMonth() == d) {
-                            return true;
-                        }
-                    }
-                }
             }
             return false;
         }
 
-        /** 某天的所有展示行：自定义提醒 + 提前提醒（按时间升序合并）+ 当天生日 + 生日提前（生日排最后）。 */
+        /** 某天的所有展示行：自定义提醒（时间升序）+ 当天生日（生日排最后）。不再有「提前 N 天」单独行。 */
         private List<View> rowsForDay(int y, int m, int d) {
             List<View> rows = new ArrayList<>();
-            // {Integer 分钟, View}：正常命中行与提前行合成一个列表，按分钟升序排，与「全部」模式一致
-            java.util.List<java.lang.Object[]> items = new ArrayList<>();
+            List<Data.Reminder> rems = new ArrayList<>();
             for (Data.Reminder r : Data.REMINDERS) {
                 if (r.title.startsWith(Data.BIRTH_PREFIX)) {
                     continue;
                 }
                 if (Data.firesOn(r, y, m, d)) {
-                    items.add(new Object[]{minuteOf(r.time), reminderRow(r, null)});
-                } else if (r.aheadIdx > 0) {
-                    java.time.LocalDate ad = java.time.LocalDate.of(y, m, d).plusDays(r.aheadIdx);
-                    if (Data.firesOn(r, ad.getYear(), ad.getMonthValue(), ad.getDayOfMonth())) {
-                        items.add(new Object[]{minuteOf(r.time),
-                                reminderRow(r, plainTitle(r.title) + "（提前 " + r.aheadIdx + " 天）")});
-                    }
+                    rems.add(r);
                 }
             }
-            Collections.sort(items, (a, b) -> ((Integer) a[0]) - ((Integer) b[0]));
-            for (java.lang.Object[] e : items) {
-                rows.add((View) e[1]);
+            Collections.sort(rems, (a, b) -> minuteOf(a.time) - minuteOf(b.time));
+            for (Data.Reminder r : rems) {
+                rows.add(reminderRow(r));
             }
             addBirthdayRows(y, m, d, rows);
             return rows;
@@ -229,22 +208,6 @@ public final class ReminderPages {
                 int[] bd = birthdayInYear(mem, y);
                 if (bd != null && bd[1] == m && bd[2] == d) {
                     rows.add(birthdayRow(mem, birthdayLabel(mem)));
-                    continue; // 当天只显示生日，不再重复显示「提前 N 天」
-                }
-                int ahead = mem.birthAheadIdx;
-                if (ahead > 0) {
-                    for (int by : new int[]{y, y + 1}) {
-                        int[] b = birthdayInYear(mem, by);
-                        if (b == null) {
-                            continue;
-                        }
-                        java.time.LocalDate bday = java.time.LocalDate.of(b[0], b[1], b[2]);
-                        java.time.LocalDate ad = bday.minusDays(ahead);
-                        if (ad.getYear() == y && ad.getMonthValue() == m && ad.getDayOfMonth() == d) {
-                            rows.add(birthdayRow(mem, mem.name + " 生日（提前 " + ahead + " 天）"));
-                            break;
-                        }
-                    }
                 }
             }
         }
@@ -255,7 +218,7 @@ public final class ReminderPages {
             return m.name + (age >= 0 ? " · " + age + " 岁生日" : " 生日");
         }
 
-        private LinearLayout reminderRow(final Data.Reminder r, String titleOverride) {
+        private LinearLayout reminderRow(final Data.Reminder r) {
             LinearLayout row = Ui.row();
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(Ui.dp(56));
@@ -263,7 +226,7 @@ public final class ReminderPages {
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(Ui.dp(48), ViewGroup.LayoutParams.WRAP_CONTENT);
             row.addView(time, tlp);
             LinearLayout col = Ui.col();
-            TextView t = Ui.text(titleOverride == null ? reminderTitle(r) : titleOverride, 13f, Ui.INK, true);
+            TextView t = Ui.text(reminderTitle(r), 13f, Ui.INK, true);
             t.setSingleLine(true);
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(t);
@@ -410,7 +373,7 @@ public final class ReminderPages {
             }
         }
 
-        /** 全部：明天起每条提醒在其下一次出现日各显一行（含提前 N 天的提前日），不限条数、靠滚动。 */
+        /** 全部：明天起每条提醒/生日在其下一次出现日各显一行（不体现提前），不限条数、靠滚动。 */
         private void renderUpcomingAll() {
             java.time.LocalDate tomorrow = java.time.LocalDate.of(Data.year(), Data.month(), Data.day()).plusDays(1);
             // {LocalDate, Integer 排序键（提醒用时间分钟、生日用 2000 垫底）, View}
@@ -423,14 +386,7 @@ public final class ReminderPages {
                 if (occ == null) {
                     continue;
                 }
-                entries.add(new Object[]{occ, minuteOf(r.time), reminderRow(r, null)});
-                if (r.aheadIdx > 0) {
-                    java.time.LocalDate adv = occ.minusDays(r.aheadIdx);
-                    if (!adv.isBefore(tomorrow)) {
-                        entries.add(new Object[]{adv, minuteOf(r.time),
-                                reminderRow(r, plainTitle(r.title) + "（提前 " + r.aheadIdx + " 天）")});
-                    }
-                }
+                entries.add(new Object[]{occ, minuteOf(r.time), reminderRow(r)});
             }
             for (Data.Member mem : Data.MEMBERS) {
                 int[] nb = Data.nextBirthdayOf(mem);
@@ -440,13 +396,6 @@ public final class ReminderPages {
                 java.time.LocalDate bday = java.time.LocalDate.of(nb[0], nb[1], nb[2]);
                 if (!bday.isBefore(tomorrow)) {
                     entries.add(new Object[]{bday, 2000, birthdayRow(mem, birthdayLabel(mem))});
-                }
-                int ahead = mem.birthAheadIdx;
-                if (ahead > 0) {
-                    java.time.LocalDate adv = bday.minusDays(ahead);
-                    if (!adv.isBefore(tomorrow)) {
-                        entries.add(new Object[]{adv, 2000, birthdayRow(mem, mem.name + " 生日（提前 " + ahead + " 天）")});
-                    }
                 }
             }
             if (entries.isEmpty()) {
@@ -681,7 +630,7 @@ public final class ReminderPages {
         }
 
 
-        /** 某一天是否有提醒打点：自定义提醒命中（含提前 N 天）+ 生日（当天 + 提前）。重复展开统一走 {@link Data#firesOn}。 */
+        /** 某一天是否有提醒打点：自定义提醒命中 + 生日，只按当天（不体现提前）。重复展开统一走 {@link Data#firesOn}。 */
         private boolean eventOn(int day) {
             for (Data.Reminder r : Data.REMINDERS) {
                 if (r.title.startsWith(Data.BIRTH_PREFIX)) {
@@ -689,12 +638,6 @@ public final class ReminderPages {
                 }
                 if (Data.firesOn(r, year, month, day)) {
                     return true;
-                }
-                if (r.aheadIdx > 0) {
-                    java.time.LocalDate ad = java.time.LocalDate.of(year, month, day).plusDays(r.aheadIdx);
-                    if (Data.firesOn(r, ad.getYear(), ad.getMonthValue(), ad.getDayOfMonth())) {
-                        return true;
-                    }
                 }
             }
             return hasBirthday(year, month, day);
@@ -748,6 +691,12 @@ public final class ReminderPages {
         private Segment aheadSegment;
         private EditText repeatNInput;
         private Segment unitSegment;
+        private LinearLayout customRow;
+        private int kbdPad = -1;
+        private int kbdTopWindow = -1;
+        private View focusedInput;
+        private android.view.ViewTreeObserver.OnGlobalLayoutListener kbdListener;
+        private View kbdRoot;
         private TextView dateLabel;
         private TextView clockLabel;
         private int year = Data.year();
@@ -768,6 +717,7 @@ public final class ReminderPages {
             // 吸底 CTA 浮在正文上：滚动区底部留白 = CTA 高 + CTA 底距 + 间距，滚到底时最后一行也不会被 CTA 压住
             body.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(20), Ui.dp(CTA_HEIGHT + CTA_BOTTOM + CTA_GAP));
             addBottomCta();
+            setupKeyboardAvoidance();
 
             if (editing != null) {
                 parse(editing.date, editing.time);
@@ -962,6 +912,12 @@ public final class ReminderPages {
             repeatNInput.setGravity(Gravity.CENTER);
             repeatNInput.setBackground(Ui.bg(Ui.CHIP, 8));
             repeatNInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+            repeatNInput.setOnFocusChangeListener((v, has) -> {
+                if (has) {
+                    focusedInput = v;
+                    scrollIntoView(v);
+                }
+            });
             LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(40));
             nlp.leftMargin = Ui.dp(8);
             row.addView(repeatNInput, nlp);
@@ -969,7 +925,76 @@ public final class ReminderPages {
             LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(0, Ui.dp(40), 1f);
             ulp.leftMargin = Ui.dp(8);
             row.addView(unitSegment, ulp);
+            customRow = row;
             customBox.addView(row);
+        }
+
+        /** 键盘弹出时把聚焦输入框滚到键盘上沿之上（clearance 覆盖吸底 CTA）；键盘未就绪时退回可视区上方 120dp。 */
+        private void scrollIntoView(final View v) {
+            if (v == null) {
+                return;
+            }
+            scroll.post(() -> {
+                int[] vLoc = new int[2];
+                v.getLocationInWindow(vLoc);
+                if (kbdTopWindow <= 0) {
+                    int[] sLoc = new int[2];
+                    scroll.getLocationInWindow(sLoc);
+                    int target = scroll.getScrollY() + (vLoc[1] - sLoc[1]) - Ui.dp(120);
+                    scroll.smoothScrollTo(0, Math.max(0, target));
+                    return;
+                }
+                // 以键盘上沿为基准：滚到「键盘上沿 − 吸底CTA(48+20) − 12dp」之上，既离键盘≥12dp 又不被 CTA 压住
+                int bottom = vLoc[1] + v.getHeight();
+                int clearTop = kbdTopWindow - Ui.dp(CTA_HEIGHT + CTA_BOTTOM + 12);
+                int delta = bottom - clearTop;
+                if (delta > 0) {
+                    scroll.smoothScrollTo(0, Math.max(0, scroll.getScrollY() + delta));
+                }
+            });
+        }
+
+        /** 键盘高度变化时给 ScrollView 加底部 padding（键盘高 + 24），收起还原；键盘稳定后二次滚动补偿 adjustResize 前的第一次滚不准。 */
+        private void setupKeyboardAvoidance() {
+            kbdRoot = act.findViewById(android.R.id.content);
+            if (kbdRoot == null) {
+                return;
+            }
+            kbdListener = () -> {
+                android.graphics.Rect r = new android.graphics.Rect();
+                kbdRoot.getWindowVisibleDisplayFrame(r);
+                int full = act.getResources().getDisplayMetrics().heightPixels;
+                int kbdH = full - r.bottom;
+                if (kbdH > full / 4) {
+                    kbdTopWindow = r.bottom;
+                    if (kbdPad != kbdH) {
+                        kbdPad = kbdH;
+                        scroll.setPadding(0, 0, 0, kbdH + Ui.dp(24));
+                    }
+                    final View f = focusedInput;
+                    if (f != null) {
+                        scroll.post(() -> scrollIntoView(f));
+                    }
+                } else {
+                    kbdTopWindow = -1;
+                    if (kbdPad != -1) {
+                        kbdPad = -1;
+                        scroll.setPadding(0, 0, 0, 0);
+                    }
+                }
+            };
+            kbdRoot.getViewTreeObserver().addOnGlobalLayoutListener(kbdListener);
+        }
+
+        /** 页面离开时注销键盘监听，避免闭包攥着整棵视图树泄漏。 */
+        @Override
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            if (kbdRoot != null && kbdListener != null) {
+                kbdRoot.getViewTreeObserver().removeOnGlobalLayoutListener(kbdListener);
+                kbdListener = null;
+                kbdRoot = null;
+            }
         }
 
         private void save() {

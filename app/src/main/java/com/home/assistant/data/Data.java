@@ -363,6 +363,12 @@ public final class Data {
      * 时刻取提醒的 time（无则 09:00）。通知排期从这里拿，别处不要另写一份。
      */
     public static long nextOccurrence(Reminder r, long now) {
+        // 提前提醒：通知在「出现日 − N」响（N≥1）；N=-1（不提醒）就在出现日响。列表/打点不体现。
+        return nextOccurrenceAt(r, now, r.aheadIdx > 0 ? r.aheadIdx : 0);
+    }
+
+    /** 排期核心：shift 为提前天数（0=当天），返回触发时刻毫秒，0=不再触发。 */
+    private static long nextOccurrenceAt(Reminder r, long now, int shift) {
         if (r == null) {
             return 0;
         }
@@ -385,7 +391,7 @@ public final class Data {
 
         int idx = r.repeatIndex;
         if (idx == REPEAT_ONCE) {
-            java.time.LocalDateTime at = java.time.LocalDateTime.of(anchor, time);
+            java.time.LocalDateTime at = java.time.LocalDateTime.of(anchor.minusDays(shift), time);
             return at.isAfter(nowL) ? at.atZone(zone).toInstant().toEpochMilli() : 0;
         }
         int step = 0;
@@ -400,9 +406,9 @@ public final class Data {
         }
         if (step > 0) {
             long since = java.time.temporal.ChronoUnit.DAYS.between(anchor, nowL.toLocalDate());
-            long start = Math.max(0, since / step - 1);
+            long start = Math.max(0, (since + shift) / step - 1);
             for (long i = start; ; i++) {
-                java.time.LocalDate cand = anchor.plusDays(i * step);
+                java.time.LocalDate cand = anchor.plusDays(i * step).minusDays(shift);
                 if (java.time.LocalDateTime.of(cand, time).isAfter(nowL)) {
                     return java.time.LocalDateTime.of(cand, time).atZone(zone).toInstant().toEpochMilli();
                 }
@@ -419,7 +425,7 @@ public final class Data {
             long start = Math.max(0, diff / n - 1);
             for (long i = start; ; i++) {
                 java.time.YearMonth ym = anchorYm.plusMonths(i * n);
-                java.time.LocalDate cand = ym.atDay(Math.min(ad, ym.lengthOfMonth()));
+                java.time.LocalDate cand = ym.atDay(Math.min(ad, ym.lengthOfMonth())).minusDays(shift);
                 if (java.time.LocalDateTime.of(cand, time).isAfter(nowL)) {
                     return java.time.LocalDateTime.of(cand, time).atZone(zone).toInstant().toEpochMilli();
                 }
@@ -437,7 +443,7 @@ public final class Data {
             for (long i = start; ; i++) {
                 int candYear = by + (int) (i * n);
                 int cd = Math.min(ad, java.time.YearMonth.of(candYear, am).lengthOfMonth());
-                java.time.LocalDate cand = java.time.LocalDate.of(candYear, am, cd);
+                java.time.LocalDate cand = java.time.LocalDate.of(candYear, am, cd).minusDays(shift);
                 if (java.time.LocalDateTime.of(cand, time).isAfter(nowL)) {
                     return java.time.LocalDateTime.of(cand, time).atZone(zone).toInstant().toEpochMilli();
                 }
@@ -449,10 +455,10 @@ public final class Data {
         return 0;
     }
 
-    /** 从 from（含）起，这条提醒下一次命中的公历日；不再触发返回 null。 */
+    /** 从 from（含）起，这条提醒下一次命中的公历日（列表展示用，不体现提前）；不再触发返回 null。 */
     public static java.time.LocalDate nextFireDate(Reminder r, java.time.LocalDate from) {
         long fromMs = from.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() - 1L;
-        long t = nextOccurrence(r, fromMs);
+        long t = nextOccurrenceAt(r, fromMs, 0);
         if (t <= 0) {
             return null;
         }
@@ -620,6 +626,8 @@ public final class Data {
         found.repeatIndex = REPEAT_CUSTOM;
         found.repeatN = 1;
         found.repeatUnit = UNIT_YEAR;
+        // 生日提前提醒现在只走通知排期：把成员的 birthAheadIdx 同步到生日提醒的 aheadIdx
+        found.aheadIdx = m.birthAheadIdx;
     }
 
     /**
@@ -727,6 +735,8 @@ public final class Data {
                     break;
                 }
             }
+            // 生日提前提醒只走通知排期：每次加载都把成员级 birthAheadIdx 同步进生日提醒的 aheadIdx
+            found.aheadIdx = m.birthAheadIdx;
             int stored = yearOf(found.date);
             if (stored <= 0 || stored < year()) {
                 migrateBirthdayDate(m, found);

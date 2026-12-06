@@ -54,6 +54,68 @@ public final class ArchivePages {
         return m == null || m.isEmpty() ? e.getClass().getSimpleName() : m;
     }
 
+    /** 缩略图内存缓存：key = 文件相对路径，8MB 上限，防重复解码。 */
+    private static final android.util.LruCache<String, Bitmap> THUMBS =
+            new android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
+                @Override
+                protected int sizeOf(String key, Bitmap value) {
+                    return value == null ? 0 : value.getByteCount();
+                }
+            };
+
+    /** 缩略图块：图片异步解码缩略图，非图片/失败用默认图标，PDF 右下加「PDF」角标。 */
+    static View thumbTile(final HomeActivity act, final Data.Doc d, final int sizeDp, final int radiusDp) {
+        boolean isImg = FileBox.isImage(d.name);
+        boolean pdf = FileBox.isPdf(d.name);
+        FrameLayout box = new FrameLayout(Ui.ctx());
+        box.setBackground(Ui.bg(Ui.TINT_SAND, radiusDp));
+        box.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(sizeDp), Ui.dp(sizeDp)));
+        float iconSize = sizeDp * 0.52f;
+        IconView ic = Ui.icon(isImg ? "image" : "file", iconSize, Ui.INK3);
+        box.addView(ic, new FrameLayout.LayoutParams(Ui.dp(iconSize), Ui.dp(iconSize), Gravity.CENTER));
+        if (pdf) {
+            TextView badge = Ui.text("PDF", 9f, 0xFFFFFFFF, true);
+            badge.setGravity(Gravity.CENTER);
+            badge.setBackground(Ui.bg(Ui.BRAND, 3));
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(Ui.dp(24), Ui.dp(12), Gravity.BOTTOM | Gravity.END);
+            blp.bottomMargin = Ui.dp(2);
+            blp.rightMargin = Ui.dp(2);
+            box.addView(badge, blp);
+        }
+        if (isImg && d.hasFile()) {
+            ImageView iv = new ImageView(Ui.ctx());
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setClipToOutline(true);
+            final float r = radiusDp;
+            iv.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, android.graphics.Outline o) {
+                    o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), Ui.dp(r));
+                }
+            });
+            box.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            bindThumb(act, iv, d, sizeDp);
+        }
+        return box;
+    }
+
+    private static void bindThumb(final HomeActivity act, final ImageView iv, final Data.Doc d, final int sizeDp) {
+        final String key = d.file == null ? "" : d.file;
+        Bitmap cached = key.isEmpty() ? null : THUMBS.get(key);
+        if (cached != null) {
+            iv.setImageBitmap(cached);
+            return;
+        }
+        new Thread(() -> {
+            Bitmap bmp = FileBox.image(act, d, Ui.dp(sizeDp) * 2);
+            if (bmp != null && !key.isEmpty()) {
+                THUMBS.put(key, bmp);
+            }
+            final Bitmap out = bmp;
+            act.runOnUiThread(() -> iv.setImageBitmap(out));
+        }).start();
+    }
+
     /**
      * 合同 + 证件的计数文案（数据与备份页本机数据行、档案页段标题口径共用）：
      * 只列有数据的项，任何位置都不出现「0 份」；两项都为 0 时返回 zeroFallback。
@@ -454,7 +516,7 @@ public final class ArchivePages {
             LinearLayout group = Ui.card();
             for (int i = 0; i < Data.CONTRACTS.size(); i++) {
                 final Data.Doc d = Data.CONTRACTS.get(i);
-                LinearLayout row = docRow(d, FileBox.isImage(d.name) ? "image" : "file");
+                LinearLayout row = docRow(d);
                 Ui.tap(row, v -> act.push(new DocDetail(act, d, Data.CONTRACTS, this::reload)));
                 group.addView(row);
                 if (i < Data.CONTRACTS.size() - 1) {
@@ -467,11 +529,12 @@ public final class ArchivePages {
             add(group, 8);
         }
 
-        private LinearLayout docRow(final Data.Doc d, String icon) {
+        private LinearLayout docRow(final Data.Doc d) {
             LinearLayout row = Ui.row();
             row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(62));
             row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            row.addView(Ui.iconTile(icon, 34, Ui.TINT_SAND, Ui.INK2));
+            row.addView(thumbTile(act, d, 40, 8));
             LinearLayout col = Ui.col();
             TextView nm = Ui.text(d.name, 13.5f, Ui.INK, true);
             nm.setSingleLine(true);
@@ -525,12 +588,15 @@ public final class ArchivePages {
         }
 
         private LinearLayout certCard(final Data.Doc d) {
-            LinearLayout c = Ui.card(Ui.CARD, 16, 16);
-            c.addView(Ui.iconTile("shield", 32, Ui.TINT_WARM, Ui.BRAND));
+            // 按 C 屏定高：缩略图 x16 y16、名称 y72、大小 y94、下距约 8 → 卡片 116
+            LinearLayout c = Ui.card(Ui.CARD, 16, 0);
+            c.setPadding(Ui.dp(16), Ui.dp(16), Ui.dp(16), Ui.dp(8));
+            c.setMinimumHeight(Ui.dp(116));
+            c.addView(thumbTile(act, d, 48, 10));
             TextView t = Ui.text(d.name, 13f, Ui.INK, true);
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
-            t.setPadding(0, Ui.dp(12), 0, 0);
+            t.setPadding(0, Ui.dp(8), 0, 0);
             c.addView(t);
             TextView s = Ui.text(d.hasFile() ? Data.sizeText(d.size) + " · " + d.date : d.note, 10.5f, Ui.INK3, false);
             s.setPadding(0, Ui.dp(4), 0, 0);
@@ -599,17 +665,8 @@ public final class ArchivePages {
             } else {
                 IconView icon = Ui.icon(FileBox.isImage(doc.name) ? "image" : "file", 54, Ui.INK3);
                 FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(Ui.dp(54), Ui.dp(54), Gravity.CENTER);
-                dlp.bottomMargin = Ui.dp(14);
                 preview.addView(icon, dlp);
             }
-            String hintText = bmp != null && FileBox.isPdf(doc.name) ? "PDF 首页预览 · " + Data.sizeText(doc.size)
-                    : bmp != null ? "原文件已存 · " + Data.sizeText(doc.size)
-                    : f != null && f.isFile() ? "原文件已存 · 这个格式暂不支持预览"
-                    : "还没有原文件 · 重新上传后可下载和分享";
-            TextView hint = Ui.text(hintText, 11f, Ui.INK3, false);
-            FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            hlp.bottomMargin = Ui.dp(18);
-            preview.addView(hint, hlp);
             add(preview, 4);
 
             add(Ui.section("档案信息", null), 8);

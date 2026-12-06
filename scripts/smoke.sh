@@ -353,8 +353,8 @@ SEED_EOF
 "$ADB" shell am start -n com.home.assistant/.ui.activity.HomeActivity >/dev/null
 sleep 3
 mark_dirty
-# 合同详情：预览入口（不点，避免拉起系统查看器打断冒烟）
-tap_text "合同文件"; tap_text "合同一.pdf"; expect "预览"; expect "更多"
+# 合同详情：预览入口（不点，避免拉起系统查看器打断冒烟）；列表 PDF 默认图标带角标
+tap_text "合同文件"; expect "PDF"; tap_text "合同一.pdf"; expect "预览"; expect "更多"
 tap_text "返回"; expect "合同文件"
 tap_text "返回"; expect "家庭档案"
 # 证件详情：关联成员行 + 加水印导出
