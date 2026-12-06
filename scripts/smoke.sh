@@ -209,9 +209,9 @@ expect "点开填写小区与户型"; expect "家庭住址"; expect "还没填�
 expect "合同文件"; expect "还没有合同，点这里上传"
 expect "证件资料"; expect "还没有证件，点这里上传"
 expect "家庭备忘"; expect "还没有备忘，点这里写一条"
-# 页头标题已定为「提醒」（与底部 Tab 同名），用「回到今天」「即将到期」证明进了提醒页
-tap_text "提醒"; expect "回到今天"; expect "即将到期"; expect "＋ 新增提醒"
-expect "本月没有待缴账单"; expect "本周无提醒"
+# 页头标题已定为「提醒」；本轮起账单/空态卡/家人生日卡都删，日历下方是「当日提醒」「未来提醒」
+tap_text "提醒"; expect "回到今天"; expect "今天"; expect "未来提醒"; expect "＋ 新增提醒"
+expect "这一天没有提醒"; expect "接下来 7 天没有提醒"
 tap_text "成员"; expect "家庭成员"; expect "0 位成员"; expect "还没有添加家庭成员"
 tap_text "设置"; expect "账号与安全"
 # 设置页两个新入口：数据与备份（替掉原「云端备份」）、最近更新
@@ -272,8 +272,8 @@ else
   echo "FAIL family.json 里没有「生日提醒 · Smoke」"; exit 1
 fi
 tap_text "提醒"
-# 生日提醒由「家人生日」卡承接，不进「我的提醒」；没有自定义提醒时是 B 空态卡
-expect "回到今天"; expect "本周无提醒"; expect "本周没有自定义提醒"
+# 生日归进「当日提醒」：今天那格打点 + 当日卡出现生日行
+expect "回到今天"; expect "今天"; expect "未来提醒"; expect "生日"
 # 生日取的是今天，所以今天那格必须打点（日历打点 = 账单 + 自定义提醒 + 生日自动项）
 Y="$("$ADB" shell date +%Y | tr -d '\r')"
 MM="$("$ADB" shell date +%m | tr -d '\r')"
@@ -304,57 +304,41 @@ tap_class "EditText"; fill_text "SmokeReminder"
 sleep 1   # 键盘动画期间 dump 偶尔抓不到吸底 CTA，等一下再点（曾偶发 FAIL）
 tap_text "保存提醒"
 sleep 1
-expect "我的提醒"; expect "SmokeReminder"
-echo "== 新增账单"
-# 演示数据清掉后账单没有任何新增入口，这里守住这条链路，顺便验证日期计算用的是真实时间。
-# 通知未开启态（S7 白卡）下账单卡头会被顶到导航条下方，先上滑一下再点；已开启态无副作用。
-"$ADB" shell input swipe 540 1700 540 1200 300
-sleep 1
+expect "今天"; expect "SmokeReminder"
+echo "== 账单：提醒页不再展示，但数据保留（seed 一条今天到期账单）"
+DD="$("$ADB" shell date +%d | tr -d '\r' | sed 's/^0//')"
+"$ADB" shell "run-as $PKG cat files/family.json" > "$TMPD/f.json"
+python3 - "$TMPD/f.json" "$DD" <<'PYBILL'
+import json, sys
+d = json.load(open(sys.argv[1]))
+bills = d.get("bills", [])
+if not any(b.get("name") == "SmokeBill" for b in bills):
+    bills.append({"name": "SmokeBill", "status": "出账中", "due": "每月 " + sys.argv[2] + " 日",
+                  "day": int(sys.argv[2]), "method": "自动", "paid": False})
+d["bills"] = bills
+json.dump(d, open(sys.argv[1], "w"), ensure_ascii=False)
+PYBILL
+"$ADB" push "$TMPD/f.json" /data/local/tmp/f.json >/dev/null
+"$ADB" shell am force-stop $PKG
+"$ADB" shell "run-as $PKG sh -c 'cp /data/local/tmp/f.json files/family.json'"
+"$ADB" shell am start -n com.home.assistant/.ui.activity.HomeActivity >/dev/null
+sleep 3
 mark_dirty
-tap_text "新增账单"
-expect "新增账单"
-tap_class "EditText"
-# adb shell input text 只支持 ASCII，中文会抛 NPE，所以这里用英文账单名。
-fill_text "SmokeBill"
-# 不动到期日，直接用它默认的「今天」——既避开日期对话框里数字与底层日历重名，
-# 又正好守住 days() 的「今天到期」分支。
-DD=$("$ADB" shell date +%d | tr -d '\r' | sed 's/^0//')
-echo "  到期日取今天（每月 $DD 日）"
-tap_text "保存"
-# 回到顶部：账单落库后月历上今天那格要打点（日历打点 = 账单 + 自定义提醒 + 生日自动项）
-"$ADB" shell input swipe 540 700 540 2000 300
-sleep 1
-mark_dirty
-expect "$DD日 · 今天 · 有提醒"
-# B 态首屏只露账单卡头（S17）：三行在滚动区，先上滑再断言
-"$ADB" shell input swipe 540 1700 540 900 300
-sleep 1
-mark_dirty
-expect "SmokeBill"
-BILL_JSON="$("$ADB" shell "run-as $PKG cat /data/data/$PKG/files/family.json")"
-if echo "$BILL_JSON" | grep -qF '"SmokeBill"'; then
-  echo "ok  账单已落库"
-else
-  echo "FAIL family.json 里没有「SmokeBill」"; exit 1
-fi
-if echo "$BILL_JSON" | grep -qF "每月 $DD 日"; then
-  echo "ok  账单到期日写入正确"
-else
-  echo "FAIL 账单到期日不是「每月 $DD 日」"; exit 1
-fi
-# 到期天数必须出现三种合法形态之一，不能出现负数溢出或空白。
-# 复用上面「SmokeBill」刚断言过的同一份树，不再单独 dump 一次。
+tap_text "提醒"
 ensure_dump
-if grep -qE "(距到期 [0-9]+ 天|今天到期|已逾期 [0-9]+ 天)" "$XML"; then
-  echo "ok  账单到期天数计算正常"
+if grep -qF "SmokeBill" "$XML"; then
+  echo "FAIL 提醒页不该显示账单 SmokeBill"; exit 1
 else
-  echo "FAIL 账单未能算出到期天数"; exit 1
+  echo "ok  提醒页不再显示账单"
 fi
-if grep -qF "今天到期" "$XML"; then
-  echo "ok  今天到期的账单显示「今天到期」"
+BILL_JSON="$("$ADB" shell "run-as $PKG cat files/family.json")"
+if echo "$BILL_JSON" | grep -qF '"SmokeBill"'; then
+  echo "ok  账单数据仍在 family.json"
 else
-  echo "FAIL 今天到期的账单没有显示「今天到期」"; exit 1
+  echo "FAIL 账单数据丢失"; exit 1
 fi
+tap_text "档案"
+
 echo "== 本轮新增功能：预览 / 关联成员 / 水印 / 多附件（seed 数据）"
 cat > "$TMPD/seed.json" <<'SEED_EOF'
 {"schema":2,"app":"home.assistant","property":{},"contracts":[{"id":"c1","name":"合同一.pdf","note":"","date":"2026-12-06","size":0,"file":"docs/c1.pdf","members":[]}],"certs":[{"id":"p1","name":"证件一.jpg","note":"","date":"2026-12-06","size":0,"file":"docs/p1.jpg","members":["Smoke"]}],"notes":[{"title":"SmokeNote","body":"正文","author":"我","time":"12-06","attachments":[{"id":"a1","name":"附件一.jpg","note":"","date":"2026-12-06","size":0,"file":"docs/a1.jpg","members":[]}]}],"members":[{"name":"Smoke"}],"reminders":[],"bills":[],"updates":[],"settings":{}}

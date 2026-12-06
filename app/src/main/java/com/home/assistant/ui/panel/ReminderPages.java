@@ -14,6 +14,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.home.assistant.data.Data;
+import com.home.assistant.data.Lunar;
 import com.home.assistant.data.Notify;
 import com.home.assistant.data.Store;
 import com.home.assistant.ui.activity.HomeActivity;
@@ -27,10 +28,8 @@ import com.home.assistant.ui.view.Ui;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -81,8 +80,10 @@ public final class ReminderPages {
         private int selectedDay = Data.day();
         private LinearLayout grid;
         private TextView monthLabel;
-        private final Map<Integer, LinearLayout> billRows = new HashMap<>();
-        private final Map<Data.Reminder, LinearLayout> reminderRows = new HashMap<>();
+        private TextView dayTitle;
+        private TextView dayCount;
+        private LinearLayout dayList;
+        private LinearLayout upList;
 
         public Reminders(HomeActivity a) {
             super(a);
@@ -91,8 +92,6 @@ public final class ReminderPages {
         @Override
         protected void build() {
             navInset();
-            billRows.clear();
-            reminderRows.clear();
 
             buildHead();
 
@@ -104,24 +103,313 @@ public final class ReminderPages {
             }
             add(calendarCard(), gap);
 
-            List<Data.Member> birthdays = membersWithBirthday();
-            // S17：A = 月历 → 账单 → 我的提醒 → 家人生日；B = 月历 → 空态卡 → 账单
-            if (hasCustomThisWeek()) {
-                add(billsCard(false), Ui.GAP_LIST);
-                Data.Reminder next = nearestCustom();
-                if (next != null) {
-                    add(myReminderCard(next), Ui.GAP_LIST);
+            // 日历下方两块：当日提醒（随选中日）→ 未来提醒（7 天窗口）
+            add(dayCard(), Ui.GAP_LIST);
+            add(upcomingCard(), Ui.GAP_LIST);
+            renderDay();
+            renderUpcoming();
+        }
+
+        /** 「提前 N 天」的 N（按 AHEAD 下标映射成天数：当天/1/3/7）。 */
+        private static int aheadDays() {
+            int idx = Data.num("ahead", 2);
+            switch (idx) {
+                case 1: return 1;
+                case 2: return 3;
+                case 3: return 7;
+                default: return 0;
+            }
+        }
+
+        private LinearLayout dayCard() {
+            LinearLayout card = Ui.cardTight(Ui.CARD_TIGHT);
+            LinearLayout head = Ui.row();
+            head.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(40)));
+            dayTitle = Ui.text("今天", 13f, Ui.INK2, true);
+            head.addView(dayTitle);
+            head.addView(Ui.spacer());
+            dayCount = Ui.text("", 11f, Ui.INK3, false);
+            head.addView(dayCount);
+            card.addView(head);
+            dayList = Ui.col();
+            card.addView(dayList);
+            return card;
+        }
+
+        private LinearLayout upcomingCard() {
+            LinearLayout card = Ui.cardTight(Ui.CARD_TIGHT);
+            LinearLayout head = Ui.row();
+            head.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(40)));
+            head.addView(Ui.text("未来提醒", 13f, Ui.INK2, true));
+            head.addView(Ui.spacer());
+            head.addView(Ui.text("7 天", 11f, Ui.INK3, false));
+            card.addView(head);
+            upList = Ui.col();
+            card.addView(upList);
+            return card;
+        }
+
+        /** 某天的标题：今天 → 「今天」；其它 → 「12 月 8 日 · 周二」。 */
+        private String dateTitle(int y, int m, int d) {
+            if (y == Data.year() && m == Data.month() && d == Data.day()) {
+                return "今天";
+            }
+            Calendar c = Calendar.getInstance();
+            c.set(y, m - 1, d);
+            String[] weeks = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
+            return m + " 月 " + d + " 日 · " + weeks[c.get(Calendar.DAY_OF_WEEK) - 1];
+        }
+
+        /** 该成员在 year 年的生日公历 [y,m,d]（农历折算 / 公历月末钳制）；无生日返回 null。 */
+        private int[] birthdayInYear(Data.Member m, int y) {
+            int[] l = m.lunarParts();
+            if (l != null) {
+                // fold 第 3 参数是农历年：农历 11/12 月生日公历会落到次年 1/2 月，
+                // 只按太阳年 y 去 fold 会错到再下一年。试 lunarY-1 和 lunarY，取太阳年 == y 那次。
+                int[] a = Lunar.fold(l[0], l[1], y - 1);
+                if (a != null && a[0] == y) {
+                    return a;
                 }
-                if (!birthdays.isEmpty()) {
-                    add(birthdayCard(birthdays), Ui.GAP_LIST);
+                int[] b = Lunar.fold(l[0], l[1], y);
+                if (b != null && b[0] == y) {
+                    return b;
                 }
-            } else {
-                add(emptyCard(), Ui.GAP_LIST);
-                add(billsCard(true), Ui.GAP_LIST);
-                if (!birthdays.isEmpty()) {
-                    add(birthdayCard(birthdays), Ui.GAP_LIST);
+                return null;
+            }
+            if (m.birth == null || !m.birth.matches("\\d{4}-\\d{2}-\\d{2}")) {
+                return null;
+            }
+            int bm = Integer.parseInt(m.birth.substring(5, 7));
+            int bd = Integer.parseInt(m.birth.substring(8, 10));
+            int max = java.time.YearMonth.of(y, bm).lengthOfMonth();
+            return new int[]{y, bm, Math.min(bd, max)};
+        }
+
+        /** 该日历日是否有生日相关事件（当天生日 + 提前 N 天那条），用于打点。 */
+        private boolean hasBirthday(int y, int m, int d) {
+            int ahead = aheadDays();
+            for (Data.Member mem : Data.MEMBERS) {
+                int[] bd = birthdayInYear(mem, y);
+                if (bd != null && bd[1] == m && bd[2] == d) {
+                    return true;
+                }
+                if (ahead > 0) {
+                    for (int by : new int[]{y, y + 1}) {
+                        int[] b = birthdayInYear(mem, by);
+                        if (b == null) {
+                            continue;
+                        }
+                        java.time.LocalDate bday = java.time.LocalDate.of(b[0], b[1], b[2]);
+                        java.time.LocalDate ad = bday.minusDays(ahead);
+                        if (ad.getYear() == y && ad.getMonthValue() == m && ad.getDayOfMonth() == d) {
+                            return true;
+                        }
+                    }
                 }
             }
+            return false;
+        }
+
+        /** 某天的所有展示行：自定义提醒（时间升序）+ 当天生日 + 提前提醒。 */
+        private List<View> rowsForDay(int y, int m, int d) {
+            List<View> rows = new ArrayList<>();
+            List<Data.Reminder> rems = new ArrayList<>();
+            for (Data.Reminder r : Data.REMINDERS) {
+                if (r.title.startsWith(Data.BIRTH_PREFIX)) {
+                    continue;
+                }
+                if (reminderOn(r, y, m, d)) {
+                    rems.add(r);
+                }
+            }
+            Collections.sort(rems, (a, b) -> minuteOf(a.time) - minuteOf(b.time));
+            for (Data.Reminder r : rems) {
+                rows.add(reminderRow(r));
+            }
+            addBirthdayRows(y, m, d, rows);
+            return rows;
+        }
+
+        private void addBirthdayRows(int y, int m, int d, List<View> rows) {
+            int ahead = aheadDays();
+            for (Data.Member mem : Data.MEMBERS) {
+                int[] bd = birthdayInYear(mem, y);
+                if (bd != null && bd[1] == m && bd[2] == d) {
+                    rows.add(birthdayRow(mem, mem.name + " · " + mem.age()));
+                    continue; // 当天只显示生日，不再重复显示「提前 N 天」
+                }
+                if (ahead > 0) {
+                    for (int by : new int[]{y, y + 1}) {
+                        int[] b = birthdayInYear(mem, by);
+                        if (b == null) {
+                            continue;
+                        }
+                        java.time.LocalDate bday = java.time.LocalDate.of(b[0], b[1], b[2]);
+                        java.time.LocalDate ad = bday.minusDays(ahead);
+                        if (ad.getYear() == y && ad.getMonthValue() == m && ad.getDayOfMonth() == d) {
+                            rows.add(birthdayRow(mem, mem.name + " 生日（" + AHEAD[Data.num("ahead", 2)] + "）"));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        private LinearLayout reminderRow(final Data.Reminder r) {
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(56));
+            TextView time = Ui.text(r.time == null || r.time.isEmpty() ? "--:--" : r.time, 12f, Ui.INK, true);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(Ui.dp(48), ViewGroup.LayoutParams.WRAP_CONTENT);
+            row.addView(time, tlp);
+            LinearLayout col = Ui.col();
+            TextView t = Ui.text(reminderTitle(r), 13f, Ui.INK, true);
+            t.setSingleLine(true);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col.addView(t);
+            TextView meta = Ui.text(reminderMeta(r), 10.5f, Ui.INK3, false);
+            meta.setSingleLine(true);
+            meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            meta.setPadding(0, Ui.dp(3), 0, 0);
+            col.addView(meta);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(12);
+            row.addView(col, lp);
+            row.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(row, v -> act.push(new ReminderEdit(act, r, this::reload)));
+            return row;
+        }
+
+        private LinearLayout birthdayRow(final Data.Member m, String label) {
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(56));
+            row.addView(Ui.smallPill("生日", Ui.TINT_WARM, Ui.BRAND));
+            LinearLayout col = Ui.col();
+            TextView t = Ui.text(label, 13f, Ui.INK, true);
+            t.setSingleLine(true);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            col.addView(t);
+            TextView meta = Ui.text(birthdayMeta(m), 10.5f, Ui.INK3, false);
+            meta.setSingleLine(true);
+            meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            meta.setPadding(0, Ui.dp(3), 0, 0);
+            col.addView(meta);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(8);
+            row.addView(col, lp);
+            row.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(row, v -> act.push(new MemberPages.MemberDetail(act, m)));
+            return row;
+        }
+
+        private String birthdayMeta(Data.Member m) {
+            if (m.isLunarBirth()) {
+                return "农历 " + m.lunarText();
+            }
+            if (m.birth == null || m.birth.length() < 10) {
+                return "";
+            }
+            int bm = Integer.parseInt(m.birth.substring(5, 7));
+            int bd = Integer.parseInt(m.birth.substring(8, 10));
+            return "公历 " + bm + "月" + bd + "日";
+        }
+
+        private void renderDay() {
+            dayList.removeAllViews();
+            List<View> rows = rowsForDay(year, month, selectedDay);
+            dayTitle.setText(dateTitle(year, month, selectedDay));
+            dayCount.setText(rows.isEmpty() ? "" : rows.size() + " 条");
+            if (rows.isEmpty()) {
+                TextView empty = Ui.text("这一天没有提醒", 12f, Ui.INK3, false);
+                empty.setGravity(Gravity.CENTER);
+                dayList.addView(empty, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(96)));
+                return;
+            }
+            for (int i = 0; i < rows.size(); i++) {
+                dayList.addView(rows.get(i));
+                if (i < rows.size() - 1) {
+                    dayList.addView(Ui.divider());
+                }
+            }
+        }
+
+        private void renderUpcoming() {
+            upList.removeAllViews();
+            java.time.LocalDate sel = java.time.LocalDate.of(year, month, selectedDay);
+            // 先收集 7 天里每天的行，再按「先按天截 3、再累计取 20」渲染，溢出数算得准
+            List<java.time.LocalDate> days = new ArrayList<>();
+            List<List<View>> dayRows = new ArrayList<>();
+            int totalAll = 0;
+            for (int i = 1; i <= 7; i++) {
+                java.time.LocalDate dt = sel.plusDays(i);
+                List<View> rows = rowsForDay(dt.getYear(), dt.getMonthValue(), dt.getDayOfMonth());
+                if (rows.isEmpty()) {
+                    continue;
+                }
+                days.add(dt);
+                dayRows.add(rows);
+                totalAll += rows.size();
+            }
+            if (totalAll == 0) {
+                TextView empty = Ui.text("接下来 7 天没有提醒", 12f, Ui.INK3, false);
+                empty.setGravity(Gravity.CENTER);
+                upList.addView(empty, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(96)));
+                return;
+            }
+            int shown = 0;
+            int perDayHidden = 0;
+            for (int gi = 0; gi < days.size(); gi++) {
+                final java.time.LocalDate dt = days.get(gi);
+                List<View> rows = dayRows.get(gi);
+                TextView sub = Ui.text(dateTitle(dt.getYear(), dt.getMonthValue(), dt.getDayOfMonth()), 10.5f, Ui.INK3, false);
+                sub.setPadding(0, Ui.dp(12), 0, Ui.dp(6));
+                upList.addView(sub);
+                int perDay = Math.min(3, rows.size());
+                int dayShown = 0;
+                for (int k = 0; k < perDay; k++) {
+                    if (shown >= 20) {
+                        break;
+                    }
+                    // 分割线只在「上一行已加、这一行真要加」时补，避免 20 上限截断留下悬空分割线
+                    if (dayShown > 0) {
+                        upList.addView(Ui.divider());
+                    }
+                    upList.addView(rows.get(k));
+                    shown++;
+                    dayShown++;
+                }
+                // 该日超过 3 条且还没触 20 上限：显示「还有 X 条」（X 计入 perDayHidden，避免与整卡溢出重复计）
+                if (shown < 20 && rows.size() > 3) {
+                    int more = rows.size() - 3;
+                    perDayHidden += more;
+                    TextView moreView = Ui.text("还有 " + more + " 条", 11f, Ui.BRAND, true);
+                    moreView.setPadding(0, Ui.dp(6), 0, 0);
+                    Ui.tap(moreView, v -> goTo(dt));
+                    upList.addView(moreView);
+                }
+                if (shown >= 20) {
+                    break;
+                }
+            }
+            // N = 总条数 − 已显示 − 各日「还有 X 条」之和（避免重复计）
+            int hidden = totalAll - shown - perDayHidden;
+            if (hidden > 0) {
+                TextView more = Ui.text("还有 " + hidden + " 条未显示", 11f, Ui.INK3, false);
+                more.setPadding(0, Ui.dp(8), 0, 0);
+                upList.addView(more);
+            }
+        }
+
+        /** 把选中日切到某天（跨月一起跳），重渲染月历与两个组件。 */
+        private void goTo(java.time.LocalDate dt) {
+            year = dt.getYear();
+            month = dt.getMonthValue();
+            selectedDay = dt.getDayOfMonth();
+            monthLabel.setText(year + "年" + month + "月");
+            renderCalendar();
+            renderDay();
+            renderUpcoming();
         }
 
         private void buildHead() {
@@ -225,27 +513,11 @@ public final class ReminderPages {
             selectedDay = Data.day();
             monthLabel.setText(year + "年" + month + "月");
             renderCalendar();
-            clearHighlights();
+            renderDay();
+            renderUpcoming();
+            scroll.scrollTo(0, 0);
         }
 
-        private void clearHighlights() {
-            for (LinearLayout row : reminderRows.values()) {
-                row.setBackground(null);
-            }
-            for (LinearLayout row : billRows.values()) {
-                row.setBackground(null);
-            }
-        }
-
-        private int unpaid() {
-            int n = 0;
-            for (Data.Bill b : Data.BILLS) {
-                if (!b.paid) {
-                    n++;
-                }
-            }
-            return n;
-        }
 
         private LinearLayout.LayoutParams iconLp(int sizeDp, int leftMargin) {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Ui.dp(sizeDp), Ui.dp(sizeDp));
@@ -272,12 +544,8 @@ public final class ReminderPages {
                         selectedDay = (year == Data.year() && month == Data.month()) ? Data.day() : 1;
                         monthLabel.setText(year + "年" + month + "月");
                         renderCalendar();
-                        for (LinearLayout row : reminderRows.values()) {
-                            row.setBackground(null);
-                        }
-                        for (LinearLayout row : billRows.values()) {
-                            row.setBackground(null);
-                        }
+                        renderDay();
+                        renderUpcoming();
                         grid.setTranslationX(-dir * Ui.dp(60));
                         grid.animate().translationX(0f).alpha(1f).setDuration(240).setInterpolator(Motion.EASE).start();
                     }).start();
@@ -356,18 +624,6 @@ public final class ReminderPages {
             }
         }
 
-        private boolean billOn(int day) {
-            return year == Data.year() && month == Data.month() && billDay(day);
-        }
-
-        private boolean billDay(int day) {
-            for (Data.Bill b : Data.BILLS) {
-                if (b.day == day) {
-                    return true;
-                }
-            }
-            return false;
-        }
 
         /**
          * 某一天是否有提醒（v1.3 打点口径）：
@@ -397,279 +653,25 @@ public final class ReminderPages {
         }
 
         private boolean eventOn(int day) {
-            if (billOn(day)) {
-                return true;
-            }
             for (Data.Reminder r : Data.REMINDERS) {
+                if (r.title.startsWith(Data.BIRTH_PREFIX)) {
+                    continue;
+                }
                 if (reminderOn(r, year, month, day)) {
                     return true;
                 }
             }
-            return false;
+            return hasBirthday(year, month, day);
         }
 
         private void selectDay(int day) {
             selectedDay = day;
             renderCalendar();
-            View hit = null;
-            for (Map.Entry<Data.Reminder, LinearLayout> e : reminderRows.entrySet()) {
-                boolean on = reminderOn(e.getKey(), year, month, day);
-                e.getValue().setBackground(on ? Ui.bg(Ui.TINT_WARM, 12) : null);
-                if (on && hit == null) {
-                    hit = e.getValue();
-                }
-            }
-            for (Map.Entry<Integer, LinearLayout> e : billRows.entrySet()) {
-                boolean on = billOn(e.getKey()) && e.getKey() == day;
-                e.getValue().setBackground(on ? Ui.bg(Ui.TINT_WARM, 12) : null);
-                if (on && hit == null) {
-                    hit = e.getValue();
-                }
-            }
-            if (hit == null) {
-                return;
-            }
-            final View target = hit;
-            scroll.post(() -> {
-                scroll.smoothScrollTo(0, Math.max(0, offsetInBody(target) - Ui.dp(140)));
-                Motion.flash(target, 0xFFF7E4D8, Ui.TINT_WARM);
-            });
+            renderDay();
+            renderUpcoming();
         }
 
-        private int offsetInBody(View v) {
-            int y = 0;
-            while (v != null && v != body) {
-                y += v.getTop();
-                v = v.getParent() instanceof View ? (View) v.getParent() : null;
-            }
-            return y;
-        }
 
-        private LinearLayout billsCard(boolean emptyState) {
-            LinearLayout bills = Ui.cardTight(Ui.CARD_TIGHT);
-            LinearLayout billsHead = Ui.row();
-            billsHead.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(26)));
-            billsHead.addView(Ui.text("即将到期", 13f, Ui.INK2, true));
-            billsHead.addView(Ui.spacer());
-            // S9：两屏都不再显示页头副行后，待缴汇总挂在空态页的账单卡头；A 屏账单卡不变
-            String qty = emptyState
-                    ? unpaid() + " 笔待缴 · 共 " + Data.BILLS.size() + " 笔"
-                    : "共 " + Data.BILLS.size() + " 笔";
-            billsHead.addView(Ui.text(qty, 11f, Ui.INK3, false));
-
-            // 演示数据清掉后账单没有任何新增入口，待缴区会成为一块只能看不能用的死区。
-            TextView addBill = Ui.text("＋ 新增", 11f, Ui.BRAND, true);
-            addBill.setPadding(Ui.dp(8), Ui.dp(3), Ui.dp(8), Ui.dp(3));
-            addBill.setBackground(Ui.bg(Ui.TINT_WARM, 11));
-            addBill.setContentDescription("新增账单");
-            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            alp.leftMargin = Ui.dp(8);
-            Ui.tap(addBill, v -> act.push(new BillEdit(act)));
-            billsHead.addView(addBill, alp);
-            bills.addView(billsHead);
-
-            if (Data.BILLS.isEmpty()) {
-                bills.addView(Ui.text("本月没有待缴账单", 12f, Ui.INK3, false));
-            }
-            for (int i = 0; i < Data.BILLS.size(); i++) {
-                final Data.Bill b = Data.BILLS.get(i);
-                LinearLayout row = billRow(b);
-                bills.addView(row);
-                billRows.put(b.day, row);
-                if (i < Data.BILLS.size() - 1) {
-                    bills.addView(Ui.divider());
-                }
-            }
-            return bills;
-        }
-
-        /** 家人生日：按「距下次生日天数」升序，点行进成员详情（日期 / 重复只读）。 */
-        private LinearLayout birthdayCard(List<Data.Member> list) {
-            LinearLayout card = Ui.cardTight(Ui.CARD_TIGHT);
-            LinearLayout head = Ui.row();
-            head.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(23)));
-            head.addView(Ui.text("家人生日", 13f, Ui.INK2, true));
-            head.addView(Ui.spacer());
-            head.addView(Ui.text("共 " + list.size() + " 位", 11f, Ui.INK3, false));
-            card.addView(head);
-            for (int i = 0; i < list.size(); i++) {
-                final Data.Member m = list.get(i);
-                LinearLayout row = Ui.row();
-                row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(53)));
-                row.addView(Ui.initials(m.name, 34));
-                LinearLayout col = Ui.col();
-                col.addView(Ui.text(m.name + " · " + m.role, 13f, Ui.INK, true));
-                TextView meta = Ui.text(birthMeta(m), 10.5f, Ui.INK3, false);
-                // 超长（闰四月初九 + 天数 + 每年）单行省略，不撑高 53 的行
-                meta.setSingleLine(true);
-                meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                meta.setPadding(0, Ui.dp(3), 0, 0);
-                col.addView(meta);
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                lp.leftMargin = Ui.dp(12);
-                row.addView(col, lp);
-                row.addView(Ui.smallPill(AHEAD[Data.num("ahead", 2)], Ui.TINT_SAND, Ui.INK2));
-                Ui.tap(row, v -> act.push(new MemberPages.MemberDetail(act, m)));
-                card.addView(row);
-                if (i < list.size() - 1) {
-                    card.addView(Ui.divider());
-                }
-            }
-            return card;
-        }
-
-        /** 我的提醒：只展示本屏这条，点行或「查看全部 ›」都直接进编辑页（不设列表页，删除在编辑页内）。 */
-        private LinearLayout myReminderCard(final Data.Reminder r) {
-            LinearLayout card = Ui.cardTight(Ui.CARD_TIGHT);
-            LinearLayout head = Ui.row();
-            head.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(25)));
-            head.addView(Ui.text("我的提醒", 13f, Ui.INK2, true));
-            head.addView(Ui.spacer());
-            TextView all = Ui.text("查看全部", 11f, Ui.INK3, false);
-            all.setContentDescription("查看全部提醒");
-            head.addView(all);
-            IconView chev = Ui.icon("chev", 12, Ui.INK3);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(Ui.dp(12), Ui.dp(12));
-            clp.leftMargin = Ui.dp(4);
-            head.addView(chev, clp);
-            card.addView(head);
-
-            LinearLayout row = Ui.row();
-            row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(53)));
-            LinearLayout col = Ui.col();
-            col.addView(Ui.text(reminderTitle(r), 13f, Ui.INK, true));
-            TextView meta = Ui.text(reminderMeta(r), 10.5f, Ui.INK3, false);
-            meta.setPadding(0, Ui.dp(3), 0, 0);
-            col.addView(meta);
-            row.addView(col, Ui.weight(0, 1f));
-            row.addView(Ui.icon("chev", 14, Ui.INK3));
-
-            final Runnable open = () -> act.push(new ReminderEdit(act, r, this::reload));
-            Ui.tap(row, v -> open.run());
-            Ui.tap(all, v -> open.run());
-            Ui.tap(chev, v -> open.run());
-            card.addView(row);
-            reminderRows.put(r, row);
-            return card;
-        }
-
-        /** B 空态卡：内边距 22 / 间距 12 是明写例外（S11），不复用 cardTight。 */
-        private LinearLayout emptyCard() {
-            LinearLayout card = Ui.card(Ui.CARD, 16, 22);
-
-            FrameLayout icon = new FrameLayout(Ui.ctx());
-            icon.setBackground(Ui.bg(Ui.TINT_WARM, 12));
-            icon.addView(Ui.icon("bell", 22, Ui.BRAND),
-                    new FrameLayout.LayoutParams(Ui.dp(22), Ui.dp(22), Gravity.CENTER));
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.dp(40), Ui.dp(40));
-            ilp.gravity = Gravity.CENTER_HORIZONTAL;
-            card.addView(icon, ilp);
-
-            TextView title = Ui.text("本周无提醒", 14f, Ui.INK, true);
-            title.setGravity(Gravity.CENTER);
-            title.setPadding(0, Ui.dp(12), 0, 0);
-            card.addView(title);
-
-            TextView desc = Ui.text("本周没有自定义提醒。点右上角「新增提醒」记一条；给成员补上生日，系统会自动生成生日提醒。",
-                    12f, Ui.INK3, false);
-            desc.setGravity(Gravity.CENTER);
-            desc.setLineSpacing(Ui.dp(2), 1f);
-            desc.setPadding(0, Ui.dp(12), 0, Ui.dp(10));
-            card.addView(desc);
-
-            TextView primary = Ui.pill("＋新增提醒", true);
-            Ui.tap(primary, v -> act.push(new ReminderEdit(act, null, this::reload)));
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(38));
-            plp.gravity = Gravity.CENTER_HORIZONTAL;
-            card.addView(primary, plp);
-
-            TextView secondary = Ui.ghost("去成员页补生日");
-            Ui.tap(secondary, v -> act.showTab(2));
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(36));
-            slp.gravity = Gravity.CENTER_HORIZONTAL;
-            slp.topMargin = Ui.dp(12);
-            card.addView(secondary, slp);
-            return card;
-        }
-
-        /**
-         * 空态判定（S23）= 只看自定义提醒：本周（今天所在周，周日为起点）没有任何自定义提醒 → 空态。
-         * 账单与生日各有独立卡片，不影响这里的判定；生日自动项也不算自定义提醒。
-         */
-        private boolean hasCustomThisWeek() {
-            Calendar start = Calendar.getInstance();
-            start.set(Calendar.HOUR_OF_DAY, 0);
-            start.set(Calendar.MINUTE, 0);
-            start.set(Calendar.SECOND, 0);
-            start.set(Calendar.MILLISECOND, 0);
-            start.add(Calendar.DAY_OF_MONTH, -(start.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY));
-            for (int i = 0; i < 7; i++) {
-                Calendar c = (Calendar) start.clone();
-                c.add(Calendar.DAY_OF_MONTH, i);
-                int y = c.get(Calendar.YEAR);
-                int m = c.get(Calendar.MONTH) + 1;
-                int d = c.get(Calendar.DAY_OF_MONTH);
-                for (Data.Reminder r : Data.REMINDERS) {
-                    if (r.title.startsWith(Data.BIRTH_PREFIX)) {
-                        continue;
-                    }
-                    if (reminderOn(r, y, m, d)) {
-                        return true;
-                    }
-                }
-            }
-            return false;
-        }
-
-        /**
-         * 「我的提醒」卡的这一条 = 最近即将触发的一条（S22：按触发时间，不是按创建顺序）。
-         * 未来 400 天内找不到就退回最近一条已触发的自定义提醒，卡不空着。
-         */
-        private Data.Reminder nearestCustom() {
-            Calendar now = Calendar.getInstance();
-            int nowMinute = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
-            Calendar start = (Calendar) now.clone();
-            start.set(Calendar.HOUR_OF_DAY, 0);
-            start.set(Calendar.MINUTE, 0);
-            start.set(Calendar.SECOND, 0);
-            start.set(Calendar.MILLISECOND, 0);
-            for (int i = 0; i < 400; i++) {
-                Calendar c = (Calendar) start.clone();
-                c.add(Calendar.DAY_OF_MONTH, i);
-                int y = c.get(Calendar.YEAR);
-                int m = c.get(Calendar.MONTH) + 1;
-                int d = c.get(Calendar.DAY_OF_MONTH);
-                Data.Reminder best = null;
-                int bestMinute = Integer.MAX_VALUE;
-                for (Data.Reminder r : Data.REMINDERS) {
-                    if (r.title.startsWith(Data.BIRTH_PREFIX)) {
-                        continue;
-                    }
-                    if (!reminderOn(r, y, m, d)) {
-                        continue;
-                    }
-                    int minute = minuteOf(r.time);
-                    // 今天已经过点的时段不算「即将触发」
-                    if (i == 0 && minute <= nowMinute) {
-                        continue;
-                    }
-                    if (minute < bestMinute) {
-                        bestMinute = minute;
-                        best = r;
-                    }
-                }
-                if (best != null) {
-                    return best;
-                }
-            }
-            for (Data.Reminder r : Data.REMINDERS) {
-                if (!r.title.startsWith(Data.BIRTH_PREFIX)) {
-                    return r;
-                }
-            }
-            return null;
-        }
 
         private static int minuteOf(String time) {
             java.util.regex.Matcher mt = Pattern.compile("(\\d{1,2}):(\\d{2})").matcher(time == null ? "" : time);
@@ -679,55 +681,6 @@ public final class ReminderPages {
             return Integer.parseInt(mt.group(1)) * 60 + Integer.parseInt(mt.group(2));
         }
 
-        private List<Data.Member> membersWithBirthday() {
-            List<Data.Member> list = new ArrayList<>();
-            for (Data.Member m : Data.MEMBERS) {
-                if (m.birth != null && m.birth.matches("\\d{4}-\\d{2}-\\d{2}")) {
-                    list.add(m);
-                }
-            }
-            Collections.sort(list, (a, b) -> daysToBirthday(a) - daysToBirthday(b));
-            return list;
-        }
-
-        private String birthMeta(Data.Member m) {
-            int[] next = Data.nextBirthdayOf(m);
-            if (next == null) {
-                return "";
-            }
-            int days = daysFromToday(next);
-            String left = days == 0 ? "今天生日" : "还有 " + days + " 天";
-            // 农历生日：主显示农历原文，天数仍按折算后的公历算（闰月带「闰」）
-            String when = m.isLunarBirth() ? "农历 " + m.lunarText() : next[1] + "月" + next[2] + "日";
-            return when + " · " + left + " · 每年";
-        }
-
-        /** 折算后的下一次生日距今天几天（当天 = 0）。 */
-        private static int daysFromToday(int[] next) {
-            java.time.LocalDate today = java.time.LocalDate.now();
-            java.time.LocalDate target = java.time.LocalDate.of(next[0], next[1], next[2]);
-            return (int) java.time.temporal.ChronoUnit.DAYS.between(today, target);
-        }
-
-        private static int daysToBirthday(Data.Member m) {
-            int[] next = Data.nextBirthdayOf(m);
-            return next == null ? Integer.MAX_VALUE : daysFromToday(next);
-        }
-
-        /** 今年生日还没过就是今年，当天也算今年；2 月 29 日在平年钳到 2 月 28 日。 */
-        private static Calendar nextBirthday(Calendar today, int m, int d) {
-            Calendar c = (Calendar) today.clone();
-            for (int i = 0; i < 2; i++) {
-                c.set(Calendar.DAY_OF_MONTH, 1);
-                c.set(Calendar.MONTH, m - 1);
-                c.set(Calendar.DAY_OF_MONTH, Math.min(d, c.getActualMaximum(Calendar.DAY_OF_MONTH)));
-                if (!c.before(today)) {
-                    return c;
-                }
-                c.add(Calendar.YEAR, 1);
-            }
-            return c;
-        }
 
         private String reminderTitle(Data.Reminder r) {
             return plainTitle(r.title);
@@ -739,60 +692,7 @@ public final class ReminderPages {
             return date + clock + " · " + r.repeat + " · 本机提醒";
         }
 
-        private LinearLayout billRow(final Data.Bill b) {
-            LinearLayout row = Ui.row();
-            // 行高按设计 54：图标 34 居中即上下各 10，内容列 40 居中即上下各 7（实测原先 61）。
-            // 用最小高度而不是死高，账单名过长换行时不会把第二行裁掉
-            row.setMinimumHeight(Ui.dp(54));
-            LinearLayout col = Ui.col();
-            LinearLayout nameRow = Ui.row();
-            nameRow.addView(Ui.text(b.name, 13f, Ui.INK, true));
-            final TextView status = Ui.smallPill(b.paid ? "已缴费" : b.status,
-                    b.paid ? Ui.TINT_SAGE : (b.status.equals("出账中") ? Ui.TINT_WARM : Ui.TINT_SAND),
-                    b.paid ? Ui.OK : Ui.INK2);
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            slp.leftMargin = Ui.dp(8);
-            nameRow.addView(status, slp);
-            col.addView(nameRow);
-            TextView meta = Ui.text(b.due + " · " + b.days() + " · " + b.method, 10.5f, Ui.INK3, false);
-            meta.setPadding(0, Ui.dp(5), 0, 0);
-            col.addView(meta);
-            row.addView(col, Ui.weight(0, 1f));
 
-            final TextView pay = Ui.ghost(b.paid ? "已缴费" : "去缴费");
-            if (b.paid) {
-                pay.setTextColor(Ui.OK);
-            }
-            Ui.tap(pay, v -> {
-                if (b.paid) {
-                    Overlay.confirm(act, "撤销「" + b.name + "」的缴费？", "撤销后这一笔会重新记入待缴。", "撤销", true, () -> {
-                        b.paid = false;
-                        Data.log(Data.ME.name, "撤销「" + b.name + "」缴费");
-                        Store.save(act);
-                        reload();
-                    });
-                    return;
-                }
-                pay.setText("处理中…");
-                pay.setEnabled(false);
-                pay.postDelayed(() -> {
-                    b.paid = true;
-                    b.status = "已缴费";
-                    status.setText("已缴费");
-                    status.setBackground(Ui.bg(Ui.TINT_SAGE, 8));
-                    status.setTextColor(Ui.OK);
-                    pay.setText("已缴费");
-                    pay.setTextColor(Ui.OK);
-                    pay.setBackground(Ui.bg(Ui.TINT_SAGE, 12));
-                    pay.setEnabled(true);
-                    Data.log(Data.ME.name, "标记「" + b.name + "」已缴费");
-                    Store.save(act);
-                    Overlay.toast(act, b.name + " 已记入本月缴费记录");
-                }, 500L);
-            });
-            row.addView(pay);
-            return row;
-        }
     }
 
     public static class ReminderEdit extends Page {
@@ -1193,93 +1093,5 @@ public final class ReminderPages {
         }
     }
 
-    /** 新增账单：账单名 + 每月到期日 + 缴费方式，保存后回到提醒页并立刻参与即将到期计算。 */
-    public static class BillEdit extends Page {
-        private EditText nameInput;
-        private TextView dateLabel;
-        private int day = Data.day();
 
-        public BillEdit(HomeActivity a) {
-            super(a, "新增账单", "保存", null);
-        }
-
-        @Override
-        protected void build() {
-            setRightAction(this::save);
-
-            LinearLayout card = Ui.card();
-            card.addView(Ui.text("账单名称", 10.5f, Ui.INK3, false));
-            nameInput = new EditText(Ui.ctx());
-            nameInput.setHint("例如：物业费");
-            nameInput.setHintTextColor(Ui.INK3);
-            nameInput.setTextColor(Ui.INK);
-            nameInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-            nameInput.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            nameInput.setBackground(null);
-            nameInput.setPadding(0, Ui.dp(8), 0, Ui.dp(6));
-            nameInput.setSingleLine(true);
-            card.addView(nameInput);
-            add(card, 4);
-
-            add(Ui.section("到期日", null), 8);
-            LinearLayout due = Ui.card();
-            LinearLayout dueRow = Ui.row();
-            dueRow.addView(Ui.text("每月", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
-            dateLabel = Ui.text(day + " 日", 13.5f, Ui.INK, true);
-            dueRow.addView(dateLabel);
-            dueRow.addView(Ui.icon("chev", 14, Ui.INK3));
-            Ui.tap(dueRow, v -> new DatePickerDialog(act, (picker, y, m, d) -> {
-                day = d;
-                dateLabel.setText(day + " 日");
-            }, Data.year(), Data.month() - 1, day).show());
-            due.addView(dueRow);
-            due.addView(Ui.divider());
-            due.addView(switchRow("同时在日历上标出", Data.on("billCal", true), on -> {
-                Data.set("billCal", on);
-                Store.save(act);
-            }));
-            add(due);
-
-            add(Ui.section("缴费方式", null), 8);
-            final LinearLayout method = Ui.card();
-            final TextView methodLabel = Ui.text("微信自动扣款", 13.5f, Ui.INK, true);
-            LinearLayout mRow = Ui.row();
-            mRow.addView(Ui.text("扣款渠道", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
-            mRow.addView(methodLabel);
-            mRow.addView(Ui.icon("chev", 14, Ui.INK3));
-            final String[] METHODS = {"微信自动扣款", "支付宝自动扣款", "银行卡代扣", "手动缴费"};
-            Ui.tap(mRow, v -> Overlay.sheet(act, "选择缴费方式", METHODS, null, index -> {
-                methodLabel.setText(METHODS[index]);
-            }));
-            method.addView(mRow);
-            add(method);
-
-            TextView tip = Ui.text("账单会按月重复，到期前会按「提醒设置」里的提前天数提示。", 11f, Ui.INK3, false);
-            tip.setLineSpacing(Ui.dp(4), 1f);
-            tip.setPadding(0, Ui.dp(10), 0, 0);
-            add(tip);
-        }
-
-        private void save() {
-            String name = nameInput.getText().toString().trim();
-            if (name.isEmpty()) {
-                Overlay.toast(act, "账单名称不能为空");
-                nameInput.setBackground(Ui.strokeBg(0x00000000, 8, Ui.DANGER, 1));
-                return;
-            }
-            for (Data.Bill b : Data.BILLS) {
-                if (b.name.equals(name)) {
-                    Overlay.toast(act, "已经有一笔叫「" + name + "」的账单了");
-                    return;
-                }
-            }
-            String due = "每月 " + day + " 日";
-            Data.Bill b = new Data.Bill(name, "待缴费", due, day, "微信自动扣款");
-            Data.BILLS.add(b);
-            Data.log(Data.ME.name, "新增账单「" + name + "」");
-            Store.save(act);
-            act.pop();
-            Overlay.toast(act, "已添加「" + name + "」· " + b.days());
-        }
-    }
 }
