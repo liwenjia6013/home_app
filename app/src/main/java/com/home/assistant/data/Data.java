@@ -153,6 +153,10 @@ public final class Data {
         public String attachFile = "";
         /** 多份附件（新结构）；旧数据 attach/attachFile 读入时迁成 1 份。 */
         public java.util.List<Data.Doc> attachments = new java.util.ArrayList<>();
+        /** 内容块（新结构）；老笔记无块时内存里当单个 p 块，由 NoteBlocks.parse 补齐。 */
+        public java.util.List<Data.NoteBlock> blocks = new java.util.ArrayList<>();
+        /** 该笔记在文件里是否有 blocks（老笔记 false，编辑保存/勾选后才 true，避免打开就改写文件）。 */
+        public boolean hasBlocks = false;
 
         public Note(String title, String body, String author, String time, boolean pinned, String attach) {
             this.title = title;
@@ -161,6 +165,30 @@ public final class Data {
             this.time = time;
             this.pinned = pinned;
             this.attach = attach;
+        }
+    }
+
+    /** 备忘内容块：type = p / todo / table / divider / 未知（原样保留 raw）。 */
+    public static final class NoteBlock {
+        public String type;
+        public String text;
+        public java.util.List<NoteItem> items;
+        public java.util.List<java.util.List<String>> rows;
+        public org.json.JSONObject raw;
+
+        public NoteBlock(String type) {
+            this.type = type;
+        }
+    }
+
+    /** 待办清单里的一项。 */
+    public static final class NoteItem {
+        public String text;
+        public boolean done;
+
+        public NoteItem(String text, boolean done) {
+            this.text = text;
+            this.done = done;
         }
     }
 

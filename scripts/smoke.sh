@@ -360,7 +360,7 @@ tap_text "档案"
 
 echo "== 本轮新增功能：预览 / 关联成员 / 水印 / 多附件（seed 数据）"
 cat > "$TMPD/seed.json" <<'SEED_EOF'
-{"schema":2,"app":"home.assistant","property":{},"contracts":[{"id":"c1","name":"合同一.pdf","note":"","date":"2026-12-06","size":0,"file":"docs/c1.pdf","members":[]}],"certs":[{"id":"p1","name":"证件一.jpg","note":"","date":"2026-12-06","size":0,"file":"docs/p1.jpg","members":["Smoke"]}],"notes":[{"title":"SmokeNote","body":"正文","author":"我","time":"12-06","attachments":[{"id":"a1","name":"附件一.jpg","note":"","date":"2026-12-06","size":0,"file":"docs/a1.jpg","members":[]}]}],"members":[{"name":"Smoke"}],"reminders":[],"bills":[],"updates":[],"settings":{}}
+{"schema":2,"app":"home.assistant","property":{},"contracts":[{"id":"c1","name":"合同一.pdf","note":"","date":"2026-12-06","size":0,"file":"docs/c1.pdf","members":[]}],"certs":[{"id":"p1","name":"证件一.jpg","note":"","date":"2026-12-06","size":0,"file":"docs/p1.jpg","members":["Smoke"]}],"notes":[{"title":"SmokeNote","body":"正文\n☐ 买牛奶\n☑ 买鸡蛋\n项目 | 数量\n牛奶 | 2\n———","author":"我","time":"12-06","attachments":[{"id":"a1","name":"附件一.jpg","note":"","date":"2026-12-06","size":0,"file":"docs/a1.jpg","members":[]}],"blocks":[{"type":"p","text":"正文"},{"type":"todo","items":[{"text":"买牛奶","done":false},{"text":"买鸡蛋","done":true}]},{"type":"table","rows":[["项目","数量"],["牛奶","2"]]},{"type":"divider"}]}],"members":[{"name":"Smoke"}],"reminders":[],"bills":[],"updates":[],"settings":{}}
 SEED_EOF
 "$ADB" push "$TMPD/seed.json" /data/local/tmp/seed.json >/dev/null
 "$ADB" shell am force-stop $PKG
@@ -384,6 +384,8 @@ tap_text "家庭备忘"; expect "SmokeNote"
 # 有笔记时搜索框 + 分段 + 计数行都出现（0 条时隐藏）
 expect "搜索标题或内容"; expect "全部"; expect "有附件"; expect "1 条笔记"
 tap_text "SmokeNote"; expect "附件 · 1 份"; expect "添加附件"
+# 块渲染：待办项文本、表格表头单元格都要渲染出来（分割线 0 高不可见，不判像素，交设备用例）
+expect "买鸡蛋"; expect "数量"
 tap_text "返回"; expect "家庭备忘"
 tap_text "返回"; expect "家庭档案"
 

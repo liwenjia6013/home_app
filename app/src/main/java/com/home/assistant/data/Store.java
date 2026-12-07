@@ -761,12 +761,16 @@ public final class Store {
     private static JSONArray notes() throws Exception {
         JSONArray out = new JSONArray();
         for (Data.Note n : Data.NOTES) {
-            out.put(new JSONObject()
+            JSONObject o = new JSONObject()
                     .put("title", n.title)
                     .put("body", n.body)
                     .put("author", n.author)
                     .put("time", n.time)
-                    .put("attachments", docs(n.attachments)));
+                    .put("attachments", docs(n.attachments));
+            if (n.hasBlocks) {
+                o.put("blocks", NoteBlocks.write(n.blocks));
+            }
+            out.put(o);
         }
         return out;
     }
@@ -1038,6 +1042,18 @@ public final class Store {
             if (base == null && n.attachments.isEmpty() && !attach.isEmpty()) {
                 n.attachments.add(new Data.Doc(attach, attach, attach, n.time, 0L,
                         n.attachFile == null || n.attachFile.isEmpty() ? null : n.attachFile));
+            }
+            // 有 blocks 就读块、以块为准重算 body；老备份无 blocks 保留本机 blocks（同 attachments 口径），
+            // 内存重算 body、不写盘；blocks:[] 空数组按无块处理、走保留本机分支
+            JSONArray arr = has(o, "blocks") ? o.optJSONArray("blocks") : null;
+            if (arr != null && arr.length() > 0) {
+                NoteBlocks.read(n, arr);
+                n.hasBlocks = true;
+                n.body = NoteBlocks.body(n.blocks);
+            } else if (base != null && base.hasBlocks) {
+                n.blocks = new java.util.ArrayList<>(base.blocks);
+                n.hasBlocks = true;
+                n.body = NoteBlocks.body(n.blocks);
             }
             if (base == null) {
                 Data.NOTES.add(n);

@@ -185,7 +185,7 @@ public final class NotePages {
                 }
                 if (!q.isEmpty()) {
                     boolean hit = (n.title != null && n.title.toLowerCase().contains(q))
-                            || (n.body != null && n.body.toLowerCase().contains(q));
+                            || com.home.assistant.data.NoteBlocks.searchText(n).toLowerCase().contains(q);
                     if (!hit) {
                         continue;
                     }
@@ -441,7 +441,7 @@ public final class NotePages {
             TextView meta = Ui.text(note.author + " · " + note.time, 10.5f, Ui.INK3, false);
             meta.setPadding(0, Ui.dp(8), 0, Ui.dp(16));
             add(meta);
-            add(Ui.body(RichText.rich(note.body)));
+            renderBlocks();
 
             if (!note.attachments.isEmpty()) {
                 add(Ui.section("附件 · " + note.attachments.size() + " 份", null), 14);
@@ -493,6 +493,133 @@ public final class NotePages {
                 });
             });
             add(actions, 22);
+        }
+
+        private void renderBlocks() {
+            com.home.assistant.data.NoteBlocks.parse(note);
+            int idx = 0;
+            for (Data.NoteBlock b : note.blocks) {
+                float top = idx == 0 ? 0 : 12;
+                if ("p".equals(b.type)) {
+                    add(Ui.body(RichText.rich(b.text)), top);
+                } else if ("todo".equals(b.type)) {
+                    add(todoBlock(b), top);
+                } else if ("table".equals(b.type)) {
+                    add(tableBlock(b), top);
+                } else if ("divider".equals(b.type)) {
+                    View line = new View(Ui.ctx());
+                    line.setBackgroundColor(Ui.LINE);
+                    add(line, top, Ui.dp(1));
+                } else {
+                    continue;  // 未知块跳过渲染
+                }
+                idx++;
+            }
+        }
+
+        private View todoBlock(final Data.NoteBlock b) {
+            LinearLayout card = Ui.card(Ui.CARD, 14, 14);
+            if (b.items != null) {
+                for (final Data.NoteItem it : b.items) {
+                    LinearLayout row = Ui.row();
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
+                    final TextView cb = Ui.text(it.done ? "✓" : "", 12f, 0xFFFFFFFF, true);
+                    cb.setGravity(Gravity.CENTER);
+                    cb.setBackground(Ui.bg(it.done ? Ui.BRAND : 0x00000000, 11));
+                    if (!it.done) {
+                        cb.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
+                    }
+                    cb.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+                    row.addView(cb);
+                    final TextView t = Ui.text(it.text, 13f, it.done ? Ui.INK3 : Ui.INK, false);
+                    if (it.done) {
+                        t.setPaintFlags(t.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+                    }
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                    lp.leftMargin = Ui.dp(10);
+                    row.addView(t, lp);
+                    Ui.tap(row, v -> {
+                        it.done = !it.done;
+                        note.body = com.home.assistant.data.NoteBlocks.body(note.blocks);
+                        note.hasBlocks = true;
+                        Store.save(act);
+                        cb.setText(it.done ? "✓" : "");
+                        cb.setBackground(Ui.bg(it.done ? Ui.BRAND : 0x00000000, 11));
+                        if (!it.done) {
+                            cb.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
+                        }
+                        t.setTextColor(it.done ? Ui.INK3 : Ui.INK);
+                        if (it.done) {
+                            t.setPaintFlags(t.getPaintFlags() | android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+                        } else {
+                            t.setPaintFlags(t.getPaintFlags() & ~android.graphics.Paint.STRIKE_THRU_TEXT_FLAG);
+                        }
+                    });
+                    card.addView(row);
+                }
+            }
+            return card;
+        }
+
+        private View tableBlock(final Data.NoteBlock b) {
+            int cols = (b.rows == null || b.rows.isEmpty()) ? 1 : b.rows.get(0).size();
+            LinearLayout card = Ui.card(Ui.CARD, 0, 0);
+            if (b.rows == null) {
+                return card;
+            }
+            if (cols <= 4) {
+                LinearLayout table = Ui.col();
+                for (int i = 0; i < b.rows.size(); i++) {
+                    if (i > 0) {
+                        table.addView(hLine());
+                    }
+                    table.addView(gridRow(b.rows.get(i), i == 0, false));
+                }
+                card.addView(table);
+                return card;
+            }
+            android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(Ui.ctx());
+            hsv.setHorizontalScrollBarEnabled(false);
+            LinearLayout inner = Ui.col();
+            inner.setMinimumWidth(Ui.dp(88 * cols));
+            for (int i = 0; i < b.rows.size(); i++) {
+                if (i > 0) {
+                    inner.addView(hLine());
+                }
+                inner.addView(gridRow(b.rows.get(i), i == 0, true));
+            }
+            hsv.addView(inner);
+            card.addView(hsv);
+            return card;
+        }
+
+        private View hLine() {
+            View h = new View(Ui.ctx());
+            h.setBackgroundColor(Ui.LINE);
+            h.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(1)));
+            return h;
+        }
+
+        private View gridRow(List<String> cells, boolean head, boolean wide) {
+            LinearLayout row = Ui.row();
+            for (int j = 0; j < cells.size(); j++) {
+                if (j > 0) {
+                    View v = new View(Ui.ctx());
+                    v.setBackgroundColor(Ui.LINE);
+                    row.addView(v, new LinearLayout.LayoutParams(Ui.dp(1), Ui.dp(36)));
+                }
+                TextView cell = Ui.text(cells.get(j), head ? 12f : 12.5f, head ? Ui.INK : Ui.INK2, head);
+                cell.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                cell.setPadding(Ui.dp(10), 0, Ui.dp(10), 0);
+                if (head) {
+                    cell.setBackgroundColor(Ui.TINT_SAND);
+                }
+                row.addView(cell, wide
+                        ? new LinearLayout.LayoutParams(Ui.dp(88), Ui.dp(36))
+                        : new LinearLayout.LayoutParams(0, Ui.dp(36), 1f));
+            }
+            return row;
         }
 
         private View attachRow(final Data.Doc d) {
@@ -645,10 +772,12 @@ public final class NotePages {
         private static final int REQ_ATTACH = 4201;
         private final Data.Note editing;
         private final Runnable after;
-        private EditText editor;
-        private TextView attachLabel;
         private final List<Data.Doc> attachments = new ArrayList<>();
-
+        private final List<Data.NoteBlock> blocks = new ArrayList<>();
+        private LinearLayout blockList;
+        private TextView attachLabel;
+        private int focusedBlock = -1;
+        private EditText focusedParagraph;
         private final java.util.List<TextView> styleBtns = new java.util.ArrayList<>();
 
         public NoteEdit(HomeActivity a, Data.Note editing, Runnable after) {
@@ -659,28 +788,21 @@ public final class NotePages {
 
         @Override
         protected void build() {
-            setRightAction(() -> {
-                save();
-            });
-            editor = new EditText(Ui.ctx());
-            editor.setHint("记点什么…");
-            editor.setHintTextColor(Ui.INK3);
-            editor.setTextColor(Ui.INK);
-            editor.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-            editor.setBackground(null);
-            editor.setLineSpacing(Ui.dp(7), 1f);
-            editor.setGravity(Gravity.TOP | Gravity.START);
-            editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-            editor.setMinLines(8);
-            editor.setPadding(0, Ui.dp(6), 0, 0);
+            setRightAction(this::save);
             if (editing != null) {
                 attachments.addAll(editing.attachments);
-                editor.setText(RichText.rich(editing.body));
-                editor.setSelection(editor.getText().length());
+                com.home.assistant.data.NoteBlocks.parse(editing);
+                for (Data.NoteBlock b : editing.blocks) {
+                    blocks.add(copyBlock(b));
+                }
+            } else {
+                blocks.add(new Data.NoteBlock("p"));
             }
-            add(editor, 2);
-
             add(toolbar(), 6);
+
+            blockList = Ui.col();
+            add(blockList, 6);
+            renderBlocks();
 
             add(Ui.section("属性", null), 16);
             LinearLayout opts = Ui.card();
@@ -716,13 +838,333 @@ public final class NotePages {
                 });
                 add(del, 18);
             }
+
+            // 入口场景抢焦点：从列表（搜索框聚焦）点进编辑页时，聚焦首块首个输入框，别让打字写进下层搜索框
+            blockList.post(() -> {
+                EditText first = findFirstEdit(blockList);
+                if (first != null) {
+                    first.requestFocus();
+                    first.post(() -> {
+                        android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.showSoftInput(first, 0);
+                        }
+                    });
+                }
+            });
+        }
+
+        private Data.NoteBlock copyBlock(Data.NoteBlock b) {
+            Data.NoteBlock c = new Data.NoteBlock(b.type);
+            c.text = b.text;
+            c.raw = b.raw;
+            if (b.items != null) {
+                c.items = new java.util.ArrayList<>();
+                for (Data.NoteItem it : b.items) {
+                    c.items.add(new Data.NoteItem(it.text, it.done));
+                }
+            }
+            if (b.rows != null) {
+                c.rows = new java.util.ArrayList<>();
+                for (java.util.List<String> r : b.rows) {
+                    c.rows.add(new java.util.ArrayList<>(r));
+                }
+            }
+            return c;
+        }
+
+        private void renderBlocks() {
+            blockList.removeAllViews();
+            for (int i = 0; i < blocks.size(); i++) {
+                blockList.addView(blockEditor(i), blockLp(i));
+            }
+        }
+
+        private LinearLayout.LayoutParams blockLp(int idx) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (idx > 0) {
+                lp.topMargin = Ui.dp(12);
+            }
+            return lp;
+        }
+
+        private View blockEditor(final int idx) {
+            Data.NoteBlock b = blocks.get(idx);
+            if ("p".equals(b.type)) {
+                return paragraphEditor(idx);
+            }
+            if ("todo".equals(b.type)) {
+                return todoEditor(idx);
+            }
+            if ("table".equals(b.type)) {
+                return tableEditor(idx);
+            }
+            if ("divider".equals(b.type)) {
+                return dividerEditor(idx);
+            }
+            return new View(Ui.ctx());
+        }
+
+        private View paragraphEditor(final int idx) {
+            final Data.NoteBlock blk = blocks.get(idx);
+            final EditText e = new EditText(Ui.ctx());
+            e.setText(RichText.rich(blk.text));
+            e.setHint("记点什么…");
+            e.setHintTextColor(Ui.INK3);
+            e.setTextColor(Ui.INK);
+            e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            e.setBackground(null);
+            e.setLineSpacing(Ui.dp(7), 1f);
+            e.setGravity(Gravity.TOP | Gravity.START);
+            e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            e.setMinLines(2);
+            e.setPadding(0, Ui.dp(6), 0, 0);
+            e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(com.home.assistant.data.NoteBlocks.MAX_P)});
+            e.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    blk.text = RichText.markup(e.getText());
+                }
+                @Override public void afterTextChanged(Editable s) {}
+            });
+            e.setOnFocusChangeListener((v, has) -> {
+                if (has) {
+                    focusedBlock = idx;
+                    focusedParagraph = e;
+                    refreshTools();
+                }
+            });
+            return e;
+        }
+
+        private View todoEditor(final int idx) {
+            final Data.NoteBlock b = blocks.get(idx);
+            if (b.items == null) {
+                b.items = new java.util.ArrayList<>();
+            }
+            LinearLayout card = Ui.card(Ui.CARD, 12, 12);
+            LinearLayout items = Ui.col();
+            card.addView(items);
+            for (int k = 0; k < b.items.size(); k++) {
+                items.addView(todoItemRow(b, k));
+            }
+            LinearLayout bottom = Ui.row();
+            TextView add = Ui.text("＋ 添加一项", 12f, Ui.BRAND, true);
+            Ui.tap(add, v -> {
+                b.items.add(new Data.NoteItem("", false));
+                renderBlocks();
+            });
+            bottom.addView(add);
+            TextView del = Ui.text("删除清单", 12f, Ui.DANGER, true);
+            del.setPadding(Ui.dp(16), 0, 0, 0);
+            Ui.tap(del, v -> {
+                boolean has = false;
+                for (Data.NoteItem it : b.items) {
+                    if (it.text != null && !it.text.trim().isEmpty()) {
+                        has = true;
+                    }
+                }
+                if (has) {
+                    Overlay.confirm(act, "删除这条清单？", "清单里的内容会一起删除。", "删除", true, () -> {
+                        blocks.remove(idx);
+                        renderBlocks();
+                    });
+                } else {
+                    blocks.remove(idx);
+                    renderBlocks();
+                }
+            });
+            bottom.addView(del);
+            card.addView(bottom);
+            return card;
+        }
+
+        private View todoItemRow(final Data.NoteBlock b, final int k) {
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+            final Data.NoteItem it = b.items.get(k);
+            final TextView cb = Ui.text(it.done ? "✓" : "", 12f, 0xFFFFFFFF, true);
+            cb.setGravity(Gravity.CENTER);
+            cb.setBackground(Ui.bg(it.done ? Ui.BRAND : 0x00000000, 11));
+            if (!it.done) {
+                cb.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
+            }
+            cb.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+            Ui.tap(cb, v -> {
+                it.done = !it.done;
+                renderBlocks();
+            });
+            row.addView(cb);
+            EditText e = new EditText(Ui.ctx());
+            e.setText(it.text);
+            e.setHint("待办事项");
+            e.setHintTextColor(Ui.INK3);
+            e.setTextColor(Ui.INK);
+            e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            e.setBackground(null);
+            e.setSingleLine(true);
+            e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(com.home.assistant.data.NoteBlocks.MAX_ITEM)});
+            e.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                    it.text = s.toString();
+                }
+                @Override public void afterTextChanged(Editable s) {}
+            });
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            elp.leftMargin = Ui.dp(8);
+            row.addView(e, elp);
+            TextView x = Ui.text("×", 16f, Ui.INK3, true);
+            x.setGravity(Gravity.CENTER);
+            x.setPadding(Ui.dp(6), 0, 0, 0);
+            Ui.tap(x, v -> {
+                b.items.remove(k);
+                if (b.items.isEmpty()) {
+                    b.items.add(new Data.NoteItem("", false));
+                }
+                renderBlocks();
+            });
+            row.addView(x);
+            return row;
+        }
+
+        private View tableEditor(final int idx) {
+            final Data.NoteBlock b = blocks.get(idx);
+            if (b.rows == null || b.rows.isEmpty()) {
+                b.rows = new java.util.ArrayList<>();
+                b.rows.add(new java.util.ArrayList<>(java.util.Arrays.asList("", "")));
+                b.rows.add(new java.util.ArrayList<>(java.util.Arrays.asList("", "")));
+            }
+            LinearLayout card = Ui.card(Ui.CARD, 8, 8);
+            int colCount = b.rows.get(0).size();
+            boolean wide = colCount > 4;
+            LinearLayout grid = Ui.col();
+            for (int i = 0; i < b.rows.size(); i++) {
+                grid.addView(tableRow(b, i, wide));
+            }
+            if (wide) {
+                android.widget.HorizontalScrollView hsv = new android.widget.HorizontalScrollView(Ui.ctx());
+                hsv.setHorizontalScrollBarEnabled(false);
+                LinearLayout inner = Ui.col();
+                inner.setMinimumWidth(Ui.dp(88 * colCount));
+                inner.addView(grid);
+                hsv.addView(inner);
+                card.addView(hsv);
+            } else {
+                card.addView(grid);
+            }
+            LinearLayout bottom = Ui.row();
+            TextView addRow = Ui.text("＋ 行", 12f, Ui.BRAND, true);
+            Ui.tap(addRow, v -> {
+                int cols = b.rows.get(0).size();
+                if (b.rows.size() >= com.home.assistant.data.NoteBlocks.MAX_ROWS) {
+                    Overlay.toast(act, "最多 20 行");
+                    return;
+                }
+                java.util.List<String> row = new java.util.ArrayList<>();
+                for (int j = 0; j < cols; j++) {
+                    row.add("");
+                }
+                b.rows.add(row);
+                renderBlocks();
+            });
+            bottom.addView(addRow);
+            TextView addCol = Ui.text("＋ 列", 12f, Ui.BRAND, true);
+            addCol.setPadding(Ui.dp(16), 0, 0, 0);
+            Ui.tap(addCol, v -> {
+                int cols = b.rows.get(0).size();
+                if (cols >= com.home.assistant.data.NoteBlocks.MAX_COLS) {
+                    Overlay.toast(act, "最多 6 列");
+                    return;
+                }
+                for (java.util.List<String> row : b.rows) {
+                    row.add("");
+                }
+                renderBlocks();
+            });
+            bottom.addView(addCol);
+            TextView del = Ui.text("删除表格", 12f, Ui.DANGER, true);
+            del.setPadding(Ui.dp(16), 0, 0, 0);
+            Ui.tap(del, v -> {
+                boolean has = false;
+                for (java.util.List<String> row : b.rows) {
+                    for (String c : row) {
+                        if (c != null && !c.trim().isEmpty()) {
+                            has = true;
+                        }
+                    }
+                }
+                if (has) {
+                    Overlay.confirm(act, "删除这个表格？", "表格里的内容会一起删除。", "删除", true, () -> {
+                        blocks.remove(idx);
+                        renderBlocks();
+                    });
+                } else {
+                    blocks.remove(idx);
+                    renderBlocks();
+                }
+            });
+            bottom.addView(del);
+            card.addView(bottom);
+            return card;
+        }
+
+        private View tableRow(final Data.NoteBlock b, final int ri, final boolean wide) {
+            LinearLayout row = Ui.row();
+            final java.util.List<String> cells = b.rows.get(ri);
+            for (int ci = 0; ci < cells.size(); ci++) {
+                final int col = ci;
+                EditText e = new EditText(Ui.ctx());
+                e.setText(cells.get(ci));
+                e.setTextColor(ri == 0 ? Ui.INK : Ui.INK2);
+                e.setTextSize(TypedValue.COMPLEX_UNIT_SP, ri == 0 ? 12f : 12.5f);
+                e.setTypeface(ri == 0 ? Typeface.create("sans-serif", Typeface.BOLD) : Typeface.DEFAULT);
+                e.setBackground(null);
+                e.setSingleLine(true);
+                e.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                e.setPadding(Ui.dp(6), 0, Ui.dp(6), 0);
+                if (ri == 0) {
+                    e.setBackgroundColor(Ui.TINT_SAND);
+                }
+                e.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(com.home.assistant.data.NoteBlocks.MAX_CELL)});
+                e.addTextChangedListener(new android.text.TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                    @Override public void onTextChanged(CharSequence s, int a, int b, int c) {
+                        cells.set(col, s.toString());
+                    }
+                    @Override public void afterTextChanged(Editable s) {}
+                });
+                row.addView(e, wide
+                        ? new LinearLayout.LayoutParams(Ui.dp(88), Ui.dp(40))
+                        : new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
+            }
+            return row;
+        }
+
+        private View dividerEditor(final int idx) {
+            LinearLayout wrap = Ui.row();
+            wrap.setGravity(Gravity.CENTER_VERTICAL);
+            View line = new View(Ui.ctx());
+            line.setBackgroundColor(Ui.LINE);
+            wrap.addView(line, new LinearLayout.LayoutParams(0, Ui.dp(1), 1f));
+            TextView x = Ui.text("×", 16f, Ui.INK3, true);
+            x.setGravity(Gravity.CENTER);
+            x.setPadding(Ui.dp(8), 0, 0, 0);
+            Ui.tap(x, v -> {
+                blocks.remove(idx);
+                renderBlocks();
+            });
+            wrap.addView(x);
+            return wrap;
         }
 
         private View toolbar() {
-            LinearLayout bar = Ui.row();
+            LinearLayout bar = Ui.col();
             bar.setBackground(Ui.bg(Ui.CARD, 12));
-            bar.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+            bar.setPadding(Ui.dp(8), Ui.dp(8), Ui.dp(8), Ui.dp(8));
 
+            LinearLayout row1 = Ui.row();
             String[] labels = {"B", "I", "•", "H"};
             String[] descs = {"加粗", "斜体", "列表", "标题"};
             boolean[] bolds = {true, false, true, true};
@@ -742,30 +1184,103 @@ public final class NotePages {
                     }
                     refreshTools();
                 });
-                bar.addView(b, toolLp(0));
+                row1.addView(b, toolLp(0));
             }
-
             View gap = new View(Ui.ctx());
             gap.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
-            bar.addView(gap);
-
+            row1.addView(gap);
             final String[] acts = {"图片", "文件"};
             final String[] icons = {"image", "file"};
             for (int i = 0; i < acts.length; i++) {
                 final int pick = i;
                 LinearLayout a = Ui.row();
-                a.setPadding(Ui.dp(10), Ui.dp(9), Ui.dp(10), Ui.dp(9));
+                a.setPadding(Ui.dp(10), Ui.dp(8), Ui.dp(10), Ui.dp(8));
                 a.setBackground(Ui.bg(Ui.CHIP, 8));
                 a.addView(Ui.icon(icons[i], 14, Ui.INK2));
                 TextView t = Ui.text(acts[i], 11.5f, Ui.INK2, true);
                 t.setPadding(Ui.dp(5), 0, 0, 0);
                 a.addView(t);
-                Ui.tap(a, v -> {
-                    pick(pick == 0);
-                });
-                bar.addView(a, toolLp(8));
+                Ui.tap(a, v -> pick(pick == 0));
+                row1.addView(a, actionLp(8));
             }
+            bar.addView(row1);
+
+            LinearLayout row2 = Ui.row();
+            row2.setPadding(0, Ui.dp(8), 0, 0);
+            addInsertBtn(row2, "段落", () -> insertBlock("p"));
+            addInsertBtn(row2, "☑ 待办", () -> insertBlock("todo"));
+            addInsertBtn(row2, "▦ 表格", () -> insertBlock("table"));
+            addInsertBtn(row2, "— 分割线", () -> insertBlock("divider"));
+            bar.addView(row2);
             return bar;
+        }
+
+        private void addInsertBtn(LinearLayout row, String label, Runnable r) {
+            TextView b = Ui.text(label, 12f, Ui.INK2, true);
+            b.setGravity(Gravity.CENTER);
+            b.setBackground(Ui.bg(Ui.CHIP, 8));
+            b.setPadding(Ui.dp(12), Ui.dp(7), Ui.dp(12), Ui.dp(7));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(30));
+            lp.leftMargin = Ui.dp(8);
+            Ui.tap(b, v -> r.run());
+            row.addView(b, lp);
+        }
+
+        private void insertBlock(String type) {
+            if (blocks.size() >= com.home.assistant.data.NoteBlocks.MAX_BLOCKS) {
+                Overlay.toast(act, "最多 100 个内容块");
+                return;
+            }
+            Data.NoteBlock b = new Data.NoteBlock(type);
+            if ("p".equals(type)) {
+                b.text = "";
+            } else if ("todo".equals(type)) {
+                b.items = new java.util.ArrayList<>();
+                b.items.add(new Data.NoteItem("", false));
+            } else if ("table".equals(type)) {
+                b.rows = new java.util.ArrayList<>();
+                b.rows.add(new java.util.ArrayList<>(java.util.Arrays.asList("", "")));
+                b.rows.add(new java.util.ArrayList<>(java.util.Arrays.asList("", "")));
+            }
+            int at = focusedBlock >= 0 ? focusedBlock + 1 : blocks.size();
+            if (at > blocks.size()) {
+                at = blocks.size();
+            }
+            blocks.add(at, b);
+            renderBlocks();
+            // 聚焦新块第一个输入框，避免焦点落回下层搜索框
+            final int focusAt = at;
+            blockList.post(() -> {
+                View blockView = blockList.getChildAt(focusAt);
+                if (blockView != null) {
+                    EditText first = findFirstEdit(blockView);
+                    if (first != null) {
+                        first.requestFocus();
+                        first.post(() -> {
+                            android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+                            if (imm != null) {
+                                imm.showSoftInput(first, 0);
+                            }
+                        });
+                    }
+                }
+            });
+        }
+
+        private EditText findFirstEdit(View v) {
+            if (v instanceof EditText) {
+                return (EditText) v;
+            }
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    EditText e = findFirstEdit(g.getChildAt(i));
+                    if (e != null) {
+                        return e;
+                    }
+                }
+            }
+            return null;
         }
 
         private void pick(boolean image) {
@@ -807,7 +1322,22 @@ public final class NotePages {
             return lp;
         }
 
+        private LinearLayout.LayoutParams actionLp(int leftMargin) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(34));
+            lp.leftMargin = Ui.dp(leftMargin);
+            return lp;
+        }
+
+        private EditText currentParagraph() {
+            return focusedParagraph;
+        }
+
         private void toggleSpan(int kind) {
+            EditText editor = currentParagraph();
+            if (editor == null) {
+                Overlay.toast(act, "先选中要设置的文字");
+                return;
+            }
             int s = Math.min(editor.getSelectionStart(), editor.getSelectionEnd());
             int e = Math.max(editor.getSelectionStart(), editor.getSelectionEnd());
             if (s == e) {
@@ -825,6 +1355,16 @@ public final class NotePages {
             if (same.length == 0) {
                 str.setSpan(want, s, e, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
+            syncFocusedParagraph();
+        }
+
+        private void syncFocusedParagraph() {
+            if (focusedParagraph != null && focusedBlock >= 0 && focusedBlock < blocks.size()) {
+                Data.NoteBlock b = blocks.get(focusedBlock);
+                if ("p".equals(b.type)) {
+                    b.text = RichText.markup(focusedParagraph.getText());
+                }
+            }
         }
 
         private Object[] hitSameStyle(Spannable str, int s, int e, int style) {
@@ -838,6 +1378,10 @@ public final class NotePages {
         }
 
         private void toggleList() {
+            EditText editor = currentParagraph();
+            if (editor == null) {
+                return;
+            }
             Editable t = editor.getText();
             int start = Math.min(editor.getSelectionStart(), editor.getSelectionEnd());
             String all = t.toString();
@@ -847,21 +1391,25 @@ public final class NotePages {
             } else {
                 t.insert(ls, "· ");
             }
+            syncFocusedParagraph();
         }
 
         private void refreshTools() {
-            Spannable str = editor.getText();
-            int s = Math.min(editor.getSelectionStart(), editor.getSelectionEnd());
-            int e = Math.max(editor.getSelectionStart(), editor.getSelectionEnd());
+            EditText editor = currentParagraph();
             boolean onBold = false;
             boolean onItalic = false;
             boolean onHead = false;
-            if (s < e) {
-                for (StyleSpan sp : str.getSpans(s, e, StyleSpan.class)) {
-                    onBold |= sp.getStyle() == Typeface.BOLD;
-                    onItalic |= sp.getStyle() == Typeface.ITALIC;
+            if (editor != null) {
+                Spannable str = editor.getText();
+                int s = Math.min(editor.getSelectionStart(), editor.getSelectionEnd());
+                int e = Math.max(editor.getSelectionStart(), editor.getSelectionEnd());
+                if (s < e) {
+                    for (StyleSpan sp : str.getSpans(s, e, StyleSpan.class)) {
+                        onBold |= sp.getStyle() == Typeface.BOLD;
+                        onItalic |= sp.getStyle() == Typeface.ITALIC;
+                    }
+                    onHead = str.getSpans(s, e, RelativeSizeSpan.class).length > 0;
                 }
-                onHead = str.getSpans(s, e, RelativeSizeSpan.class).length > 0;
             }
             boolean[] on = {onBold, onItalic, onHead};
             for (int i = 0; i < styleBtns.size(); i++) {
@@ -872,28 +1420,32 @@ public final class NotePages {
         }
 
         private void save() {
-            String text = editor.getText().toString().trim();
-            if (text.isEmpty()) {
+            List<Data.NoteBlock> cleaned = com.home.assistant.data.NoteBlocks.clean(blocks);
+            if (cleaned.isEmpty()) {
                 Overlay.toast(act, "写点什么再保存");
                 return;
             }
-            String first = text.split("\n")[0].trim();
-            if (first.length() > 40) {
-                first = first.substring(0, 40);
+            String first = com.home.assistant.data.NoteBlocks.title(cleaned);
+            if (first.isEmpty()) {
+                Overlay.toast(act, "写点什么再保存");
+                return;
             }
-
-            String marked = RichText.markup(editor.getText()).trim();
+            String body = com.home.assistant.data.NoteBlocks.body(cleaned);
             if (editing == null) {
-                Data.Note n = new Data.Note(first, marked, Data.ME.name, "编辑于刚刚", false,
+                Data.Note n = new Data.Note(first, body, Data.ME.name, "编辑于刚刚", false,
                         attachments.isEmpty() ? null : attachments.get(0).name);
                 n.attachments.addAll(attachments);
+                n.blocks = cleaned;
+                n.hasBlocks = true;
                 Data.NOTES.add(0, n);
             } else {
                 editing.title = first;
-                editing.body = marked;
+                editing.body = body;
                 editing.time = "编辑于刚刚";
                 editing.attachments.clear();
                 editing.attachments.addAll(attachments);
+                editing.blocks = cleaned;
+                editing.hasBlocks = true;
             }
             Data.log(Data.ME.name, (editing == null ? "新建" : "修改") + "笔记「" + first + "」");
             Store.save(act);
