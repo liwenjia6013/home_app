@@ -18,6 +18,8 @@ public abstract class Page extends FrameLayout {
     protected final LinearLayout body;
     protected final ScrollView scroll;
     private final TextView rightView;
+    private LinearLayout shell;
+    private View bottomBar;
     private FrameLayout back;
     private TextView titleView;
     private boolean rendered;
@@ -33,6 +35,7 @@ public abstract class Page extends FrameLayout {
         act = a;
         setBackgroundColor(Ui.PAGE);
         LinearLayout shell = Ui.col();
+        this.shell = shell;
         addView(shell, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         rightView = right == null ? null : Ui.headerAction(right);
@@ -70,8 +73,18 @@ public abstract class Page extends FrameLayout {
         }
     }
 
-    protected void setRightAction(final Runnable r) {
-        if (rightView != null) {
+    /** 底部固定栏（编辑器工具栏等）：加在滚动区下方，随键盘上浮；幂等——重复调用先移除旧栏。 */
+    protected void setBottomBar(View v) {
+        if (shell != null) {
+            if (bottomBar != null) {
+                shell.removeView(bottomBar);
+            }
+            bottomBar = v;
+            shell.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+    }
+
+    protected void setRightAction(final Runnable r) {        if (rightView != null) {
             Motion.press(rightView);
             rightView.setOnClickListener(v -> {
                 r.run();

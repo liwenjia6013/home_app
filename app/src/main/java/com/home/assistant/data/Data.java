@@ -168,12 +168,14 @@ public final class Data {
         }
     }
 
-    /** 备忘内容块：type = p / todo / table / divider / 未知（原样保留 raw）。 */
+    /** 备忘内容块：type = p / todo / table / divider / image / file / 未知（原样保留 raw）。 */
     public static final class NoteBlock {
         public String type;
         public String text;
         public java.util.List<NoteItem> items;
         public java.util.List<java.util.List<String>> rows;
+        /** image/file 块引用的原文件（docs/ 相对路径）。 */
+        public Data.Doc doc;
         public org.json.JSONObject raw;
 
         public NoteBlock(String type) {

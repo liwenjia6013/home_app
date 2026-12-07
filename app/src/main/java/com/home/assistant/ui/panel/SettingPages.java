@@ -68,7 +68,7 @@ public final class SettingPages {
 
             LinearLayout stats = Ui.card();
             LinearLayout statsRow = Ui.row();
-            statsRow.addView(stat(String.valueOf(Store.storedFiles().size()), "存档文件"));
+            statsRow.addView(stat(String.valueOf(Store.storedFiles(act).size()), "存档文件"));
             statsRow.addView(stat(String.valueOf(Data.MEMBERS.size()), "家庭成员"));
             stats.addView(statsRow);
             add(stats, 12);

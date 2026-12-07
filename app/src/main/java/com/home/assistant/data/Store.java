@@ -303,7 +303,38 @@ public final class Store {
         return out;
     }
 
-    public static List<String> storedFiles() {
+    /** 一条笔记引用的全部文件：attachments + 正文 image/file 块（删除笔记/清理时一起删）。 */
+    public static List<Data.Doc> noteFiles(Data.Note n) {
+        List<Data.Doc> out = new ArrayList<>(n.attachments);
+        for (Data.NoteBlock b : n.blocks) {
+            if (b.doc != null) {
+                out.add(b.doc);
+            }
+        }
+        return out;
+    }
+
+    /** 文件路径是否还被某条笔记引用（删除单个文件前查，避免删掉被 attachment+block 重复引用的文件）。 */
+    public static boolean fileReferenced(String file) {
+        if (file == null || file.isEmpty()) {
+            return false;
+        }
+        for (Data.Note n : Data.NOTES) {
+            for (Data.Doc d : n.attachments) {
+                if (file.equals(d.file)) {
+                    return true;
+                }
+            }
+            for (Data.NoteBlock b : n.blocks) {
+                if (b.doc != null && file.equals(b.doc.file)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    public static List<String> storedFiles(Context context) {
         // 按 rel 去重（LinkedHashSet 保持插入顺序）：老 attachFile 迁移生成的附件 file 与 attachFile 同值，
         // 不在此去重会在 exportZip 里写两次同 entry 抛 ZipException，且「存档文件 N 个」会重复计数。
         java.util.LinkedHashSet<String> out = new java.util.LinkedHashSet<>();
@@ -319,6 +350,16 @@ public final class Store {
             for (Data.Doc d : n.attachments) {
                 if (d.hasFile()) {
                     out.add(d.file);
+                }
+            }
+            // 正文 image/file 块引用的文件也计入（否则导出漏、导入 prune 当垃圾删、存档文件计数少算）；
+            // 文件已丢失的块不计入（只计存在的文件）
+            for (Data.NoteBlock b : n.blocks) {
+                if (b.doc != null && b.doc.hasFile()) {
+                    java.io.File f = new java.io.File(context.getFilesDir(), b.doc.file);
+                    if (f.exists()) {
+                        out.add(b.doc.file);
+                    }
                 }
             }
         }
@@ -346,7 +387,7 @@ public final class Store {
             zip.putNextEntry(new ZipEntry(FILE));
             zip.write(toJson().toString().getBytes(StandardCharsets.UTF_8));
             zip.closeEntry();
-            for (String rel : storedFiles()) {
+            for (String rel : storedFiles(context)) {
                 File f = FileBox.file(context, rel);
                 if (f == null || !f.isFile()) {
                     continue;
@@ -429,7 +470,7 @@ public final class Store {
             // 未必真是垃圾，删了就找不回来（原件只剩在 .bad 里）。宁可留着让用户自己处理。
             if (!recovering) {
                 Set<String> keep = new HashSet<>();
-                for (String rel : storedFiles()) {
+                for (String rel : storedFiles(context)) {
                     keep.add(new File(rel).getName());
                 }
                 File[] files = docsDir.listFiles();

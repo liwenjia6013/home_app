@@ -226,9 +226,12 @@ public final class NotePages {
             }
             com.home.assistant.ui.view.SwipeRow row = new com.home.assistant.ui.view.SwipeRow(Ui.ctx(), card, () -> {
                 Overlay.confirm(act, "删除「" + n.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
+                    List<Data.Doc> files = Store.noteFiles(n);
                     Data.NOTES.remove(n);
-                    for (Data.Doc d : n.attachments) {
-                        FileBox.delete(act, d);
+                    for (Data.Doc d : files) {
+                        if (!Store.fileReferenced(d.file)) {
+                            FileBox.delete(act, d);
+                        }
                     }
                     Data.log(Data.ME.name, "删除笔记「" + n.title + "」");
                     Store.save(act);
@@ -401,9 +404,12 @@ public final class NotePages {
                 }
                 Overlay.confirm(act, "删除选中的 " + sel.size() + " 条备忘？", "笔记里的附件会一起删除，删了就找不回来。", "删除", true, () -> {
                     for (Data.Note n : sel) {
+                        List<Data.Doc> files = Store.noteFiles(n);
                         Data.NOTES.remove(n);
-                        for (Data.Doc d : n.attachments) {
-                            FileBox.delete(act, d);
+                        for (Data.Doc d : files) {
+                            if (!Store.fileReferenced(d.file)) {
+                                FileBox.delete(act, d);
+                            }
                         }
                     }
                     Data.log(Data.ME.name, "删除 " + sel.size() + " 条笔记");
@@ -429,6 +435,10 @@ public final class NotePages {
 
     public static class NoteDetail extends Page {
         private final Data.Note note;
+        private boolean multiAtt;
+        private final java.util.Set<Data.Doc> attSel = new java.util.HashSet<>();
+        private LinearLayout attSelBar;
+        private TextView attSelCount;
 
         public NoteDetail(HomeActivity a, Data.Note note) {
             super(a, "笔记详情", null, null);
@@ -443,31 +453,45 @@ public final class NotePages {
             add(meta);
             renderBlocks();
 
+            attSelBar = Ui.col();
+            add(attSelBar, 0);
+            renderAttSelBar();
+
             if (!note.attachments.isEmpty()) {
                 add(Ui.section("附件 · " + note.attachments.size() + " 份", null), 14);
                 LinearLayout card = Ui.card();
                 for (int i = 0; i < note.attachments.size(); i++) {
-                    card.addView(attachRow(note.attachments.get(i)));
+                    final Data.Doc d = note.attachments.get(i);
+                    if (multiAtt) {
+                        View row = attachRow(d, multiAtt && attSel.contains(d));
+                        Ui.tap(row, v -> toggleAttSel(d));
+                        row.setOnLongClickListener(v -> {
+                            toggleAttSel(d);
+                            return true;
+                        });
+                        card.addView(row);
+                    } else {
+                        View row = attachRow(d, false);
+                        com.home.assistant.ui.view.SwipeRow sr = new com.home.assistant.ui.view.SwipeRow(Ui.ctx(), row, () -> {
+                            Overlay.confirm(act, "删除附件「" + d.name + "」？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
+                                note.attachments.remove(d);
+                                if (!Store.fileReferenced(d.file)) {
+                                    FileBox.delete(act, d);
+                                }
+                                Data.log(Data.ME.name, "删除笔记附件「" + d.name + "」");
+                                Store.save(act);
+                                reload();
+                                Overlay.toast(act, "已删除");
+                            });
+                        });
+                        card.addView(sr);
+                    }
                     if (i < note.attachments.size() - 1) {
                         card.addView(Ui.divider());
                     }
                 }
                 add(card);
             }
-
-            // 添加附件
-            LinearLayout addCard = Ui.card();
-            LinearLayout addRow = Ui.row();
-            addRow.setGravity(Gravity.CENTER_VERTICAL);
-            addRow.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
-            addRow.addView(Ui.icon("plus", 18, Ui.BRAND));
-            TextView addTxt = Ui.text("添加附件", 13f, Ui.BRAND, true);
-            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            alp.leftMargin = Ui.dp(8);
-            addRow.addView(addTxt, alp);
-            Ui.tap(addRow, v -> pickAttachments());
-            addCard.addView(addRow);
-            add(addCard, 14);
 
             LinearLayout actions = Ui.row();
             TextView edit = Ui.pill("编辑笔记", true);
@@ -482,9 +506,12 @@ public final class NotePages {
             Ui.tap(edit, v -> act.pushUp(new NoteEdit(act, note, this::reload)));
             Ui.tap(del, v -> {
                 Overlay.confirm(act, "删除「" + note.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
+                    List<Data.Doc> files = Store.noteFiles(note);
                     Data.NOTES.remove(note);
-                    for (Data.Doc d : note.attachments) {
-                        FileBox.delete(act, d);
+                    for (Data.Doc d : files) {
+                        if (!Store.fileReferenced(d.file)) {
+                            FileBox.delete(act, d);
+                        }
                     }
                     Data.log(Data.ME.name, "删除笔记「" + note.title + "」");
                     Store.save(act);
@@ -510,11 +537,121 @@ public final class NotePages {
                     View line = new View(Ui.ctx());
                     line.setBackgroundColor(Ui.LINE);
                     add(line, top, Ui.dp(1));
+                } else if ("image".equals(b.type)) {
+                    add(detailImage(b), top);
+                } else if ("file".equals(b.type)) {
+                    add(detailFile(b), top);
                 } else {
                     continue;  // 未知块跳过渲染
                 }
                 idx++;
             }
+        }
+
+        private View detailImage(final Data.NoteBlock b) {
+            LinearLayout wrap = Ui.col();
+            if (b.doc == null) {
+                return wrap;
+            }
+            final boolean missing = b.doc.file == null || b.doc.file.isEmpty()
+                    || !new java.io.File(act.getFilesDir(), b.doc.file).exists();
+            android.widget.ImageView img = new android.widget.ImageView(Ui.ctx());
+            java.io.File f = new java.io.File(act.getFilesDir(), b.doc.file == null ? "" : b.doc.file);
+            if (f.exists()) {
+                android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath());
+                if (bmp != null) {
+                    img.setImageBitmap(bmp);
+                }
+            }
+            img.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            img.setAdjustViewBounds(true);
+            img.setBackground(Ui.bg(Ui.CHIP, 14));
+            img.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(240)));
+            if (missing) {
+                TextView lost = Ui.text("文件已丢失", 12.5f, Ui.INK3, false);
+                lost.setGravity(Gravity.CENTER);
+                lost.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(240)));
+                wrap.addView(lost);
+            } else {
+                wrap.addView(img);
+            }
+            TextView meta = Ui.text((b.doc.name == null ? "" : b.doc.name) + " · " + Data.sizeText(b.doc.size), 10.5f, Ui.INK3, false);
+            meta.setPadding(0, Ui.dp(6), 0, 0);
+            wrap.addView(meta);
+            Ui.tap(img, v -> {
+                if (missing) {
+                    Overlay.toast(act, "文件已丢失，无法打开");
+                } else {
+                    act.push(new ArchivePages.DocDetail(act, b.doc, null, this::reload));
+                }
+            });
+            img.setOnLongClickListener(v -> {
+                Overlay.confirm(act, "删除这张图片？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
+                    Data.NoteBlock toRemove = null;
+                    for (Data.NoteBlock blk : note.blocks) {
+                        if (blk == b) {
+                            toRemove = blk;
+                            break;
+                        }
+                    }
+                    if (toRemove != null) {
+                        note.blocks.remove(toRemove);
+                    }
+                    if (!Store.fileReferenced(b.doc.file)) {
+                        FileBox.delete(act, b.doc);
+                    }
+                    Data.log(Data.ME.name, "删除笔记图片「" + b.doc.name + "」");
+                    note.body = com.home.assistant.data.NoteBlocks.body(note.blocks);
+                    Store.save(act);
+                    reload();
+                });
+                return true;
+            });
+            return wrap;
+        }
+
+        private View detailFile(final Data.NoteBlock b) {
+            LinearLayout card = Ui.card(Ui.CARD, 12, 0);
+            final boolean missing = b.doc == null || b.doc.file == null || b.doc.file.isEmpty()
+                    || !new java.io.File(act.getFilesDir(), b.doc.file).exists();
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(64));
+            row.addView(Ui.iconTile(FileBox.isImage(b.doc == null ? "" : b.doc.name) ? "image" : "file", 34, Ui.TINT_SAND, Ui.INK2));
+            LinearLayout col = Ui.col();
+            TextView nm = Ui.text(b.doc == null ? "" : b.doc.name, 13f, Ui.INK, true);
+            nm.setSingleLine(true);
+            nm.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(nm);
+            TextView m = Ui.text(missing ? "文件已丢失" : Data.sizeText(b.doc.size) + " · " + b.doc.date, 10.5f, missing ? Ui.DANGER : Ui.INK3, false);
+            m.setPadding(0, Ui.dp(4), 0, 0);
+            col.addView(m);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(10);
+            row.addView(col, lp);
+            row.addView(Ui.icon("chev", 14, Ui.INK3));
+            card.addView(row);
+            Ui.tap(row, v -> {
+                if (missing) {
+                    Overlay.toast(act, "文件已丢失，无法打开");
+                } else {
+                    act.push(new ArchivePages.DocDetail(act, b.doc, null, this::reload));
+                }
+            });
+            row.setOnLongClickListener(v -> {
+                Overlay.confirm(act, "删除这个文件？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
+                    note.blocks.remove(b);
+                    if (!Store.fileReferenced(b.doc.file)) {
+                        FileBox.delete(act, b.doc);
+                    }
+                    Data.log(Data.ME.name, "删除笔记文件「" + b.doc.name + "」");
+                    note.body = com.home.assistant.data.NoteBlocks.body(note.blocks);
+                    Store.save(act);
+                    reload();
+                });
+                return true;
+            });
+            return card;
         }
 
         private View todoBlock(final Data.NoteBlock b) {
@@ -622,10 +759,11 @@ public final class NotePages {
             return row;
         }
 
-        private View attachRow(final Data.Doc d) {
+        private View attachRow(final Data.Doc d, boolean selected) {
             LinearLayout row = Ui.row();
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            row.setBackground(Ui.bg(selected ? Ui.TINT_WARM : Ui.CARD, 0));  // 不透明白底，盖住 SwipeRow 红底
             row.addView(Ui.iconTile(FileBox.isImage(d.name) ? "image" : "file", 34, Ui.TINT_SAND, Ui.INK2));
             LinearLayout col = Ui.col();
             TextView nm = Ui.text(d.name, 13f, Ui.INK, true);
@@ -639,19 +777,111 @@ public final class NotePages {
             lp.leftMargin = Ui.dp(12);
             row.addView(col, lp);
             row.addView(Ui.icon("chev", 14, Ui.INK3));
-            Ui.tap(row, v -> act.push(new ArchivePages.DocDetail(act, d, null, this::reload)));
-            row.setOnLongClickListener(v -> {
-                Overlay.confirm(act, "删除附件「" + d.name + "」？", "原文件会一起删掉。", "删除", true, () -> {
-                    note.attachments.remove(d);
-                    FileBox.delete(act, d);
-                    Data.log(Data.ME.name, "删除笔记附件「" + d.name + "」");
-                    Store.save(act);
-                    reload();
-                    Overlay.toast(act, "已删除");
+            if (multiAtt) {
+                TextView check = Ui.text(selected ? "✓" : "", 12f, 0xFFFFFFFF, true);
+                check.setGravity(Gravity.CENTER);
+                if (selected) {
+                    check.setBackground(Ui.bg(Ui.BRAND, 11));
+                } else {
+                    check.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
+                }
+                check.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+                row.addView(check);
+            } else {
+                row.addView(Ui.icon("chev", 14, Ui.INK3));
+                Ui.tap(row, v -> act.push(new ArchivePages.DocDetail(act, d, null, this::reload)));
+                row.setOnLongClickListener(v -> {
+                    enterAttMulti(d);
+                    return true;
                 });
-                return true;
-            });
+            }
             return row;
+        }
+
+        private void enterAttMulti(Data.Doc d) {
+            multiAtt = true;
+            attSel.clear();
+            attSel.add(d);
+            reload();
+        }
+
+        private void exitAttMulti() {
+            multiAtt = false;
+            attSel.clear();
+            reload();
+        }
+
+        private void toggleAttSel(Data.Doc d) {
+            if (attSel.contains(d)) {
+                attSel.remove(d);
+            } else {
+                attSel.add(d);
+            }
+            reload();
+            renderAttSelBar();
+        }
+
+        @Override
+        public boolean onBackPressed() {
+            if (multiAtt) {
+                exitAttMulti();
+                return true;
+            }
+            return false;
+        }
+
+        private void renderAttSelBar() {
+            attSelBar.removeAllViews();
+            if (!multiAtt) {
+                return;
+            }
+            LinearLayout bar = Ui.row();
+            bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+            bar.setBackground(Ui.bg(Ui.TINT_WARM, 12));
+            bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48)));
+            TextView cancelBtn = Ui.text("取消", 12f, Ui.INK2, true);
+            Ui.tap(cancelBtn, v -> exitAttMulti());
+            bar.addView(cancelBtn);
+            attSelCount = Ui.text("已选 " + attSel.size() + " 项", 12f, Ui.INK, false);
+            LinearLayout.LayoutParams cntLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cntLp.leftMargin = Ui.dp(14);
+            bar.addView(attSelCount, cntLp);
+            bar.addView(Ui.spacer(), new LinearLayout.LayoutParams(0, 1, 1f));
+            boolean all = note.attachments.size() > 0 && attSel.containsAll(note.attachments);
+            TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
+            Ui.tap(allBtn, v -> {
+                if (all) {
+                    attSel.clear();
+                } else {
+                    attSel.addAll(note.attachments);
+                }
+                reload();
+                renderAttSelBar();
+            });
+            bar.addView(allBtn);
+            TextView delBtn = Ui.text("删除", 12f, attSel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = Ui.dp(16);
+            Ui.tap(delBtn, v -> {
+                if (attSel.isEmpty()) {
+                    return;
+                }
+                Overlay.confirm(act, "删除选中的 " + attSel.size() + " 份附件？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
+                    int cnt = attSel.size();
+                    for (Data.Doc d : attSel) {
+                        note.attachments.remove(d);
+                        if (!Store.fileReferenced(d.file)) {
+                            FileBox.delete(act, d);
+                        }
+                    }
+                    Data.log(Data.ME.name, "删除 " + cnt + " 份笔记附件");
+                    Store.save(act);
+                    exitAttMulti();
+                    Overlay.toast(act, "已删除 " + cnt + " 项");
+                });
+            });
+            bar.addView(delBtn, dlp);
+            attSelBar.addView(bar);
         }
 
         private void pickAttachments() {
@@ -778,6 +1008,17 @@ public final class NotePages {
         private TextView attachLabel;
         private int focusedBlock = -1;
         private EditText focusedParagraph;
+        /** 待插入的块类型（null=无，image/file），onResult 里据此插块。 */
+        private String pendingInsert = null;
+        /** 长按段落空白插图时的目标位置（>=0 时覆盖 focusedBlock 的默认位置）。 */
+        private int pendingInsertAt = -1;
+        /** 编辑态删除的附件/块文件路径：延迟到保存才删（取消编辑不删）。 */
+        private final java.util.Set<String> pendingDeleteFiles = new java.util.HashSet<>();
+        private android.widget.PopupWindow imageBubble;
+        private int lastRootHeight = 0;
+        private View kbdRoot;
+        private android.view.ViewTreeObserver.OnGlobalLayoutListener kbdListener;
+        private boolean initialized = false;
         private final java.util.List<TextView> styleBtns = new java.util.ArrayList<>();
 
         public NoteEdit(HomeActivity a, Data.Note editing, Runnable after) {
@@ -789,33 +1030,35 @@ public final class NotePages {
         @Override
         protected void build() {
             setRightAction(this::save);
-            if (editing != null) {
-                attachments.addAll(editing.attachments);
-                com.home.assistant.data.NoteBlocks.parse(editing);
-                for (Data.NoteBlock b : editing.blocks) {
-                    blocks.add(copyBlock(b));
+            if (!initialized) {
+                initialized = true;
+                if (editing != null) {
+                    attachments.addAll(editing.attachments);
+                    com.home.assistant.data.NoteBlocks.parse(editing);
+                    for (Data.NoteBlock b : editing.blocks) {
+                        blocks.add(copyBlock(b));
+                    }
+                } else {
+                    blocks.add(new Data.NoteBlock("p"));
                 }
-            } else {
-                blocks.add(new Data.NoteBlock("p"));
             }
-            add(toolbar(), 6);
 
             blockList = Ui.col();
             add(blockList, 6);
             renderBlocks();
 
-            add(Ui.section("属性", null), 16);
-            LinearLayout opts = Ui.card();
-            LinearLayout fileRow = Ui.row();
-            fileRow.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
-            fileRow.addView(Ui.text("附件", 13.5f, Ui.INK, false), Ui.weight(0, 1f));
-            attachLabel = Ui.text(attachments.isEmpty() ? "添加" : "附件 " + attachments.size() + " 份", 12f, Ui.INK3, false);
-            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            alp.leftMargin = Ui.dp(8);
-            fileRow.addView(attachLabel, alp);
-            Ui.tap(fileRow, v -> pick(false));
-            opts.addView(fileRow);
-            add(opts);
+            // 旧附件区（编辑老笔记时显示；保存时转成正文块）
+            if (!attachments.isEmpty()) {
+                add(Ui.section("旧附件 · " + attachments.size() + " 份", null), 16);
+                LinearLayout card = Ui.card();
+                for (int i = 0; i < attachments.size(); i++) {
+                    card.addView(oldAttachRow(i));
+                    if (i < attachments.size() - 1) {
+                        card.addView(Ui.divider());
+                    }
+                }
+                add(card);
+            }
 
             if (editing != null) {
                 TextView del = Ui.ghost("删除这条笔记");
@@ -823,9 +1066,12 @@ public final class NotePages {
                 del.setGravity(Gravity.CENTER);
                 Ui.tap(del, v -> {
                     Overlay.confirm(act, "删除「" + editing.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
+                        List<Data.Doc> files = Store.noteFiles(editing);
                         Data.NOTES.remove(editing);
-                        for (Data.Doc d : attachments) {
-                            FileBox.delete(act, d);
+                        for (Data.Doc d : files) {
+                            if (!Store.fileReferenced(d.file)) {
+                                FileBox.delete(act, d);
+                            }
                         }
                         Data.log(Data.ME.name, "删除笔记「" + editing.title + "」");
                         Store.save(act);
@@ -838,6 +1084,29 @@ public final class NotePages {
                 });
                 add(del, 18);
             }
+
+            // 底部固定工具栏（随键盘上浮）
+            setBottomBar(toolbar());
+
+            // 检测键盘收起（按返回键系统输入法先消费、焦点不变），键盘从有到无时收起插图气泡
+            if (kbdRoot != null && kbdListener != null) {
+                kbdRoot.getViewTreeObserver().removeOnGlobalLayoutListener(kbdListener);
+            }
+            kbdRoot = act.getWindow().getDecorView().getRootView();
+            lastRootHeight = 0;
+            kbdListener = () -> {
+                if (kbdRoot == null || !isAttachedToWindow()) {
+                    return;
+                }
+                android.graphics.Rect r = new android.graphics.Rect();
+                kbdRoot.getWindowVisibleDisplayFrame(r);
+                int h = r.height();
+                if (lastRootHeight != 0 && h > lastRootHeight) {
+                    dismissImageBubble();
+                }
+                lastRootHeight = h;
+            };
+            kbdRoot.getViewTreeObserver().addOnGlobalLayoutListener(kbdListener);
 
             // 入口场景抢焦点：从列表（搜索框聚焦）点进编辑页时，聚焦首块首个输入框，别让打字写进下层搜索框
             blockList.post(() -> {
@@ -854,10 +1123,43 @@ public final class NotePages {
             });
         }
 
+        private View oldAttachRow(final int ai) {
+            final Data.Doc d = attachments.get(ai);
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            row.setMinimumHeight(Ui.dp(56));
+            row.addView(Ui.iconTile(FileBox.isImage(d.name) ? "image" : "file", 30, Ui.TINT_SAND, Ui.INK2));
+            LinearLayout col = Ui.col();
+            TextView nm = Ui.text(d.name, 13f, Ui.INK, true);
+            nm.setSingleLine(true);
+            nm.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(nm);
+            TextView m = Ui.text(Data.sizeText(d.size) + " · " + d.date, 10.5f, Ui.INK3, false);
+            m.setPadding(0, Ui.dp(4), 0, 0);
+            col.addView(m);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(10);
+            row.addView(col, lp);
+            TextView x = Ui.text("×", 16f, Ui.INK3, true);
+            x.setGravity(Gravity.CENTER);
+            x.setPadding(Ui.dp(8), 0, 0, 0);
+            Ui.tap(x, v -> {
+                Overlay.confirm(act, "删除附件「" + d.name + "」？", "原文件会一起删掉。", "删除", true, () -> {
+                    attachments.remove(d);
+                    pendingDeleteFiles.add(d.file);  // 延迟到保存才删
+                    reload();
+                });
+            });
+            row.addView(x);
+            return row;
+        }
+
         private Data.NoteBlock copyBlock(Data.NoteBlock b) {
             Data.NoteBlock c = new Data.NoteBlock(b.type);
             c.text = b.text;
             c.raw = b.raw;
+            c.doc = b.doc;
             if (b.items != null) {
                 c.items = new java.util.ArrayList<>();
                 for (Data.NoteItem it : b.items) {
@@ -893,16 +1195,116 @@ public final class NotePages {
             if ("p".equals(b.type)) {
                 return paragraphEditor(idx);
             }
+            View v;
             if ("todo".equals(b.type)) {
-                return todoEditor(idx);
+                v = todoEditor(idx);
+            } else if ("table".equals(b.type)) {
+                v = tableEditor(idx);
+            } else if ("divider".equals(b.type)) {
+                v = dividerEditor(idx);
+            } else if ("image".equals(b.type)) {
+                v = imageEditor(idx);
+            } else if ("file".equals(b.type)) {
+                v = fileEditor(idx);
+            } else {
+                v = new View(Ui.ctx());
             }
-            if ("table".equals(b.type)) {
-                return tableEditor(idx);
+            // 修上一轮 P2：待办/表格输入框获得焦点时也更新 focusedBlock，插块落当前块之后
+            setBlockFocus(v, idx);
+            return v;
+        }
+
+        private void setBlockFocus(View v, final int idx) {
+            if (v instanceof EditText) {
+                v.setOnFocusChangeListener((x, has) -> {
+                    if (has) {
+                        focusedBlock = idx;
+                    }
+                });
+            } else if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    setBlockFocus(g.getChildAt(i), idx);
+                }
             }
-            if ("divider".equals(b.type)) {
-                return dividerEditor(idx);
+        }
+
+        private View imageEditor(final int idx) {
+            final Data.NoteBlock b = blocks.get(idx);
+            LinearLayout card = Ui.card(Ui.CARD, 10, 10);
+            if (b.doc == null) {
+                return card;
             }
-            return new View(Ui.ctx());
+            LinearLayout top = Ui.row();
+            android.widget.ImageView img = new android.widget.ImageView(Ui.ctx());
+            if (b.doc.file != null && !b.doc.file.isEmpty()) {
+                java.io.File f = new java.io.File(act.getFilesDir(), b.doc.file);
+                if (f.exists()) {
+                    android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeFile(f.getAbsolutePath());
+                    if (bmp != null) {
+                        img.setImageBitmap(bmp);
+                    }
+                }
+            }
+            img.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+            img.setBackground(Ui.bg(Ui.CHIP, 10));
+            img.setAdjustViewBounds(true);
+            top.addView(img, new LinearLayout.LayoutParams(0, Ui.dp(180), 1f));
+            TextView x = Ui.text("×", 16f, Ui.INK3, true);
+            x.setGravity(Gravity.CENTER);
+            x.setPadding(Ui.dp(8), 0, 0, 0);
+            Ui.tap(x, v -> {
+                Overlay.confirm(act, "删除这张图片？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
+                    if (b.doc != null) {
+                        pendingDeleteFiles.add(b.doc.file);  // 延迟到保存才删
+                    }
+                    blocks.remove(idx);
+                    renderBlocks();
+                });
+            });
+            top.addView(x);
+            card.addView(top);
+            TextView meta = Ui.text(b.doc.name + " · " + Data.sizeText(b.doc.size), 10.5f, Ui.INK3, false);
+            meta.setPadding(0, Ui.dp(6), 0, 0);
+            card.addView(meta);
+            Ui.tap(img, v -> act.push(new ArchivePages.DocDetail(act, b.doc, null, this::reload)));
+            return card;
+        }
+
+        private View fileEditor(final int idx) {
+            final Data.NoteBlock b = blocks.get(idx);
+            LinearLayout card = Ui.card(Ui.CARD, 12, 0);
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(64));
+            row.addView(Ui.iconTile(FileBox.isImage(b.doc == null ? "" : b.doc.name) ? "image" : "file", 34, Ui.TINT_SAND, Ui.INK2));
+            LinearLayout col = Ui.col();
+            TextView nm = Ui.text(b.doc == null ? "" : b.doc.name, 13f, Ui.INK, true);
+            nm.setSingleLine(true);
+            nm.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(nm);
+            TextView m = Ui.text((b.doc == null ? "" : Data.sizeText(b.doc.size) + " · " + b.doc.date), 10.5f, Ui.INK3, false);
+            m.setPadding(0, Ui.dp(4), 0, 0);
+            col.addView(m);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(10);
+            row.addView(col, lp);
+            TextView x = Ui.text("×", 16f, Ui.INK3, true);
+            x.setGravity(Gravity.CENTER);
+            x.setPadding(Ui.dp(8), 0, 0, 0);
+            Ui.tap(x, v -> {
+                Overlay.confirm(act, "删除这个文件？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
+                    if (b.doc != null) {
+                        pendingDeleteFiles.add(b.doc.file);  // 延迟到保存才删
+                    }
+                    blocks.remove(idx);
+                    renderBlocks();
+                });
+            });
+            row.addView(x);
+            card.addView(row);
+            Ui.tap(row, v -> act.push(new ArchivePages.DocDetail(act, b.doc, null, this::reload)));
+            return card;
         }
 
         private View paragraphEditor(final int idx) {
@@ -932,7 +1334,29 @@ public final class NotePages {
                     focusedBlock = idx;
                     focusedParagraph = e;
                     refreshTools();
+                } else {
+                    dismissImageBubble();  // 失焦（含收键盘）时收起气泡
                 }
+            });
+            // 长按段落空白处插图片；按在文字上仍是系统选字菜单
+            final float[] downXY = new float[2];
+            e.setOnTouchListener((v, ev) -> {
+                if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
+                    downXY[0] = ev.getX();
+                    downXY[1] = ev.getY();
+                }
+                return false;
+            });
+            e.setOnLongClickListener(v -> {
+                String text = e.getText().toString();
+                int off = text.isEmpty() ? -1 : e.getOffsetForPosition(downXY[0], downXY[1]);
+                boolean blank = text.isEmpty() || off < 0 || off >= text.length()
+                        || text.charAt(off) == '\n' || text.charAt(off) == ' ';
+                if (blank) {
+                    showImageBubble(e, downXY[0], downXY[1], idx);
+                    return true;
+                }
+                return false;
             });
             return e;
         }
@@ -1169,6 +1593,7 @@ public final class NotePages {
             String[] descs = {"加粗", "斜体", "列表", "标题"};
             boolean[] bolds = {true, false, true, true};
             boolean[] italics = {false, true, false, false};
+            styleBtns.clear();  // 页面重建时防重复累积（refreshTools 按此列表长度遍历会越界）
             for (int i = 0; i < labels.length; i++) {
                 final int kind = i;
                 TextView b = toolBtn(labels[i], bolds[i], italics[i]);
@@ -1200,7 +1625,10 @@ public final class NotePages {
                 TextView t = Ui.text(acts[i], 11.5f, Ui.INK2, true);
                 t.setPadding(Ui.dp(5), 0, 0, 0);
                 a.addView(t);
-                Ui.tap(a, v -> pick(pick == 0));
+                Ui.tap(a, v -> {
+                    pendingInsertAt = -1;  // 工具栏插图用 focusedBlock 落位，清掉长按残留的显式位置
+                    pick(pick == 0);
+                });
                 row1.addView(a, actionLp(8));
             }
             bar.addView(row1);
@@ -1283,26 +1711,116 @@ public final class NotePages {
             return null;
         }
 
+        private void showImageBubble(View anchor, float x, float y, final int idx) {
+            dismissImageBubble();
+            LinearLayout b = Ui.row();
+            b.setGravity(Gravity.CENTER);
+            b.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+            b.setBackground(Ui.bg(Ui.INK, 18));
+            b.addView(Ui.icon("image", 14, 0xFFFFFFFF));
+            TextView t = Ui.text("插入图片", 12.5f, 0xFFFFFFFF, true);
+            t.setPadding(Ui.dp(5), 0, 0, 0);
+            b.addView(t);
+            Ui.tap(b, v -> {
+                dismissImageBubble();
+                pendingInsertAt = idx + 1;
+                pick(true);
+            });
+            imageBubble = new android.widget.PopupWindow(b, Ui.dp(126), Ui.dp(36), false);
+            imageBubble.setOutsideTouchable(true);
+            imageBubble.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
+            int[] loc = new int[2];
+            anchor.getLocationOnScreen(loc);
+            imageBubble.showAtLocation(anchor, Gravity.NO_GRAVITY,
+                    (int) (loc[0] + x - Ui.dp(63)),
+                    (int) (loc[1] + y - Ui.dp(36) - Ui.dp(12)));
+        }
+
+        private void dismissImageBubble() {
+            if (imageBubble != null) {
+                imageBubble.dismiss();
+                imageBubble = null;
+            }
+        }
+
+        @Override
+        public boolean onBackPressed() {
+            if (imageBubble != null) {
+                dismissImageBubble();
+                return true;
+            }
+            return false;
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            dismissImageBubble();
+            if (kbdRoot != null && kbdListener != null) {
+                kbdRoot.getViewTreeObserver().removeOnGlobalLayoutListener(kbdListener);
+            }
+            kbdRoot = null;
+            kbdListener = null;
+            super.onDetachedFromWindow();
+        }
+
         private void pick(boolean image) {
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            i.addCategory(Intent.CATEGORY_OPENABLE);
-            i.setType(image ? "image/*" : "*/*");
+            pendingInsert = image ? "image" : "file";
+            Intent i;
+            if (image && Build.VERSION.SDK_INT >= 33) {
+                i = new Intent(MediaStore.ACTION_PICK_IMAGES);
+            } else {
+                i = new Intent(image ? Intent.ACTION_GET_CONTENT : Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType(image ? "image/*" : "*/*");
+            }
             act.startActivityForResult(i, REQ_ATTACH);
         }
 
         @Override
         public boolean onResult(int requestCode, int resultCode, Intent data) {
             if (requestCode != REQ_ATTACH || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+                pendingInsert = null;
+                pendingInsertAt = -1;
                 return false;
             }
             try {
                 Data.Doc d = FileBox.add(act, data.getData(), false);
-                attachments.add(d);
-                attachLabel.setText("附件 " + attachments.size() + " 份");
-                Overlay.toast(act, "已添加附件 " + d.name);
+                boolean over20 = d.size > 20L * 1024 * 1024;
+                if (over20) {
+                    FileBox.delete(act, d);
+                    Overlay.toast(act, (pendingInsert == null || "image".equals(pendingInsert) ? "图片超过 20 MB，未插入" : "文件超过 20 MB，未插入"));
+                } else if (blocks.size() >= com.home.assistant.data.NoteBlocks.MAX_BLOCKS) {
+                    FileBox.delete(act, d);
+                    Overlay.toast(act, "最多 100 个内容块");
+                } else {
+                    long total = d.size;
+                    for (Data.Doc dd : attachments) {
+                        total += dd.size;
+                    }
+                    for (Data.NoteBlock bb : blocks) {
+                        if (bb.doc != null) {
+                            total += bb.doc.size;
+                        }
+                    }
+                    if (total > 200L * 1024 * 1024) {
+                        FileBox.delete(act, d);
+                        Overlay.toast(act, "这个笔记的文件总量超过 200 MB，未插入");
+                    } else {
+                        Data.NoteBlock b = new Data.NoteBlock(pendingInsert == null ? "file" : pendingInsert);
+                        b.doc = d;
+                        int at = pendingInsertAt >= 0 ? pendingInsertAt : (focusedBlock >= 0 ? focusedBlock + 1 : blocks.size());
+                        if (at > blocks.size()) {
+                            at = blocks.size();
+                        }
+                        blocks.add(at, b);
+                        renderBlocks();
+                    }
+                }
             } catch (Exception e) {
                 Overlay.toast(act, "添加失败：" + e.getMessage());
             }
+            pendingInsert = null;
+            pendingInsertAt = -1;
             return true;
         }
 
@@ -1420,6 +1938,12 @@ public final class NotePages {
         }
 
         private void save() {
+            // 老附件按顺序转成 file/image 块追加到正文末尾，附件清空
+            for (Data.Doc d : attachments) {
+                Data.NoteBlock b = new Data.NoteBlock(FileBox.isImage(d.name) ? "image" : "file");
+                b.doc = d;
+                blocks.add(b);
+            }
             List<Data.NoteBlock> cleaned = com.home.assistant.data.NoteBlocks.clean(blocks);
             if (cleaned.isEmpty()) {
                 Overlay.toast(act, "写点什么再保存");
@@ -1432,9 +1956,7 @@ public final class NotePages {
             }
             String body = com.home.assistant.data.NoteBlocks.body(cleaned);
             if (editing == null) {
-                Data.Note n = new Data.Note(first, body, Data.ME.name, "编辑于刚刚", false,
-                        attachments.isEmpty() ? null : attachments.get(0).name);
-                n.attachments.addAll(attachments);
+                Data.Note n = new Data.Note(first, body, Data.ME.name, "编辑于刚刚", false, null);
                 n.blocks = cleaned;
                 n.hasBlocks = true;
                 Data.NOTES.add(0, n);
@@ -1443,11 +1965,18 @@ public final class NotePages {
                 editing.body = body;
                 editing.time = "编辑于刚刚";
                 editing.attachments.clear();
-                editing.attachments.addAll(attachments);
+                editing.attach = null;
+                editing.attachFile = "";
                 editing.blocks = cleaned;
                 editing.hasBlocks = true;
             }
             Data.log(Data.ME.name, (editing == null ? "新建" : "修改") + "笔记「" + first + "」");
+            // 编辑态删除的文件延迟到保存才删：更新完 note 引用后再查引用删文件，取消编辑则不走到这里
+            for (String f : pendingDeleteFiles) {
+                if (!Store.fileReferenced(f)) {
+                    FileBox.delete(act, f);
+                }
+            }
             Store.save(act);
             if (after != null) {
                 after.run();

@@ -85,6 +85,14 @@ public final class NoteBlocks {
             return b;
         } else if ("divider".equals(type)) {
             return new Data.NoteBlock("divider");
+        } else if ("image".equals(type) || "file".equals(type)) {
+            Data.NoteBlock b = new Data.NoteBlock(type);
+            JSONObject d = o.optJSONObject("doc");
+            if (d != null) {
+                b.doc = new Data.Doc(d.optString("id", ""), d.optString("name", ""), d.optString("note", ""),
+                        d.optString("date", ""), d.optLong("size", 0), d.optString("file", ""));
+            }
+            return b;
         } else {
             Data.NoteBlock b = new Data.NoteBlock(type);
             b.raw = o;
@@ -126,6 +134,17 @@ public final class NoteBlocks {
             return new JSONObject().put("type", "table").put("rows", rows);
         } else if ("divider".equals(b.type)) {
             return new JSONObject().put("type", "divider");
+        } else if ("image".equals(b.type) || "file".equals(b.type)) {
+            JSONObject d = new JSONObject();
+            if (b.doc != null) {
+                d.put("id", b.doc.id)
+                        .put("name", b.doc.name)
+                        .put("note", b.doc.note == null ? "" : b.doc.note)
+                        .put("date", b.doc.date == null ? "" : b.doc.date)
+                        .put("size", b.doc.size)
+                        .put("file", b.doc.file == null ? "" : b.doc.file);
+            }
+            return new JSONObject().put("type", b.type).put("doc", d);
         } else {
             return b.raw != null ? b.raw : new JSONObject().put("type", b.type);
         }
@@ -185,6 +204,12 @@ public final class NoteBlocks {
         if ("divider".equals(b.type)) {
             return "———";
         }
+        if ("image".equals(b.type)) {
+            return "[图片] " + (b.doc == null || b.doc.name == null ? "" : b.doc.name);
+        }
+        if ("file".equals(b.type)) {
+            return "[文件] " + (b.doc == null || b.doc.name == null ? "" : b.doc.name);
+        }
         return "";
     }
 
@@ -214,6 +239,11 @@ public final class NoteBlocks {
                 Data.NoteBlock nb = cleanTable(b);
                 if (nb != null) {
                     out.add(nb);
+                }
+            } else if ("image".equals(b.type) || "file".equals(b.type)) {
+                // doc 为 null 或名为空 → 丢弃；文件丢失的块保留（doc.file 非空但文件不存在时不丢）
+                if (b.doc != null && b.doc.name != null && !b.doc.name.trim().isEmpty()) {
+                    out.add(b);
                 }
             } else {
                 out.add(b);  // divider / 未知块原样保留
@@ -354,6 +384,10 @@ public final class NoteBlocks {
                         }
                     }
                 }
+            } else if ("image".equals(b.type) || "file".equals(b.type)) {
+                if (b.doc != null && b.doc.name != null) {
+                    sb.append(b.doc.name);
+                }
             }
         }
         return sb.toString();
@@ -385,6 +419,18 @@ public final class NoteBlocks {
                 String t = first.trim();
                 int cp = t.codePointCount(0, t.length());
                 return cp > 40 ? t.substring(0, t.offsetByCodePoints(0, 40)) : t;
+            }
+        }
+        // 全篇只有图片/文件时，取第一个文件名（去扩展名、≤40 code point）
+        for (Data.NoteBlock b : blocks) {
+            if (("image".equals(b.type) || "file".equals(b.type)) && b.doc != null && b.doc.name != null && !b.doc.name.trim().isEmpty()) {
+                String n = b.doc.name.trim();
+                int dot = n.lastIndexOf('.');
+                if (dot > 0) {
+                    n = n.substring(0, dot);
+                }
+                int cp = n.codePointCount(0, n.length());
+                return cp > 40 ? n.substring(0, n.offsetByCodePoints(0, 40)) : n;
             }
         }
         return "";
