@@ -82,6 +82,10 @@ public final class SettingPages {
                 act.push(new Backup(act));
             }));
             menu.addView(Ui.divider());
+            menu.addView(menuRow("cloud", "同步设置", syncSub(), v -> {
+                act.push(new SyncPages.SyncSettings(act));
+            }));
+            menu.addView(Ui.divider());
             menu.addView(menuRow("clock", "最近更新", Data.UPDATES.isEmpty() ? "还没有改动记录" : Data.UPDATES.size() + " 条改动", v -> {
                 act.push(new Updating(act));
             }));
@@ -119,6 +123,16 @@ public final class SettingPages {
                 return "还没备份过 · 点这里设置";
             }
             return last.startsWith("上次备份") ? last : "云端位置已设置 · 还没备份";
+        }
+
+        /** 同步设置副行：已登录显示账号 + 上次同步，未登录显示引导。 */
+        private String syncSub() {
+            String user = com.home.assistant.data.SyncPrefs.username(act);
+            if (user.isEmpty()) {
+                return "还没登录 · 点这里配置";
+            }
+            long last = com.home.assistant.data.SyncPrefs.lastSyncAt(act);
+            return last == 0 ? user + " · 还没同步" : user + " · 上次同步 " + new java.text.SimpleDateFormat("M月d日 HH:mm", java.util.Locale.CHINA).format(new java.util.Date(last));
         }
 
         private String version() {

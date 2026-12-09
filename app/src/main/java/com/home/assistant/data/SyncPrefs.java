@@ -1,0 +1,127 @@
+package com.home.assistant.data;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.LinkedHashSet;
+import java.util.Set;
+
+/**
+ * 同步配置持久化（独立 SharedPreferences，不进 family.json）：
+ * 服务器地址、token、账号、各类别游标（last_synced_at）、文件 sha256 映射、类别勾选、上次同步时间。
+ */
+public final class SyncPrefs {
+    private static final String PREFS = "sync_prefs";
+    private static final String K_SERVER = "server";
+    private static final String K_TOKEN = "token";
+    private static final String K_USER = "username";
+    private static final String K_LAST_SYNC = "lastSyncAt";
+    private static final String K_CURSOR = "cursor_";
+    private static final String K_ENABLED = "sync_";
+    private static final String K_FILE_HASH = "filehash_";
+
+    private SyncPrefs() {
+    }
+
+    private static SharedPreferences p(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    public static String server(Context c) {
+        return p(c).getString(K_SERVER, "");
+    }
+
+    public static void setServer(Context c, String v) {
+        p(c).edit().putString(K_SERVER, v == null ? "" : v).apply();
+    }
+
+    public static String token(Context c) {
+        return p(c).getString(K_TOKEN, "");
+    }
+
+    public static void setToken(Context c, String v) {
+        p(c).edit().putString(K_TOKEN, v == null ? "" : v).apply();
+    }
+
+    public static String username(Context c) {
+        return p(c).getString(K_USER, "");
+    }
+
+    public static void setUsername(Context c, String v) {
+        p(c).edit().putString(K_USER, v == null ? "" : v).apply();
+    }
+
+    public static long lastSyncAt(Context c) {
+        return p(c).getLong(K_LAST_SYNC, 0);
+    }
+
+    public static void setLastSyncAt(Context c, long v) {
+        p(c).edit().putLong(K_LAST_SYNC, v).apply();
+    }
+
+    public static long cursor(Context c, String cat) {
+        return p(c).getLong(K_CURSOR + cat, 0);
+    }
+
+    public static void setCursor(Context c, String cat, long v) {
+        p(c).edit().putLong(K_CURSOR + cat, v).apply();
+    }
+
+    /** 类别是否参与同步（默认全开；updates 无此键）。 */
+    public static boolean enabled(Context c, String cat) {
+        return p(c).getBoolean(K_ENABLED + cat, true);
+    }
+
+    public static void setEnabled(Context c, String cat, boolean v) {
+        p(c).edit().putBoolean(K_ENABLED + cat, v).apply();
+    }
+
+    /** docs/ 相对路径 → 云端 sha256（同时写反向映射 sha256 → rel）。 */
+    public static String fileHash(Context c, String rel) {
+        return p(c).getString(K_FILE_HASH + rel, "");
+    }
+
+    public static void setFileHash(Context c, String rel, String sha256) {
+        String s = sha256 == null ? "" : sha256;
+        p(c).edit().putString(K_FILE_HASH + rel, s)
+                .putString(K_FILE_HASH + "rev_" + s, rel)  // 反向：sha256 → rel
+                .apply();
+    }
+
+    public static void removeFileHash(Context c, String rel) {
+        String s = p(c).getString(K_FILE_HASH + rel, "");
+        p(c).edit().remove(K_FILE_HASH + rel).apply();
+        if (!s.isEmpty()) {
+            p(c).edit().remove(K_FILE_HASH + "rev_" + s).apply();
+        }
+    }
+
+    /** 云端 sha256 → 本机 docs/ 相对路径（无则空）。 */
+    public static String relOf(Context c, String sha256) {
+        if (sha256 == null || sha256.isEmpty()) {
+            return "";
+        }
+        return p(c).getString(K_FILE_HASH + "rev_" + sha256, "");
+    }
+
+    /** 记录「待下载」文件：sha256 → 原文件名（点开时按需下载）。 */
+    public static void markPendingDownload(Context c, String sha256, String filename) {
+        p(c).edit().putString("pending_" + sha256, filename == null ? "" : filename).apply();
+    }
+
+    public static String pendingFilename(Context c, String sha256) {
+        return p(c).getString("pending_" + sha256, "");
+    }
+
+    public static void clearPendingDownload(Context c, String sha256) {
+        p(c).edit().remove("pending_" + sha256).apply();
+    }
+
+    /** 退出登录：清 token/账号，保留服务器地址与类别勾选。 */
+    public static void logout(Context c) {
+        p(c).edit().remove(K_TOKEN).remove(K_USER).apply();
+    }
+}

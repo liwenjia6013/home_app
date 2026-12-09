@@ -1,0 +1,661 @@
+package com.home.assistant.data;
+
+import android.content.Context;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 同步引擎：push（本机变更 + 墓碑）→ pull（云端 upsert/deleted）→ 冲突解决 → 游标 → 文件 sha256 映射。
+ * 在后台线程执行，结果回主线程。
+ */
+public final class SyncEngine {
+    public interface Callback {
+        void onResult(boolean ok, String message);
+    }
+
+    /** 同步类别键（与云端 catalog.py CATEGORIES key 一致；settings 只同步 upcomingMode）。 */
+    public static final String[] CATEGORIES = {
+            "members", "notes", "bills", "reminders", "contracts", "certs", "welfare_cards",
+            "property", "me", "settings"
+    };
+
+    private SyncEngine() {
+    }
+
+    /** 登录并保存 token/账号。 */
+    public static void login(final Context c, final String server, final String username,
+                             final String password, final Callback cb) {
+        new Thread(() -> {
+            try {
+                String token = SyncClient.login(server, username, password);
+                if (token == null || token.isEmpty()) {
+                    post(cb, false, "登录失败：服务器未返回 token");
+                    return;
+                }
+                SyncPrefs.setServer(c, server);
+                SyncPrefs.setToken(c, token);
+                SyncPrefs.setUsername(c, username);
+                post(cb, true, "登录成功");
+            } catch (Exception e) {
+                post(cb, false, "登录失败：" + friendly(e));
+            }
+        }).start();
+    }
+
+    public static void logout(Context c) {
+        SyncPrefs.logout(c);
+    }
+
+    /** 全量同步（后台线程）。 */
+    public static void sync(final Context c, final Callback cb) {
+        new Thread(() -> {
+            try {
+                String server = SyncPrefs.server(c);
+                String token = SyncPrefs.token(c);
+                if (server.isEmpty() || token.isEmpty()) {
+                    post(cb, false, "未登录，请先配置服务器并登录");
+                    return;
+                }
+                String msg = doSync(c, server, token);
+                post(cb, true, msg);
+            } catch (SyncClient.SyncException e) {
+                if (e.code == 401) {
+                    post(cb, false, "登录已失效，请重新登录");
+                } else {
+                    post(cb, false, "同步失败：" + e.getMessage());
+                }
+            } catch (Exception e) {
+                post(cb, false, "同步失败：" + friendly(e));
+            }
+        }).start();
+    }
+
+    private static String doSync(Context c, String server, String token) throws Exception {
+        // 1. push
+        JSONObject pushBody = new JSONObject();
+        JSONObject pushCats = new JSONObject();
+        // 本轮发送的墓碑清单（类别 + clientId + at），push 成功后按本地清单清（不依赖响应回显）
+        java.util.List<Object[]> sentTombstones = new java.util.ArrayList<>();
+        for (String cat : CATEGORIES) {
+            if (!SyncPrefs.enabled(c, cat)) {
+                continue;
+            }
+            JSONObject catPayload = buildPush(c, cat, sentTombstones);
+            if (catPayload != null) {
+                pushCats.put(cat, catPayload);
+            }
+        }
+        if (pushCats.length() > 0) {
+            JSONObject pushResp = SyncClient.push(server, token, new JSONObject().put("categories", pushCats));
+            applyPush(c, pushResp);
+            // 墓碑按本地清单清（云端 deleted 响应无 clientId 回显，不能依赖它匹配）
+            for (Object[] t : sentTombstones) {
+                SyncTombstones.clear(c, (String) t[0], (String) t[1], (Long) t[2]);
+            }
+        }
+
+        // 2. pull
+        JSONObject pullBody = new JSONObject();
+        JSONObject pullCats = new JSONObject();
+        for (String cat : CATEGORIES) {
+            if (!SyncPrefs.enabled(c, cat)) {
+                continue;
+            }
+            pullCats.put(cat, new JSONObject().put("since", SyncPrefs.cursor(c, cat)));
+        }
+        if (pullCats.length() > 0) {
+            JSONObject pullResp = SyncClient.pull(server, token, new JSONObject().put("categories", pullCats));
+            applyPull(c, pullResp);
+        }
+
+        // 3. 落盘
+        Store.save(c);
+        SyncPrefs.setLastSyncAt(c, System.currentTimeMillis());
+        return "同步完成";
+    }
+
+    /* ---------------- push ---------------- */
+
+    private static JSONObject buildPush(Context c, String cat, java.util.List<Object[]> sentTombstones) throws Exception {
+        JSONObject payload = new JSONObject();
+        JSONArray upsert = new JSONArray();
+        long cursor = SyncPrefs.cursor(c, cat);
+        switch (cat) {
+            case "members":
+                for (Data.Member m : Data.MEMBERS) {
+                    if (m.updatedAtMs > cursor) {
+                        upsert.put(SyncMapping.memberToJson(m));
+                    }
+                }
+                break;
+            case "notes":
+                for (Data.Note n : Data.NOTES) {
+                    if (n.updatedAtMs > cursor) {
+                        upsert.put(SyncMapping.noteToJson(n));
+                    }
+                }
+                break;
+            case "bills":
+                for (Data.Bill b : Data.BILLS) {
+                    if (b.updatedAtMs > cursor) {
+                        upsert.put(SyncMapping.billToJson(b));
+                    }
+                }
+                break;
+            case "reminders":
+                for (Data.Reminder r : Data.REMINDERS) {
+                    if (r.updatedAtMs > cursor) {
+                        upsert.put(SyncMapping.reminderToJson(r));
+                    }
+                }
+                break;
+            case "contracts":
+                for (Data.Doc d : Data.CONTRACTS) {
+                    if (d.updatedAtMs > cursor) {
+                        upsert.put(docWithHash(c, d));
+                    }
+                }
+                break;
+            case "certs":
+                for (Data.Doc d : Data.CERTS) {
+                    if (d.updatedAtMs > cursor) {
+                        upsert.put(docWithHash(c, d));
+                    }
+                }
+                break;
+            case "welfare_cards":
+                for (Data.WelfareCard w : Data.WELFARE) {
+                    if (w.updatedAtMs > cursor) {
+                        upsert.put(SyncMapping.welfareToJson(w));
+                    }
+                }
+                break;
+            case "property":
+                if (Data.PROPERTY.updatedAtMs > cursor) {
+                    upsert.put(SyncMapping.propertyToJson());
+                }
+                break;
+            case "me":
+                if (Data.ME.updatedAtMs > cursor) {
+                    upsert.put(SyncMapping.meToJson());
+                }
+                break;
+            case "settings":
+                if (Data.num("upcomingMode", 0) != 0 || Data.SETTINGS.has("upcomingMode")) {
+                    // settings 只同步 upcomingMode（值 + 它的 ts 键）
+                    long ts = Data.SETTINGS.optLong("__updatedAtMs__upcomingMode", Data.ME.updatedAtMs);
+                    JSONObject s = new JSONObject().put("upcomingMode", new JSONObject()
+                            .put("value", Data.num("upcomingMode", 0)).put("updatedAt", ts));
+                    if (ts > cursor) {
+                        upsert.put(s);
+                    }
+                }
+                break;
+            default:
+                return null;
+        }
+        JSONArray deleted = buildDeleted(c, cat, sentTombstones);
+        if (upsert.length() == 0 && deleted.length() == 0) {
+            return null;
+        }
+        payload.put("upsert", upsert);
+        payload.put("deleted", deleted);
+        return payload;
+    }
+
+    private static JSONObject docWithHash(Context c, Data.Doc d) throws Exception {
+        JSONObject o = SyncMapping.docToJson(d);
+        if (d.file != null && !d.file.isEmpty()) {
+            String hash = SyncPrefs.fileHash(c, d.file);
+            if (hash.isEmpty()) {
+                // 无映射：上传文件拿 sha256，存映射；file 字段传 sha256
+                File f = FileBox.file(c, d.file);
+                if (f != null && f.isFile()) {
+                    hash = SyncClient.uploadFile(SyncPrefs.server(c), SyncPrefs.token(c), f, d.name);
+                    if (!hash.isEmpty()) {
+                        SyncPrefs.setFileHash(c, d.file, hash);
+                    }
+                }
+            }
+            if (!hash.isEmpty()) {
+                o.put("file", hash);
+            }
+        }
+        return o;
+    }
+
+    private static JSONArray buildDeleted(Context c, String cat, java.util.List<Object[]> sentTombstones) {
+        JSONArray out = new JSONArray();
+        JSONArray pending = SyncTombstones.pending(c);
+        for (int i = 0; i < pending.length(); i++) {
+            JSONObject t = pending.optJSONObject(i);
+            if (t == null || !cat.equals(t.optString("category"))) {
+                continue;
+            }
+            JSONObject del = new JSONObject();
+            try {
+                del.put("clientId", t.optString("clientId"));
+                if (!t.isNull("cloudId")) {
+                    del.put("cloudId", t.optString("cloudId"));
+                }
+            } catch (Exception ignore) {
+            }
+            out.put(del);
+            // 记下本轮发送的墓碑（类别 + clientId + at），push 成功后按此清
+            sentTombstones.add(new Object[]{cat, t.optString("clientId"), t.optLong("at", 0)});
+        }
+        return out;
+    }
+
+    private static void applyPush(Context c, JSONObject resp) {
+        JSONObject data = resp == null ? null : resp.optJSONObject("data");
+        JSONObject cats = data == null ? null : data.optJSONObject("categories");
+        if (cats == null) {
+            return;
+        }
+        java.util.Iterator<String> it = cats.keys();
+        while (it.hasNext()) {
+            String cat = it.next();
+            JSONObject catResp = cats.optJSONObject(cat);
+            if (catResp == null) {
+                continue;
+            }
+            JSONArray upserts = catResp.optJSONArray("upsert");
+            applyPushUpserts(c, cat, upserts);
+        }
+    }
+
+    private static void applyPushUpserts(Context c, String cat, JSONArray upserts) {
+        if (upserts == null) {
+            return;
+        }
+        for (int i = 0; i < upserts.length(); i++) {
+            JSONObject r = upserts.optJSONObject(i);
+            if (r == null) {
+                continue;
+            }
+            if ("conflict".equals(r.optString("status"))) {
+                // 云端新（或相等云端优先）：采纳云端值
+                JSONObject d = r.optJSONObject("data");
+                if (d != null) {
+                    applyRemoteRecord(c, cat, d);
+                }
+            }
+            // accepted：reminder 的 cloudId 由 pull 统一回填（push 响应无法按顺序精确对应）
+        }
+    }
+
+    /* ---------------- pull ---------------- */
+
+    private static void applyPull(Context c, JSONObject resp) {
+        JSONObject data = resp == null ? null : resp.optJSONObject("data");
+        JSONObject cats = data == null ? null : data.optJSONObject("categories");
+        if (cats == null) {
+            return;
+        }
+        java.util.Iterator<String> it = cats.keys();
+        while (it.hasNext()) {
+            String cat = it.next();
+            JSONObject catResp = cats.optJSONObject(cat);
+            if (catResp == null) {
+                continue;
+            }
+            JSONArray upserts = catResp.optJSONArray("upsert");
+            if (upserts != null) {
+                for (int i = 0; i < upserts.length(); i++) {
+                    JSONObject rec = upserts.optJSONObject(i);
+                    if (rec != null) {
+                        applyRemoteRecord(c, cat, rec);
+                    }
+                }
+            }
+            JSONArray deleteds = catResp.optJSONArray("deleted");
+            if (deleteds != null) {
+                for (int i = 0; i < deleteds.length(); i++) {
+                    JSONObject rec = deleteds.optJSONObject(i);
+                    if (rec != null) {
+                        applyRemoteDelete(c, cat, rec);
+                    }
+                }
+            }
+            long cursor = catResp.optLong("cursor", 0);
+            if (cursor > SyncPrefs.cursor(c, cat)) {
+                SyncPrefs.setCursor(c, cat, cursor);
+            }
+        }
+    }
+
+    /** 云端记录应用本机：按 clientId/cloudId 匹配，云端 updatedAt 新才覆盖（相等云端优先）。 */
+    private static void applyRemoteRecord(Context c, String cat, JSONObject rec) {
+        long remoteAt = rec.optLong("updatedAt", 0);
+        switch (cat) {
+            case "members": {
+                String key = rec.optString("clientId", rec.optString("name", ""));
+                Data.Member local = findMember(key);
+                if (local == null) {
+                    Data.MEMBERS.add(SyncMapping.jsonToMember(rec));
+                } else if (remoteAt >= local.updatedAtMs) {
+                    Data.MEMBERS.set(Data.MEMBERS.indexOf(local), SyncMapping.jsonToMember(rec));
+                }
+                break;
+            }
+            case "notes": {
+                String key = rec.optString("clientId", rec.optString("title", ""));
+                Data.Note local = findNote(key);
+                if (local == null) {
+                    Data.NOTES.add(SyncMapping.jsonToNote(rec));
+                } else if (remoteAt >= local.updatedAtMs) {
+                    Data.NOTES.set(Data.NOTES.indexOf(local), SyncMapping.jsonToNote(rec));
+                }
+                break;
+            }
+            case "bills": {
+                String key = rec.optString("clientId", rec.optString("name", ""));
+                Data.Bill local = findBill(key);
+                if (local == null) {
+                    Data.BILLS.add(SyncMapping.jsonToBill(rec));
+                } else if (remoteAt >= local.updatedAtMs) {
+                    Data.BILLS.set(Data.BILLS.indexOf(local), SyncMapping.jsonToBill(rec));
+                }
+                break;
+            }
+            case "reminders": {
+                String cloudId = rec.optString("cloudId", "");
+                String clientId = rec.optString("clientId", "");
+                Data.Reminder local = findReminder(cloudId, clientId);
+                if (local == null) {
+                    Data.Reminder r = SyncMapping.jsonToReminder(rec);
+                    // 拉取时 id 一律本机重派（源设备 id 会撞号，通知身份/idOf/deliveredAt 会互相覆盖）
+                    r.id = Data.nextReminderId();
+                    Data.REMINDERS.add(r);
+                } else if (remoteAt >= local.updatedAtMs) {
+                    Data.Reminder r = SyncMapping.jsonToReminder(rec);
+                    // 覆盖时保留本机 id（通知身份稳定），只更新业务字段 + cloudId
+                    r.id = local.id;
+                    Data.REMINDERS.set(Data.REMINDERS.indexOf(local), r);
+                } else {
+                    // 本机新：保留本机，但记录云端 cloudId 以便下次 push 对齐
+                    if (!cloudId.isEmpty() && local.cloudId == null) {
+                        local.cloudId = cloudId;
+                    }
+                }
+                break;
+            }
+            case "contracts":
+                applyRemoteDoc(c, cat, rec, Data.CONTRACTS);
+                break;
+            case "certs":
+                applyRemoteDoc(c, cat, rec, Data.CERTS);
+                break;
+            case "welfare_cards": {
+                String key = rec.optString("clientId", rec.optString("name", ""));
+                Data.WelfareCard local = findWelfare(key);
+                if (local == null) {
+                    Data.WELFARE.add(SyncMapping.jsonToWelfare(rec));
+                } else if (remoteAt >= local.updatedAtMs) {
+                    Data.WELFARE.set(Data.WELFARE.indexOf(local), SyncMapping.jsonToWelfare(rec));
+                }
+                break;
+            }
+            case "property":
+                if (remoteAt >= Data.PROPERTY.updatedAtMs) {
+                    Data.PROPERTY.name = rec.optString("name", Data.PROPERTY.name);
+                    Data.PROPERTY.room = rec.optString("room", Data.PROPERTY.room);
+                    Data.PROPERTY.area = rec.optString("area", Data.PROPERTY.area);
+                    Data.PROPERTY.layout = rec.optString("layout", Data.PROPERTY.layout);
+                    Data.PROPERTY.address = rec.optString("address", Data.PROPERTY.address);
+                    Data.PROPERTY.updatedAtMs = remoteAt;
+                }
+                break;
+            case "me":
+                if (remoteAt >= Data.ME.updatedAtMs) {
+                    Data.ME.name = rec.optString("name", "我");
+                    Data.ME.updatedAtMs = remoteAt;
+                }
+                break;
+            case "settings": {
+                JSONObject upc = rec.optJSONObject("upcomingMode");
+                if (upc != null) {
+                    long ts = upc.optLong("updatedAt", 0);
+                    long localTs = Data.SETTINGS.optLong("__updatedAtMs__upcomingMode", 0);
+                    if (ts >= localTs) {
+                        try {
+                            Data.SETTINGS.put("upcomingMode", upc.optInt("value", 0));
+                            Data.SETTINGS.put("__updatedAtMs__upcomingMode", ts);
+                        } catch (Exception ignore) {
+                        }
+                    }
+                }
+                break;
+            }
+            default:
+                break;
+        }
+    }
+
+    private static void applyRemoteDoc(Context c, String cat, JSONObject rec, List<Data.Doc> into) {
+        long remoteAt = rec.optLong("updatedAt", 0);
+        String key = rec.optString("clientId", rec.optString("id", ""));
+        Data.Doc local = null;
+        for (Data.Doc d : into) {
+            if (key.equals(d.id)) {
+                local = d;
+                break;
+            }
+        }
+        Data.Doc incoming = SyncMapping.jsonToDoc(rec);
+        resolveDocFile(c, incoming);
+        if (local == null) {
+            into.add(incoming);
+        } else if (remoteAt >= local.updatedAtMs) {
+            into.set(into.indexOf(local), incoming);
+        }
+    }
+
+    /** 拉取的 Doc.file 是云端 sha256（file_ref）：映射回本机 docs/ 相对路径；无文件则标记待下载、file 置空。绝不把 sha256 当 docs/ 路径。 */
+    private static void resolveDocFile(Context c, Data.Doc d) {
+        String file = d.file;
+        if (file == null || file.isEmpty() || file.startsWith("docs/")) {
+            return;  // 已是相对路径或空
+        }
+        String rel = SyncPrefs.relOf(c, file);
+        if (!rel.isEmpty()) {
+            d.file = rel;
+            return;
+        }
+        // 本机无此 sha256 文件：标记待下载，file 置空（点开时按 pending 下载）
+        SyncPrefs.markPendingDownload(c, file, d.name);
+        d.file = "";
+    }
+
+    private static void applyRemoteDelete(Context c, String cat, JSONObject rec) {
+        String clientId = rec.optString("clientId", "");
+        String cloudId = rec.optString("cloudId", "");
+        long deletedAt = rec.optLong("deletedAt", 0);
+        switch (cat) {
+            case "members":
+                if (localNewer(findMember(clientId), deletedAt)) {
+                    break;  // 本机在云端删除后又编辑过，保留本机（下次 push 上传）
+                }
+                removeMember(clientId);
+                break;
+            case "notes":
+                if (localNewer(findNote(clientId), deletedAt)) {
+                    break;
+                }
+                removeNote(clientId);
+                break;
+            case "bills":
+                if (localNewer(findBill(clientId), deletedAt)) {
+                    break;
+                }
+                removeBill(clientId);
+                break;
+            case "reminders":
+                if (localNewer(findReminder(cloudId, clientId), deletedAt)) {
+                    break;
+                }
+                removeReminder(cloudId, clientId);
+                break;
+            case "contracts":
+                removeRemoteDoc(c, clientId, deletedAt, Data.CONTRACTS);
+                break;
+            case "certs":
+                removeRemoteDoc(c, clientId, deletedAt, Data.CERTS);
+                break;
+            case "welfare_cards":
+                if (localNewer(findWelfare(clientId), deletedAt)) {
+                    break;
+                }
+                removeWelfare(clientId);
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** 本机记录在云端删除时刻之后又编辑过（updatedAtMs > deletedAt）→ 本机较新，保留。 */
+    private static boolean localNewer(Data.Member m, long deletedAt) {
+        return m != null && deletedAt > 0 && m.updatedAtMs > deletedAt;
+    }
+
+    private static boolean localNewer(Data.Note n, long deletedAt) {
+        return n != null && deletedAt > 0 && n.updatedAtMs > deletedAt;
+    }
+
+    private static boolean localNewer(Data.Bill b, long deletedAt) {
+        return b != null && deletedAt > 0 && b.updatedAtMs > deletedAt;
+    }
+
+    private static boolean localNewer(Data.Reminder r, long deletedAt) {
+        return r != null && deletedAt > 0 && r.updatedAtMs > deletedAt;
+    }
+
+    private static boolean localNewer(Data.WelfareCard w, long deletedAt) {
+        return w != null && deletedAt > 0 && w.updatedAtMs > deletedAt;
+    }
+
+    private static void removeRemoteDoc(Context c, String id, long deletedAt, List<Data.Doc> into) {
+        Data.Doc local = null;
+        for (Data.Doc d : into) {
+            if (id.equals(d.id)) {
+                local = d;
+                break;
+            }
+        }
+        if (local != null && deletedAt > 0 && local.updatedAtMs > deletedAt) {
+            return;  // 本机较新，保留
+        }
+        if (local != null) {
+            into.remove(local);
+            if (!Store.fileReferenced(local.file)) {
+                FileBox.delete(c, local);
+            }
+        }
+    }
+
+    /* ---------------- 查找/删除辅助 ---------------- */
+
+    private static Data.Member findMember(String name) {
+        for (Data.Member m : Data.MEMBERS) {
+            if (name.equals(m.name)) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private static Data.Note findNote(String title) {
+        for (Data.Note n : Data.NOTES) {
+            if (title.equals(n.title)) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    private static Data.Bill findBill(String name) {
+        for (Data.Bill b : Data.BILLS) {
+            if (name.equals(b.name)) {
+                return b;
+            }
+        }
+        return null;
+    }
+
+    private static Data.Reminder findReminder(String cloudId, String clientId) {
+        for (Data.Reminder r : Data.REMINDERS) {
+            if (cloudId != null && !cloudId.isEmpty() && cloudId.equals(r.cloudId)) {
+                return r;
+            }
+        }
+        for (Data.Reminder r : Data.REMINDERS) {
+            if (clientId != null && !clientId.isEmpty() && clientId.equals(SyncTombstones.reminderClientId(r))) {
+                return r;
+            }
+        }
+        return null;
+    }
+
+    private static Data.WelfareCard findWelfare(String name) {
+        for (Data.WelfareCard w : Data.WELFARE) {
+            if (name.equals(w.name)) {
+                return w;
+            }
+        }
+        return null;
+    }
+
+    private static void removeMember(String name) {
+        Data.Member target = findMember(name);
+        if (target != null) {
+            Data.MEMBERS.remove(target);
+            Data.dropBirthday(target.name);
+        }
+    }
+
+    private static void removeNote(String title) {
+        Data.Note target = findNote(title);
+        if (target != null) {
+            Data.NOTES.remove(target);
+        }
+    }
+
+    private static void removeBill(String name) {
+        Data.Bill target = findBill(name);
+        if (target != null) {
+            Data.BILLS.remove(target);
+        }
+    }
+
+    private static void removeReminder(String cloudId, String clientId) {
+        Data.Reminder target = findReminder(cloudId, clientId);
+        if (target != null) {
+            Data.REMINDERS.remove(target);
+        }
+    }
+
+    private static void removeWelfare(String name) {
+        Data.WelfareCard target = findWelfare(name);
+        if (target != null) {
+            Data.WELFARE.remove(target);
+        }
+    }
+
+    private static String friendly(Exception e) {
+        String m = e.getMessage();
+        return m == null || m.isEmpty() ? e.getClass().getSimpleName() : m;
+    }
+
+    private static void post(final Callback cb, final boolean ok, final String msg) {
+        if (cb == null) {
+            return;
+        }
+        cb.onResult(ok, msg);
+    }
+}

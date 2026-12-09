@@ -20,14 +20,14 @@ public final class SyncTombstones {
     /** 待删清单容量上限：超出清最旧（头部最旧，尾部最新）。 */
     public static final int MAX = 500;
 
-    /** 同步类别键（与架构 §4.6 一致）。 */
+    /** 同步类别键（与云端 catalog.py CATEGORIES key 一致）。 */
     public static final String CAT_MEMBERS = "members";
     public static final String CAT_NOTES = "notes";
     public static final String CAT_BILLS = "bills";
     public static final String CAT_REMINDERS = "reminders";
     public static final String CAT_CONTRACTS = "contracts";
     public static final String CAT_CERTS = "certs";
-    public static final String CAT_WELFARE = "welfare";
+    public static final String CAT_WELFARE = "welfare_cards";
 
     private SyncTombstones() {
     }
@@ -80,6 +80,11 @@ public final class SyncTombstones {
     /** 清空全部墓碑（清空数据时连墓碑一起清，见 Store.clearAll）。 */
     public static void clearAll(Context c) {
         prefs(c).edit().remove(KEY).apply();
+    }
+
+    /** 整体替换（同步成功后按客户端返回逐条清时用）。 */
+    public static void replaceAll(Context c, JSONArray arr) {
+        prefs(c).edit().putString(KEY, arr == null ? new JSONArray().toString() : arr.toString()).apply();
     }
 
     private static JSONArray load(Context c) {
