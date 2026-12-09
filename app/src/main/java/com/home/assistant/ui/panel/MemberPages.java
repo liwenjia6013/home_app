@@ -16,6 +16,7 @@ import com.home.assistant.data.Data;
 import com.home.assistant.data.Lunar;
 import com.home.assistant.data.Notify;
 import com.home.assistant.data.Store;
+import com.home.assistant.data.SyncTombstones;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.IconView;
 import com.home.assistant.ui.view.Motion;
@@ -258,6 +259,7 @@ public final class MemberPages {
                     int cnt = sel.size();
                     for (Data.Member m : sel) {
                         Data.MEMBERS.remove(m);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), null);
                         Data.dropBirthday(m.name);
                     }
                     Data.log(Data.ME.name, "移出成员 " + cnt + " 位");
@@ -274,6 +276,7 @@ public final class MemberPages {
         private void confirmRemove(final Data.Member m) {
             Overlay.confirm(act, "移出家庭？", "移出后" + m.name + "将无法查看家庭档案，其创建的笔记与提醒会保留。之后可重新邀请。", "移出家庭", true, () -> {
                 Data.MEMBERS.remove(m);
+                SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), null);
                 Data.dropBirthday(m.name);
                 Data.log(Data.ME.name, "移出成员「" + m.name + "」");
                 Store.save(act);
@@ -399,6 +402,7 @@ public final class MemberPages {
             Ui.tap(out, v -> {
                 Overlay.confirm(act, "移出家庭？", "移出后" + m.name + "将无法查看家庭档案，其创建的笔记与提醒会保留。之后可重新邀请。", "移出家庭", true, () -> {
                     Data.MEMBERS.remove(m);
+                    SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), null);
                     Data.dropBirthday(m.name);
                     Data.log(Data.ME.name, "移出成员「" + m.name + "」");
                     Store.save(act);
@@ -999,6 +1003,7 @@ public final class MemberPages {
                 nm.phones.addAll(phones);
                 pick.applyTo(nm);
                 nm.birthAheadIdx = aheadIdx;
+                nm.updatedAtMs = Data.nextUpdatedAt(0);
                 Data.MEMBERS.add(nm);
                 Data.syncBirthday(nm, "");
             } else {
@@ -1011,6 +1016,7 @@ public final class MemberPages {
                 m.id = idInput.getText().toString().trim();
                 m.phones.clear();
                 m.phones.addAll(phones);
+                m.updatedAtMs = Data.nextUpdatedAt(m.updatedAtMs);
                 Data.syncBirthday(m, oldName);
                 // 改名同步：证件关联成员里的旧名换成新名，否则改名后关联证件全丢
                 Data.renameMemberInCerts(oldName, name);

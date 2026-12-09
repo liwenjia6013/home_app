@@ -26,6 +26,7 @@ import android.widget.TextView;
 import com.home.assistant.data.Data;
 import com.home.assistant.data.FileBox;
 import com.home.assistant.data.Store;
+import com.home.assistant.data.SyncTombstones;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.IconView;
 import com.home.assistant.ui.view.Overlay;
@@ -228,6 +229,7 @@ public final class NotePages {
                 Overlay.confirm(act, "删除「" + n.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                     List<Data.Doc> files = Store.noteFiles(n);
                     Data.NOTES.remove(n);
+                    SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(n), null);
                     for (Data.Doc d : files) {
                         if (!Store.fileReferenced(d.file)) {
                             FileBox.delete(act, d);
@@ -406,6 +408,7 @@ public final class NotePages {
                     for (Data.Note n : sel) {
                         List<Data.Doc> files = Store.noteFiles(n);
                         Data.NOTES.remove(n);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(n), null);
                         for (Data.Doc d : files) {
                             if (!Store.fileReferenced(d.file)) {
                                 FileBox.delete(act, d);
@@ -479,6 +482,7 @@ public final class NotePages {
                                     FileBox.delete(act, d);
                                 }
                                 Data.log(Data.ME.name, "删除笔记附件「" + d.name + "」");
+                                note.updatedAtMs = Data.nextUpdatedAt(note.updatedAtMs);
                                 Store.save(act);
                                 reload();
                                 Overlay.toast(act, "已删除");
@@ -508,6 +512,7 @@ public final class NotePages {
                 Overlay.confirm(act, "删除「" + note.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                     List<Data.Doc> files = Store.noteFiles(note);
                     Data.NOTES.remove(note);
+                    SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(note), null);
                     for (Data.Doc d : files) {
                         if (!Store.fileReferenced(d.file)) {
                             FileBox.delete(act, d);
@@ -602,6 +607,7 @@ public final class NotePages {
                     }
                     Data.log(Data.ME.name, "删除笔记图片「" + b.doc.name + "」");
                     note.body = com.home.assistant.data.NoteBlocks.body(note.blocks);
+                    note.updatedAtMs = Data.nextUpdatedAt(note.updatedAtMs);
                     Store.save(act);
                     reload();
                 });
@@ -646,6 +652,7 @@ public final class NotePages {
                     }
                     Data.log(Data.ME.name, "删除笔记文件「" + b.doc.name + "」");
                     note.body = com.home.assistant.data.NoteBlocks.body(note.blocks);
+                    note.updatedAtMs = Data.nextUpdatedAt(note.updatedAtMs);
                     Store.save(act);
                     reload();
                 });
@@ -680,6 +687,7 @@ public final class NotePages {
                         it.done = !it.done;
                         note.body = com.home.assistant.data.NoteBlocks.body(note.blocks);
                         note.hasBlocks = true;
+                        note.updatedAtMs = Data.nextUpdatedAt(note.updatedAtMs);
                         Store.save(act);
                         cb.setText(it.done ? "✓" : "");
                         cb.setBackground(Ui.bg(it.done ? Ui.BRAND : 0x00000000, 11));
@@ -875,6 +883,7 @@ public final class NotePages {
                         }
                     }
                     Data.log(Data.ME.name, "删除 " + cnt + " 份笔记附件");
+                    note.updatedAtMs = Data.nextUpdatedAt(note.updatedAtMs);
                     Store.save(act);
                     exitAttMulti();
                     Overlay.toast(act, "已删除 " + cnt + " 项");
@@ -1068,6 +1077,7 @@ public final class NotePages {
                     Overlay.confirm(act, "删除「" + editing.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                         List<Data.Doc> files = Store.noteFiles(editing);
                         Data.NOTES.remove(editing);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(editing), null);
                         for (Data.Doc d : files) {
                             if (!Store.fileReferenced(d.file)) {
                                 FileBox.delete(act, d);
@@ -1959,6 +1969,7 @@ public final class NotePages {
                 Data.Note n = new Data.Note(first, body, Data.ME.name, "编辑于刚刚", false, null);
                 n.blocks = cleaned;
                 n.hasBlocks = true;
+                n.updatedAtMs = Data.nextUpdatedAt(0);
                 Data.NOTES.add(0, n);
             } else {
                 editing.title = first;
@@ -1969,6 +1980,7 @@ public final class NotePages {
                 editing.attachFile = "";
                 editing.blocks = cleaned;
                 editing.hasBlocks = true;
+                editing.updatedAtMs = Data.nextUpdatedAt(editing.updatedAtMs);
             }
             Data.log(Data.ME.name, (editing == null ? "新建" : "修改") + "笔记「" + first + "」");
             // 编辑态删除的文件延迟到保存才删：更新完 note 引用后再查引用删文件，取消编辑则不走到这里

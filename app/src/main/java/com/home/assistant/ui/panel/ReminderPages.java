@@ -17,6 +17,7 @@ import com.home.assistant.data.Data;
 import com.home.assistant.data.Lunar;
 import com.home.assistant.data.Notify;
 import com.home.assistant.data.Store;
+import com.home.assistant.data.SyncTombstones;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.IconView;
 import com.home.assistant.ui.view.Motion;
@@ -826,6 +827,7 @@ public final class ReminderPages {
                 Ui.tap(del, v -> {
                     Overlay.confirm(act, "删除「" + plainTitle(editing.title) + "」？", "删掉后不会再提醒。", "删除", true, () -> {
                         Data.REMINDERS.remove(editing);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_REMINDERS, SyncTombstones.reminderClientId(editing), editing.cloudId);
                         Data.log(Data.ME.name, "删除提醒「" + plainTitle(editing.title) + "」");
                         Store.save(act);
                         // P2-1：删掉就要立刻作废排期，别让已经排好的旧闹钟再响
@@ -1051,6 +1053,7 @@ public final class ReminderPages {
             target.aheadIdx = aheadIdx;
             target.repeat = Data.repeatText(target);
             target.note = when + " · " + target.repeat + " · 本机提醒（同一设备）" + (tail.isEmpty() ? "" : " · " + tail);
+            target.updatedAtMs = Data.nextUpdatedAt(target.updatedAtMs);
 
             Data.log(Data.ME.name, (editing == null ? "新增" : "修改") + "提醒「" + text + "」");
             Store.save(act);

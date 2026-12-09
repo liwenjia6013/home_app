@@ -15,6 +15,7 @@ import android.widget.TextView;
 
 import com.home.assistant.data.Data;
 import com.home.assistant.data.Store;
+import com.home.assistant.data.SyncTombstones;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.Overlay;
 import com.home.assistant.ui.view.Ui;
@@ -238,6 +239,7 @@ public final class WelfarePages {
                 Ui.tap(del, v -> {
                     Overlay.confirm(act, "删除「" + editing.name + "」？", "删掉后卡号与密码一起消失，无法恢复。", "删除", true, () -> {
                         Data.WELFARE.remove(editing);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_WELFARE, SyncTombstones.welfareClientId(editing), null);
                         Store.save(act);
                         if (after != null) {
                             after.run();
@@ -303,12 +305,15 @@ public final class WelfarePages {
             String password = passwordInput.getText().toString();
 
             if (editing == null) {
-                Data.WELFARE.add(new Data.WelfareCard(name, link, cardNo, password));
+                Data.WelfareCard w = new Data.WelfareCard(name, link, cardNo, password);
+                w.updatedAtMs = Data.nextUpdatedAt(0);
+                Data.WELFARE.add(w);
             } else {
                 editing.name = name;
                 editing.link = link;
                 editing.cardNo = cardNo;
                 editing.password = password;
+                editing.updatedAtMs = Data.nextUpdatedAt(editing.updatedAtMs);
             }
             Store.save(act);
             if (after != null) {

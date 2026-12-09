@@ -30,6 +30,7 @@ import com.home.assistant.data.Data;
 import com.home.assistant.data.DocProvider;
 import com.home.assistant.data.FileBox;
 import com.home.assistant.data.Store;
+import com.home.assistant.data.SyncTombstones;
 import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.IconView;
 import com.home.assistant.ui.view.Motion;
@@ -423,6 +424,7 @@ public final class ArchivePages {
                     }
                     try {
                         Data.Doc d = FileBox.add(act, u, cert);
+                        d.updatedAtMs = Data.nextUpdatedAt(0);
                         group.add(0, d);
                         added.add(d);
                         total += d.size;
@@ -561,6 +563,7 @@ public final class ArchivePages {
                     com.home.assistant.ui.view.SwipeRow sr = new com.home.assistant.ui.view.SwipeRow(Ui.ctx(), row, () -> {
                         Overlay.confirm(act, "删除「" + d.name + "」？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
                             Data.CONTRACTS.remove(d);
+                            SyncTombstones.mark(act, SyncTombstones.CAT_CONTRACTS, SyncTombstones.docClientId(d), null);
                             FileBox.delete(act, d);
                             Data.log(Data.ME.name, "删除「" + d.name + "」");
                             Store.save(act);
@@ -711,6 +714,7 @@ public final class ArchivePages {
                 Overlay.confirm(act, "删除选中的 " + sel.size() + " 份合同？", "原文件会一起删除，删了就找不回来。", "删除", true, () -> {
                     for (Data.Doc d : sel) {
                         Data.CONTRACTS.remove(d);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_CONTRACTS, SyncTombstones.docClientId(d), null);
                         FileBox.delete(act, d);
                     }
                     Data.log(Data.ME.name, "删除 " + sel.size() + " 份合同");
@@ -888,6 +892,7 @@ public final class ArchivePages {
                 Overlay.confirm(act, "删除选中的 " + sel.size() + " 份证件？", "原文件会一起删除；成员详情里的关联证件也会一起消失。", "删除", true, () -> {
                     for (Data.Doc d : sel) {
                         Data.CERTS.remove(d);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_CERTS, SyncTombstones.docClientId(d), null);
                         FileBox.delete(act, d);
                     }
                     Data.log(Data.ME.name, "删除 " + sel.size() + " 份证件");
@@ -1116,6 +1121,8 @@ public final class ArchivePages {
                 return;
             }
             Overlay.confirm(act, "删除「" + doc.name + "」？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
+                String cat = group == Data.CERTS ? SyncTombstones.CAT_CERTS : SyncTombstones.CAT_CONTRACTS;
+                SyncTombstones.mark(act, cat, SyncTombstones.docClientId(doc), null);
                 group.remove(doc);
                 FileBox.delete(act, doc);
                 Data.log(Data.ME.name, "删除「" + doc.name + "」");
@@ -1439,6 +1446,7 @@ public final class ArchivePages {
             Data.PROPERTY.area = area.getText().toString().replace("㎡", "").trim();
             Data.PROPERTY.layout = layout.getText().toString().trim();
             Data.PROPERTY.address = address.getText().toString().trim();
+            Data.PROPERTY.updatedAtMs = Data.nextUpdatedAt(Data.PROPERTY.updatedAtMs);
             Data.log(Data.ME.name, "更新房产信息");
             // 与导入/上传同口径：save() 失败不能说「已保存」，停在本页让用户重试
             if (!Store.save(act)) {

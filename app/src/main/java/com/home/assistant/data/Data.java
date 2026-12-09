@@ -51,6 +51,8 @@ public final class Data {
 
         public String note = "";
         public final List<String> phones = new ArrayList<>();
+        /** 记录级最后修改时间（ms, UTC），0 = 无时间戳（存量，首次同步前用 savedAt 兜底补）。 */
+        public long updatedAtMs = 0;
 
         public Member(String name, String role, String birth, String id, String... phones) {
             this.name = name;
@@ -157,6 +159,8 @@ public final class Data {
         public java.util.List<Data.NoteBlock> blocks = new java.util.ArrayList<>();
         /** 该笔记在文件里是否有 blocks（老笔记 false，编辑保存/勾选后才 true，避免打开就改写文件）。 */
         public boolean hasBlocks = false;
+        /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
+        public long updatedAtMs = 0;
 
         public Note(String title, String body, String author, String time, boolean pinned, String attach) {
             this.title = title;
@@ -201,6 +205,8 @@ public final class Data {
         public int day;
         public String method;
         public boolean paid;
+        /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
+        public long updatedAtMs = 0;
 
         public Bill(String name, String status, String due, int day, String method) {
             this.name = name;
@@ -250,6 +256,10 @@ public final class Data {
         public int repeatUnit = 3;
         /** 提前提醒天数：-1 不提醒 / 1 / 3 / 7（列表与日历打点提前展示；通知仍按实际日期）。 */
         public int aheadIdx = -1;
+        /** 云端 UUID（同步回填落盘）；null = 尚未同步 / 未关联云端。本地 id 保持自增仅本机身份。 */
+        public String cloudId = null;
+        /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
+        public long updatedAtMs = 0;
 
         public Reminder(String title, String note, String when, String repeat, int repeatIndex) {
             this.title = title;
@@ -514,6 +524,8 @@ public final class Data {
         public String deliver = "";
         public String certNo = "";
         public String address = "";
+        /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
+        public long updatedAtMs = 0;
 
         public String house() {
             String h = (name + " " + room).trim();
@@ -542,6 +554,8 @@ public final class Data {
         public String file;
         /** 关联的家庭成员姓名（证件专用；与 Data.MEMBERS.name 一致）。 */
         public java.util.List<String> members = new java.util.ArrayList<>();
+        /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
+        public long updatedAtMs = 0;
 
         public Doc(String id, String name, String note, String date, long size, String file) {
             this.id = id;
@@ -562,6 +576,8 @@ public final class Data {
         public String link;
         public String cardNo;
         public String password;
+        /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
+        public long updatedAtMs = 0;
 
         public WelfareCard(String name, String link, String cardNo, String password) {
             this.name = name;
@@ -875,8 +891,29 @@ public final class Data {
         PROPERTY.deliver = "";
         PROPERTY.certNo = "";
         PROPERTY.address = "";
+        PROPERTY.updatedAtMs = 0;
         clearSettings();
         ME.name = "我";
+    }
+
+    /** 更新时间戳（防倒退）：新值 = max(now, 旧值+1)，保证单调不减。超前（now 远小于旧值）不修正，记 P3，靠同步「云端优先」兜底。 */
+    public static long nextUpdatedAt(long old) {
+        long now = System.currentTimeMillis();
+        return now > old ? now : old + 1;
+    }
+
+    /** settings 单键时间戳：key 级带前缀键（__updatedAtMs__<key>），同步白名单过滤、Web 不显示。 */
+    public static void touchSetting(String key) {
+        try {
+            SETTINGS.put("__updatedAtMs__" + key, System.currentTimeMillis());
+        } catch (org.json.JSONException e) {
+            android.util.Log.w("Data", "touchSetting failed", e);
+        }
+    }
+
+    /** 是否为 settings 内部时间戳键（同步白名单 / Web 展示要过滤掉，不当业务设置）。 */
+    public static boolean isTsKey(String key) {
+        return key != null && key.startsWith("__updatedAtMs__");
     }
 
     public static boolean on(String key, boolean fallback) {
@@ -895,6 +932,10 @@ public final class Data {
     public static void set(String key, Object value) {
         try {
             SETTINGS.put(key, value);
+            // 设置变更写 key 级时间戳（__updatedAtMs__<key>），供同步白名单过滤；排除时间戳键自身避免递归
+            if (!isTsKey(key)) {
+                touchSetting(key);
+            }
         } catch (org.json.JSONException e) {
             android.util.Log.w("Data", "set failed", e);
         }

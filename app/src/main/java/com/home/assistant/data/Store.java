@@ -40,6 +40,7 @@ public final class Store {
     private static final String KEY_CLOUD_AT = "cloudAt";
     private static final String KEY_CLOUD_ERR = "cloudErr";
     private static final String KEY_AUTO = "auto";
+    private static final String KEY_TS_BACKFILLED = "tsBackfilled";
     private static final long AUTO_GAP = 6L * 3600 * 1000;
     private static final java.util.concurrent.Executor AUTO = java.util.concurrent.Executors.newSingleThreadExecutor();
     private static final java.util.concurrent.atomic.AtomicBoolean BUSY = new java.util.concurrent.atomic.AtomicBoolean();
@@ -50,6 +51,8 @@ public final class Store {
     private static final String ZIP = "application/zip";
 
     private static String lastSaved = "";
+    /** family.json 顶层 savedAt（ms）；存量迁移 updatedAtMs 时用它兜底。 */
+    private static long lastSavedAtMs = 0;
     private static final long SAVE_ERR_GAP = 60_000L;
     private static volatile String saveError = "";
     private static volatile long saveErrorAt = 0;
@@ -62,6 +65,68 @@ public final class Store {
 
     public static String lastSaved() {
         return lastSaved;
+    }
+
+    /** family.json 顶层 savedAt（ms）；存量迁移 updatedAtMs 兜底用。 */
+    public static long lastSavedAtMs() {
+        return lastSavedAtMs;
+    }
+
+    /** 存量迁移：给所有 updatedAtMs==0 的记录补 fallbackMs（只补空值，不覆盖已有时间戳）。 */
+    public static void backfillTimestamps(long fallbackMs) {
+        if (fallbackMs <= 0) {
+            return;
+        }
+        for (Data.Member m : Data.MEMBERS) {
+            if (m.updatedAtMs == 0) {
+                m.updatedAtMs = fallbackMs;
+            }
+        }
+        for (Data.Note n : Data.NOTES) {
+            if (n.updatedAtMs == 0) {
+                n.updatedAtMs = fallbackMs;
+            }
+        }
+        for (Data.Bill b : Data.BILLS) {
+            if (b.updatedAtMs == 0) {
+                b.updatedAtMs = fallbackMs;
+            }
+        }
+        for (Data.Reminder r : Data.REMINDERS) {
+            if (r.updatedAtMs == 0) {
+                r.updatedAtMs = fallbackMs;
+            }
+        }
+        for (Data.Doc d : Data.CONTRACTS) {
+            if (d.updatedAtMs == 0) {
+                d.updatedAtMs = fallbackMs;
+            }
+        }
+        for (Data.Doc d : Data.CERTS) {
+            if (d.updatedAtMs == 0) {
+                d.updatedAtMs = fallbackMs;
+            }
+        }
+        for (Data.WelfareCard w : Data.WELFARE) {
+            if (w.updatedAtMs == 0) {
+                w.updatedAtMs = fallbackMs;
+            }
+        }
+        if (Data.PROPERTY.updatedAtMs == 0) {
+            Data.PROPERTY.updatedAtMs = fallbackMs;
+        }
+        if (Data.ME.updatedAtMs == 0) {
+            Data.ME.updatedAtMs = fallbackMs;
+        }
+    }
+
+    /** 是否已做过 savedAt 兜底迁移（迁移一次后不再用 savedAt 兜底，避免旧记录被全局保存时间刷成假新）。 */
+    public static boolean timestampsBackfilled(Context c) {
+        return prefs(c).getBoolean(KEY_TS_BACKFILLED, false);
+    }
+
+    public static void markTimestampsBackfilled(Context c) {
+        prefs(c).edit().putBoolean(KEY_TS_BACKFILLED, true).apply();
     }
 
     public static boolean save(Context context) {
@@ -86,6 +151,7 @@ public final class Store {
             return false;
         }
         lastSaved = root.optString("savedAtText");
+        lastSavedAtMs = root.optLong("savedAt", System.currentTimeMillis());
         saveError = "";
         autoBackup(context);
         // 数据变更后立即刷一次桌面小组件（新增/修改/删除提醒、生日立即可见，不必等次日）
@@ -133,6 +199,7 @@ public final class Store {
         new File(context.getFilesDir(), "avatar.jpg").delete();
         prefs(context).edit().clear().apply();
         Notify.clearAsked(context);
+        SyncTombstones.clearAll(context);
         Data.clearAll();
         // 解除「进程内不再落盘」保护：否则后续编辑全部不保存
         wiped = false;
@@ -159,8 +226,17 @@ public final class Store {
                 JSONObject root = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
                 apply(root);
                 lastSaved = root.optString("savedAtText");
+                lastSavedAtMs = root.optLong("savedAt", 0);
                 Data.CORRUPT = false;
-                if (Data.fillBirthdays() > 0) {
+                boolean needSave = Data.fillBirthdays() > 0;
+                // 存量迁移：升级后首次加载给无时间戳记录补 updatedAtMs（savedAt 兜底），迁移一次后不再兜底
+                if (!timestampsBackfilled(context)) {
+                    long fallback = lastSavedAtMs > 0 ? lastSavedAtMs : System.currentTimeMillis();
+                    backfillTimestamps(fallback);
+                    markTimestampsBackfilled(context);
+                    needSave = true;
+                }
+                if (needSave) {
                     save(context);
                 }
             } catch (Exception e) {
@@ -181,6 +257,10 @@ public final class Store {
             apply(new JSONObject(raw));
             Data.CORRUPT = false;
             Data.fillBirthdays();
+            if (!timestampsBackfilled(context)) {
+                backfillTimestamps(System.currentTimeMillis());
+                markTimestampsBackfilled(context);
+            }
             save(context);
             legacy.edit().remove(LEGACY_KEY).apply();
         } catch (Exception e) {
@@ -203,6 +283,9 @@ public final class Store {
             p.put("area", Data.PROPERTY.area);
             p.put("layout", Data.PROPERTY.layout);
             p.put("address", Data.PROPERTY.address);
+            if (Data.PROPERTY.updatedAtMs > 0) {
+                p.put("updatedAtMs", Data.PROPERTY.updatedAtMs);
+            }
             root.put("property", p);
 
             root.put("contracts", docs(Data.CONTRACTS));
@@ -229,6 +312,7 @@ public final class Store {
             Data.PROPERTY.area = p.optString("area");
             Data.PROPERTY.layout = p.optString("layout");
             Data.PROPERTY.address = p.optString("address");
+            Data.PROPERTY.updatedAtMs = p.optLong("updatedAtMs", 0);
         }
         JSONArray contracts = root.optJSONArray("contracts");
         if (contracts != null) {
@@ -281,6 +365,7 @@ public final class Store {
             Data.PROPERTY.area = pick(p, "area", Data.PROPERTY.area);
             Data.PROPERTY.layout = pick(p, "layout", Data.PROPERTY.layout);
             Data.PROPERTY.address = pick(p, "address", Data.PROPERTY.address);
+            Data.PROPERTY.updatedAtMs = Math.max(Data.PROPERTY.updatedAtMs, p.optLong("updatedAtMs", 0));
         }
         mergeDocs(root.optJSONArray("contracts"), Data.CONTRACTS);
         mergeDocs(root.optJSONArray("certs"), Data.CERTS);
@@ -455,6 +540,8 @@ public final class Store {
                 }
             }
             Data.fillBirthdays();
+            // 导入产生的记录补 updatedAtMs（只补空值，不覆盖备份里已有的时间戳），否则同步 push 时时间戳缺失会被云端判「很旧」
+            backfillTimestamps(System.currentTimeMillis());
             // save() 是 boolean、失败不抛：磁盘满时必须按失败走，不能清错误态/prune 还报「已导入」
             if (!save(context)) {
                 throw new IllegalStateException("导入完成但本机保存失败，请检查存储空间");
@@ -775,14 +862,18 @@ public final class Store {
     private static JSONArray docs(List<Data.Doc> list) throws Exception {
         JSONArray out = new JSONArray();
         for (Data.Doc d : list) {
-            out.put(new JSONObject()
+            JSONObject o = new JSONObject()
                     .put("id", d.id)
                     .put("name", d.name)
                     .put("note", d.note)
                     .put("date", d.date)
                     .put("size", d.size)
                     .put("file", d.file == null ? "" : d.file)
-                    .put("members", names(d.members)));
+                    .put("members", names(d.members));
+            if (d.updatedAtMs > 0) {
+                o.put("updatedAtMs", d.updatedAtMs);
+            }
+            out.put(o);
         }
         return out;
     }
@@ -811,6 +902,9 @@ public final class Store {
             if (n.hasBlocks) {
                 o.put("blocks", NoteBlocks.write(n.blocks));
             }
+            if (n.updatedAtMs > 0) {
+                o.put("updatedAtMs", n.updatedAtMs);
+            }
             out.put(o);
         }
         return out;
@@ -819,7 +913,7 @@ public final class Store {
     private static JSONArray members() throws Exception {
         JSONArray out = new JSONArray();
         for (Data.Member m : Data.MEMBERS) {
-            out.put(new JSONObject()
+            JSONObject o = new JSONObject()
                     .put("name", m.name)
                     .put("role", m.role)
                     .put("birth", m.birth)
@@ -829,7 +923,11 @@ public final class Store {
                     .put("birthAheadIdx", m.birthAheadIdx)
                     .put("id", m.id)
                     .put("note", m.note)
-                    .put("phones", new JSONArray(m.phones)));
+                    .put("phones", new JSONArray(m.phones));
+            if (m.updatedAtMs > 0) {
+                o.put("updatedAtMs", m.updatedAtMs);
+            }
+            out.put(o);
         }
         return out;
     }
@@ -837,7 +935,7 @@ public final class Store {
     private static JSONArray reminders() throws Exception {
         JSONArray out = new JSONArray();
         for (Data.Reminder r : Data.REMINDERS) {
-            out.put(new JSONObject()
+            JSONObject o = new JSONObject()
                     .put("id", r.id)
                     .put("title", r.title)
                     .put("note", r.note)
@@ -850,7 +948,14 @@ public final class Store {
                     .put("date", r.date == null ? "" : r.date)
                     .put("time", r.time == null ? "" : r.time)
                     .put("tail", r.tail == null ? "" : r.tail)
-                    .put("member", r.member == null ? "" : r.member));
+                    .put("member", r.member == null ? "" : r.member);
+            if (r.cloudId != null) {
+                o.put("cloudId", r.cloudId);
+            }
+            if (r.updatedAtMs > 0) {
+                o.put("updatedAtMs", r.updatedAtMs);
+            }
+            out.put(o);
         }
         return out;
     }
@@ -858,41 +963,55 @@ public final class Store {
     private static JSONArray bills() throws Exception {
         JSONArray out = new JSONArray();
         for (Data.Bill b : Data.BILLS) {
-            out.put(new JSONObject()
+            JSONObject o = new JSONObject()
                     .put("name", b.name)
                     .put("status", b.status)
                     .put("due", b.due)
                     .put("day", b.day)
                     .put("method", b.method)
-                    .put("paid", b.paid));
+                    .put("paid", b.paid);
+            if (b.updatedAtMs > 0) {
+                o.put("updatedAtMs", b.updatedAtMs);
+            }
+            out.put(o);
         }
         return out;
     }
 
     /** 昵称落盘（family.json 顶层 me.name）。 */
     private static JSONObject me() throws Exception {
-        return new JSONObject().put("name", Data.ME.name == null || Data.ME.name.isEmpty() ? "我" : Data.ME.name);
+        JSONObject o = new JSONObject().put("name", Data.ME.name == null || Data.ME.name.isEmpty() ? "我" : Data.ME.name);
+        if (Data.ME.updatedAtMs > 0) {
+            o.put("updatedAtMs", Data.ME.updatedAtMs);
+        }
+        return o;
     }
 
     /** 读昵称：缺失/空按「我」。 */
     private static void readMe(JSONObject o) {
         if (o == null) {
             Data.ME.name = "我";
+            Data.ME.updatedAtMs = 0;
             return;
         }
         String name = o.optString("name", "").trim();
         Data.ME.name = name.isEmpty() ? "我" : name;
+        Data.ME.updatedAtMs = o.optLong("updatedAtMs", 0);
     }
 
     /** 福利卡列表 → JSONArray。 */
     private static JSONArray welfare() throws Exception {
         JSONArray out = new JSONArray();
         for (Data.WelfareCard w : Data.WELFARE) {
-            out.put(new JSONObject()
+            JSONObject o = new JSONObject()
                     .put("name", w.name)
                     .put("link", w.link == null ? "" : w.link)
                     .put("cardNo", w.cardNo == null ? "" : w.cardNo)
-                    .put("password", w.password == null ? "" : w.password));
+                    .put("password", w.password == null ? "" : w.password);
+            if (w.updatedAtMs > 0) {
+                o.put("updatedAtMs", w.updatedAtMs);
+            }
+            out.put(o);
         }
         return out;
     }
@@ -909,10 +1028,12 @@ public final class Store {
             if (name.isEmpty()) {
                 continue;
             }
-            Data.WELFARE.add(new Data.WelfareCard(name,
+            Data.WelfareCard w = new Data.WelfareCard(name,
                     o.optString("link", "").trim(),
                     o.optString("cardNo", "").trim(),
-                    o.optString("password", "")));
+                    o.optString("password", ""));
+            w.updatedAtMs = o.optLong("updatedAtMs", 0);
+            Data.WELFARE.add(w);
         }
     }
 
@@ -938,6 +1059,8 @@ public final class Store {
                     break;
                 }
             }
+            Data.WelfareCard base = idx < 0 ? null : Data.WELFARE.get(idx);
+            w.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
             if (idx < 0) {
                 Data.WELFARE.add(w);
             } else {
@@ -1033,6 +1156,7 @@ public final class Store {
                 // 老备份没有 members 字段 → 保留本机关联，避免合并清空
                 d.members = new java.util.ArrayList<>(base.members);
             }
+            d.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
             if (base == null) {
                 into.add(d);
             } else {
@@ -1096,6 +1220,7 @@ public final class Store {
                 n.hasBlocks = true;
                 n.body = NoteBlocks.body(n.blocks);
             }
+            n.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
             if (base == null) {
                 Data.NOTES.add(n);
             } else {
@@ -1156,6 +1281,7 @@ public final class Store {
             } else if (base != null) {
                 m.phones.addAll(base.phones);
             }
+            m.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
             if (base == null) {
                 Data.MEMBERS.add(m);
             } else {
@@ -1228,6 +1354,10 @@ public final class Store {
             r.tail = str(o, "tail", base == null ? "" : base.tail);
             r.member = str(o, "member", base == null ? "" : base.member);
             r.id = incomingId > 0 ? incomingId : (base == null ? 0 : base.id);
+            // cloudId：本机已有值保留，不被老备份 null/缺失清空（否则下次同步当新记录重复建）
+            String incomingCloud = o.optString("cloudId", null);
+            r.cloudId = base != null && base.cloudId != null ? base.cloudId : incomingCloud;
+            r.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
             if (base == null) {
                 Data.REMINDERS.add(r);
             } else {
@@ -1265,6 +1395,7 @@ public final class Store {
                     integer(o, "day", base == null ? 1 : base.day),
                     str(o, "method", base == null ? "" : base.method));
             b.paid = bool(o, "paid", base != null && base.paid);
+            b.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
             if (base == null) {
                 Data.BILLS.add(b);
             } else {

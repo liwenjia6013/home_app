@@ -265,6 +265,7 @@ public final class SettingPages {
                 }
             }
             Data.ME.name = name;
+            Data.ME.updatedAtMs = Data.nextUpdatedAt(Data.ME.updatedAtMs);
             Store.save(act);
             if (after != null) {
                 after.run();
