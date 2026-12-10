@@ -265,6 +265,7 @@ public class HomeActivity extends Activity {
 
         setNavVisible(false, true);
         Motion.pushStack(p, under, content.getWidth() > 0 ? content.getWidth() : Ui.dp(360));
+        p.onShown();
     }
 
     public void pushUp(Page p) {
@@ -273,6 +274,7 @@ public class HomeActivity extends Activity {
         content.addView(p, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setNavVisible(false, true);
         p.fromBottom = true;
+        p.onShown();
         if (p.noTransition) {
             return;  // 无转场：直接切到新页，不设 translationY、不动画
         }
@@ -295,7 +297,10 @@ public class HomeActivity extends Activity {
                 setNavVisible(true, false);
                 if (tab >= 0 && tabs[tab] != null) {
                     tabs[tab].reload();
+                    tabs[tab].onShown();
                 }
+            } else if (under instanceof Page) {
+                ((Page) under).onShown();
             }
         };
         if (p.noTransition) {
@@ -316,6 +321,7 @@ public class HomeActivity extends Activity {
         }
         if (tab >= 0 && tabs[tab] != null) {
             tabs[tab].setTranslationX(0f);
+            tabs[tab].onShown();
         }
         setNavVisible(true, true);
     }

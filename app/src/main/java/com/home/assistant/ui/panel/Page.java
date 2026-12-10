@@ -166,6 +166,32 @@ public abstract class Page extends FrameLayout {
         build();
     }
 
+    /** 页面成为栈顶（显示）时回调；子类可借它切换窗口样式（如深色预览页的状态栏）。 */
+    public void onShown() {
+        applyWindowStyle(darkWindow());
+    }
+
+    /** 是否深色页面（状态栏/导航栏深底白字）；默认 false。 */
+    protected boolean darkWindow() {
+        return false;
+    }
+
+    /** 按页面深浅切换状态栏/导航栏配色与图标明暗，避免深色页出现浅色条或看不见图标。 */
+    private void applyWindowStyle(boolean dark) {
+        android.view.Window w = act.getWindow();
+        if (w == null) {
+            return;
+        }
+        int bar = dark ? 0xFF12100E : Ui.PAGE;
+        w.setStatusBarColor(bar);
+        w.setNavigationBarColor(bar);
+        android.view.View deco = w.getDecorView();
+        int light = android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+                | android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        int flags = deco.getSystemUiVisibility();
+        deco.setSystemUiVisibility(dark ? (flags & ~light) : (flags | light));
+    }
+
     public void reload() {
         body.removeAllViews();
         build();

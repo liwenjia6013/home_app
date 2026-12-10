@@ -361,7 +361,7 @@ public final class MemberPages {
                 lp.leftMargin = Ui.dp(12);
                 row.addView(ccol, lp);
                 row.addView(Ui.icon("chev", 14, Ui.INK3));
-                Ui.tap(row, v -> act.push(new ArchivePages.DocDetail(act, d, Data.CERTS, this::reload)));
+                Ui.tap(row, v -> act.push(new PreviewPage(act, d, Data.CERTS, this::reload)));
                 files.addView(row);
             }
             if (certs.isEmpty()) {

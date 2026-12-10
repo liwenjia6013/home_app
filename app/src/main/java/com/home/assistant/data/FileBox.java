@@ -134,18 +134,40 @@ public final class FileBox {
     }
 
     private static Bitmap firstPage(File f, int maxPx) {
+        PdfPage p = pdfPage(f, 0, maxPx);
+        return p == null ? null : p.bitmap;
+    }
+
+    /** PDF 某一页的渲染结果：bitmap=该页位图，pageCount=总页数。 */
+    public static final class PdfPage {
+        public final Bitmap bitmap;
+        public final int pageCount;
+
+        PdfPage(Bitmap bitmap, int pageCount) {
+            this.bitmap = bitmap;
+            this.pageCount = pageCount;
+        }
+    }
+
+    /** 渲染 PDF 任意一页（系统 PdfRenderer，无第三方库）；页号越界钳到合法范围。 */
+    public static PdfPage pdfPage(File f, int pageIndex, int maxPx) {
+        if (f == null || !f.isFile()) {
+            return null;
+        }
         try (android.os.ParcelFileDescriptor pfd = android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
              android.graphics.pdf.PdfRenderer r = new android.graphics.pdf.PdfRenderer(pfd)) {
-            if (r.getPageCount() < 1) {
+            int count = r.getPageCount();
+            if (count < 1) {
                 return null;
             }
-            try (android.graphics.pdf.PdfRenderer.Page page = r.openPage(0)) {
+            int idx = Math.max(0, Math.min(count - 1, pageIndex));
+            try (android.graphics.pdf.PdfRenderer.Page page = r.openPage(idx)) {
                 float scale = Math.min(1f, (float) maxPx / Math.max(page.getWidth(), page.getHeight()));
                 Bitmap bmp = Bitmap.createBitmap(Math.max(1, (int) (page.getWidth() * scale)),
                         Math.max(1, (int) (page.getHeight() * scale)), Bitmap.Config.ARGB_8888);
                 bmp.eraseColor(0xFFFFFFFF);
                 page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                return bmp;
+                return new PdfPage(bmp, count);
             }
         } catch (Exception e) {
             android.util.Log.w("FileBox", "pdf page failed", e);

@@ -280,7 +280,7 @@ public final class NotePages {
                 c.addView(chipRow);
             }
 
-            TextView meta = Ui.text(n.time + " · " + n.author, 10.5f, Ui.INK3, false);
+            TextView meta = Ui.text(Data.noteTimeText(n) + " · " + n.author, 10.5f, Ui.INK3, false);
             meta.setPadding(0, Ui.dp(10), 0, 0);
             c.addView(meta);
 
@@ -468,7 +468,7 @@ public final class NotePages {
         protected void build() {
             buildHeaderEdit();
             add(Ui.title(Data.noteTitle(note), 24f), 6);
-            TextView meta = Ui.text(note.author + " · " + note.time, 10.5f, Ui.INK3, false);
+            TextView meta = Ui.text(note.author + " · " + Data.noteTimeText(note), 10.5f, Ui.INK3, false);
             meta.setPadding(0, Ui.dp(8), 0, Ui.dp(16));
             add(meta);
             renderBlocks();
@@ -639,19 +639,15 @@ public final class NotePages {
                 lost.setGravity(Gravity.CENTER);
                 lost.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(240)));
                 wrap.addView(lost);
+                // 文件缺失也能进预览（预览页显示「文件已丢失」，仍可删除）
+                Ui.tap(lost, v -> act.push(new PreviewPage(act, note, b, this::reload)));
             } else {
                 wrap.addView(img);
+                Ui.tap(img, v -> act.push(new PreviewPage(act, note, b, this::reload)));
             }
             TextView meta = Ui.text((b.doc.name == null ? "" : b.doc.name) + " · " + Data.sizeText(b.doc.size), 10.5f, Ui.INK3, false);
             meta.setPadding(0, Ui.dp(6), 0, 0);
             wrap.addView(meta);
-            Ui.tap(img, v -> {
-                if (missing) {
-                    Overlay.toast(act, "文件已丢失，无法打开");
-                } else {
-                    act.push(new ArchivePages.DocDetail(act, b.doc, null, this::reload));
-                }
-            });
             img.setOnLongClickListener(v -> {
                 Overlay.confirm(act, "删除这张图片？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
                     Data.NoteBlock toRemove = null;
@@ -699,13 +695,7 @@ public final class NotePages {
             row.addView(col, lp);
             row.addView(Ui.icon("chev", 14, Ui.INK3));
             card.addView(row);
-            Ui.tap(row, v -> {
-                if (missing) {
-                    Overlay.toast(act, "文件已丢失，无法打开");
-                } else {
-                    act.push(new ArchivePages.DocDetail(act, b.doc, null, this::reload));
-                }
-            });
+            Ui.tap(row, v -> act.push(new PreviewPage(act, note, b, this::reload)));
             row.setOnLongClickListener(v -> {
                 Overlay.confirm(act, "删除这个文件？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
                     note.blocks.remove(b);
@@ -859,7 +849,7 @@ public final class NotePages {
                 row.addView(check);
             } else {
                 row.addView(Ui.icon("chev", 14, Ui.INK3));
-                Ui.tap(row, v -> act.push(new ArchivePages.DocDetail(act, d, null, this::reload)));
+                Ui.tap(row, v -> act.push(new PreviewPage(act, note, d, this::reload)));
                 row.setOnLongClickListener(v -> {
                     enterAttMulti(d);
                     return true;
@@ -2112,22 +2102,23 @@ public final class NotePages {
             }
             String body = com.home.assistant.data.NoteBlocks.body(cleaned);
             if (editing == null) {
-                Data.Note n = new Data.Note(first, body, Data.ME.name, "编辑于刚刚", false, null);
+                Data.Note n = new Data.Note(first, body, Data.ME.name, "", false, null);
                 n.blocks = cleaned;
                 n.hasBlocks = true;
                 n.uid = java.util.UUID.randomUUID().toString();  // 新笔记生成稳定 uid
                 n.updatedAtMs = Data.nextUpdatedAt(0);
+                n.time = Data.noteTimeText(n);  // 兼容字段：写绝对时间文案，不再写「编辑于刚刚」
                 Data.NOTES.add(0, n);
             } else {
                 editing.title = first;
                 editing.body = body;
-                editing.time = "编辑于刚刚";
                 editing.attachments.clear();
                 editing.attach = null;
                 editing.attachFile = "";
                 editing.blocks = cleaned;
                 editing.hasBlocks = true;
                 editing.updatedAtMs = Data.nextUpdatedAt(editing.updatedAtMs);
+                editing.time = Data.noteTimeText(editing);  // 兼容字段：只改当前这条，绝对文案
                 Data.ensureNoteUid(editing);  // 老笔记保存时惰性补 uid 并落盘
             }
             Data.log(Data.ME.name, (editing == null ? "新建" : "修改") + "笔记「" + first + "」");

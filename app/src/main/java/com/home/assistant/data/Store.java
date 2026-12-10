@@ -400,20 +400,29 @@ public final class Store {
     }
 
     /** 文件路径是否还被某条笔记引用（删除单个文件前查，避免删掉被 attachment+block 重复引用的文件）。 */
+    /** 全量「持有原文件」的 Doc 引用：合同 + 证件 + 笔记附件 + 笔记正文 image/file 块。 */
+    public static List<Data.Doc> allDocRefs() {
+        List<Data.Doc> out = new ArrayList<>(Data.CONTRACTS);
+        out.addAll(Data.CERTS);
+        for (Data.Note n : Data.NOTES) {
+            out.addAll(n.attachments);
+            for (Data.NoteBlock b : n.blocks) {
+                if (b.doc != null) {
+                    out.add(b.doc);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** 原文件是否还被别处引用（删除前用它决定要不要删磁盘文件；调用前应先把待删记录移出集合）。 */
     public static boolean fileReferenced(String file) {
         if (file == null || file.isEmpty()) {
             return false;
         }
-        for (Data.Note n : Data.NOTES) {
-            for (Data.Doc d : n.attachments) {
-                if (file.equals(d.file)) {
-                    return true;
-                }
-            }
-            for (Data.NoteBlock b : n.blocks) {
-                if (b.doc != null && file.equals(b.doc.file)) {
-                    return true;
-                }
+        for (Data.Doc d : allDocRefs()) {
+            if (file.equals(d.file)) {
+                return true;
             }
         }
         return false;

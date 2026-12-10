@@ -426,20 +426,28 @@ SEED_EOF
 "$ADB" shell am start -n com.home.assistant/.ui.activity.HomeActivity >/dev/null
 sleep 3
 mark_dirty
-# 合同详情：预览入口（不点，避免拉起系统查看器打断冒烟）；列表 PDF 默认图标带角标
-tap_text "合同文件"; expect "PDF"; tap_text "合同一.pdf"; expect "预览"; expect "更多"
+# 合同：点击行先进全屏预览页（不再是信息页），再「更多 → 信息详情」进只读信息页
+tap_text "合同文件"; expect "PDF"; tap_text "合同一.pdf"
+expect_text "合同一.pdf"; expect "更多"                    # 预览页：页头文件名 + 更多
+tap_text "更多"; expect "信息详情"; expect "删除"           # 更多弹层（无原文件时可解析项自动隐藏）
+tap_text "信息详情"; expect "档案信息"; expect "文件名称"     # 只读信息页
+tap_text "返回"; expect_text "合同一.pdf"                  # 回预览页
 tap_text "返回"; expect "合同文件"
 tap_text "返回"; expect "家庭档案"
-# 证件详情：关联成员行 + 加水印导出
-tap_text "证件资料"; tap_text "证件一.jpg"; expect "关联成员"; expect "Smoke"; expect "加水印导出"
+# 证件：点击宫格卡 → 预览页 → 更多 → 加水印导出（仍走现有 WatermarkPage）
+tap_text "证件资料"; tap_text "证件一.jpg"
+expect_text "证件一.jpg"; expect "更多"
+tap_text "更多"; expect "信息详情"; expect "加水印导出"; expect "删除"
 tap_text "加水印导出"; expect "水印文案"; expect "仅供 家庭档案 使用"; expect "保存到相册"
-tap_text "返回"; expect "证件一.jpg"
+tap_text "返回"; expect_text "证件一.jpg"
 tap_text "返回"; expect "证件资料"
 tap_text "返回"; expect "家庭档案"
 # 笔记详情：多附件列表（添加附件入口已删）
 tap_text "家庭备忘"; expect "SmokeNote"
 # 有笔记时搜索框 + 分段 + 计数行都出现（0 条时隐藏）
 expect "搜索标题或内容"; expect "全部"; expect "有附件"; expect "1 条笔记"
+# 笔记列表时间：种子没有 updatedAtMs → 回退老字段 time（12-06），不是「编辑于刚刚」
+expect "12-06"
 tap_text "SmokeNote"; expect "附件 · 1 份"
 # 本轮「详情页编辑入口」：页头固定「编辑」文字按钮命中（text 精确，content-desc=编辑笔记 不算）；
 # 底部「编辑笔记 / 删除」整行已移除——「编辑笔记」底栏按钮 text 必须为 0（页头那个是 content-desc 不是 text）。

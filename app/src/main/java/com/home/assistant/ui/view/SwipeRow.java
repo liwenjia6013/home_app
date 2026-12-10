@@ -29,6 +29,8 @@ public class SwipeRow extends FrameLayout {
 
     public SwipeRow(Context c, View content, OnDelete del) {
         super(c);
+        // 容器不透明白底：按压 scale 缩小后露出的缝是白色，不透页面背景、也不透红底
+        setBackgroundColor(Ui.CARD);
         this.content = content;
         this.onDelete = del;
         maxSlide = Ui.dp(88);
@@ -36,10 +38,19 @@ public class SwipeRow extends FrameLayout {
         red = Ui.text("删除", 13f, 0xFFFFFFFF, true);
         red.setGravity(Gravity.CENTER);
         red.setBackground(Ui.bg(Ui.DANGER, 16));
+        red.setVisibility(View.INVISIBLE);  // 闭合态隐藏：未左滑时绝不露红
         addView(red, new FrameLayout.LayoutParams(maxSlide, FrameLayout.LayoutParams.MATCH_PARENT,
                 Gravity.END | Gravity.CENTER_VERTICAL));
         addView(content, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** 红底只在左滑/展开时可见；闭合态隐藏，避免页面背景或圆角透红。 */
+    private void showRed(boolean show) {
+        int want = show ? View.VISIBLE : View.INVISIBLE;
+        if (red.getVisibility() != want) {
+            red.setVisibility(want);
+        }
     }
 
     public void setOnOpen(OnOpen o) {
@@ -52,12 +63,16 @@ public class SwipeRow extends FrameLayout {
 
     public void open() {
         open = true;
+        showRed(true);
+        content.animate().cancel();
         content.animate().translationX(-maxSlide).setDuration(150).start();
     }
 
     public void close() {
         open = false;
-        content.animate().translationX(0f).setDuration(150).start();
+        content.animate().cancel();
+        // 回弹到 0 之后才隐藏红底，避免途中突然消失
+        content.animate().translationX(0f).setDuration(150).withEndAction(() -> showRed(false)).start();
     }
 
     @Override
@@ -116,8 +131,10 @@ public class SwipeRow extends FrameLayout {
                     }
                 }
                 if (horizontal) {
+                    content.animate().cancel();  // 拖动接管动画，避免回弹动画和手指抢 translationX
                     float tx = Math.max(-maxSlide, Math.min(0, content.getTranslationX() + (ev.getX() - lastX)));
                     content.setTranslationX(tx);
+                    showRed(tx < 0);  // 只有真的左移了才露红底
                     lastX = ev.getX();
                     return true;
                 }

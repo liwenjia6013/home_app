@@ -138,6 +138,11 @@ public final class Overlay {
     }
 
     public static void sheet(Activity a, String title, String[] labels, String[] icons, final Pick pick) {
+        sheet(a, title, labels, icons, -1, pick);
+    }
+
+    /** dangerFrom >= 0 时，该下标及之后的标签用 DANGER 色（把「删除」放最后）。 */
+    public static void sheet(Activity a, String title, String[] labels, String[] icons, int dangerFrom, final Pick pick) {
         final FrameLayout root = root(a);
         if (root == null) {
             return;
@@ -178,6 +183,9 @@ public final class Overlay {
                 r.addView(Ui.iconTile(glyph, 36, Ui.TINT_WARM, Ui.BRAND));
             }
             TextView lab = Ui.text(labels[i], 14f, Ui.INK, false);
+            if (i >= dangerFrom && dangerFrom >= 0) {
+                lab.setTextColor(Ui.DANGER);
+            }
             lab.setPadding(glyph == null || glyph.isEmpty() ? 0 : Ui.dp(14), 0, 0, 0);
             r.addView(lab, Ui.weight(0, 1f));
             r.addView(Ui.icon("chev", 15, Ui.INK3));

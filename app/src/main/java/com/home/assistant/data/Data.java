@@ -704,6 +704,33 @@ public final class Data {
         return t.trim().isEmpty() ? "（无标题）" : t;
     }
 
+    /**
+     * 笔记显示的更新时间：以每条自身 updatedAtMs 为准（不再拼共享的 time 文案）。
+     * <60 秒「刚刚」、当天「今天 HH:mm」、同年「M月d日」、更早「yyyy年M月d日」；
+     * updatedAtMs<=0 时回退老数据里的 time（不批量改写），仍空显示「—」。
+     */
+    public static String noteTimeText(Note n) {
+        long at = n.updatedAtMs;
+        if (at <= 0) {
+            String t = n.time == null ? "" : n.time.trim();
+            return t.isEmpty() ? "—" : t;
+        }
+        if (System.currentTimeMillis() - at < 60_000L) {
+            return "刚刚";
+        }
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(at);
+        Calendar now = Calendar.getInstance();
+        if (c.get(Calendar.YEAR) == now.get(Calendar.YEAR)
+                && c.get(Calendar.DAY_OF_YEAR) == now.get(Calendar.DAY_OF_YEAR)) {
+            return "今天 " + new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date(at));
+        }
+        if (c.get(Calendar.YEAR) == now.get(Calendar.YEAR)) {
+            return new SimpleDateFormat("M月d日", Locale.getDefault()).format(new Date(at));
+        }
+        return new SimpleDateFormat("yyyy年M月d日", Locale.getDefault()).format(new Date(at));
+    }
+
     /** 老数据 / 老备份没有 id 的补一个，保证每条提醒都有稳定标识。 */
     public static void ensureReminderIds() {
         int next = nextReminderId();

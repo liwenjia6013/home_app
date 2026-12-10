@@ -457,7 +457,7 @@ public final class SettingPages {
         private void openUpdate(Data.Update u) {
             for (Data.Doc d : Store.allDocs()) {
                 if (u.what.contains(d.name)) {
-                    act.push(new ArchivePages.DocDetail(act, d, Data.CONTRACTS.contains(d) ? Data.CONTRACTS : Data.CERTS, this::reload));
+                    act.push(new PreviewPage(act, d, Data.CONTRACTS.contains(d) ? Data.CONTRACTS : Data.CERTS, this::reload));
                     return;
                 }
             }

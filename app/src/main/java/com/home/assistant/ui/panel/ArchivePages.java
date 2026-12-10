@@ -50,7 +50,6 @@ import java.util.Locale;
 
 public final class ArchivePages {
     private static final int REQ_UPLOAD = 4101;
-    private static final int REQ_SAVE_DOC = 4105;
     private static final int REQ_WATERMARK_SAVE = 4106;
     public static final int REQ_WATERMARK_STORAGE = 4107;
 
@@ -564,7 +563,9 @@ public final class ArchivePages {
                         Overlay.confirm(act, "删除「" + d.name + "」？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
                             Data.CONTRACTS.remove(d);
                             SyncTombstones.mark(act, SyncTombstones.CAT_CONTRACTS, SyncTombstones.docClientId(d), d.cloudId);
-                            FileBox.delete(act, d);
+                            if (!Store.fileReferenced(d.file)) {  // 还被证件/笔记共用时不删原文件
+                                FileBox.delete(act, d);
+                            }
                             Data.log(Data.ME.name, "删除「" + d.name + "」");
                             Store.save(act);
                             reload();
@@ -630,7 +631,7 @@ public final class ArchivePages {
                         openRow = null;
                         return;
                     }
-                    act.push(new DocDetail(act, d, Data.CONTRACTS, this::reload));
+                    act.push(new PreviewPage(act, d, Data.CONTRACTS, this::reload));
                 });
                 row.setOnLongClickListener(v -> {
                     enterMulti(d);
@@ -715,7 +716,9 @@ public final class ArchivePages {
                     for (Data.Doc d : sel) {
                         Data.CONTRACTS.remove(d);
                         SyncTombstones.mark(act, SyncTombstones.CAT_CONTRACTS, SyncTombstones.docClientId(d), d.cloudId);
-                        FileBox.delete(act, d);
+                        if (!Store.fileReferenced(d.file)) {  // 删最后一份引用才删文件
+                            FileBox.delete(act, d);
+                        }
                     }
                     Data.log(Data.ME.name, "删除 " + sel.size() + " 份合同");
                     Store.save(act);
@@ -818,7 +821,7 @@ public final class ArchivePages {
             if (multi) {
                 Ui.tap(c, v -> toggleSel(d));
             } else {
-                Ui.tap(c, v -> act.push(new DocDetail(act, d, Data.CERTS, this::reload)));
+                Ui.tap(c, v -> act.push(new PreviewPage(act, d, Data.CERTS, this::reload)));
             }
             c.setOnLongClickListener(v -> {
                 enterMulti(d);
@@ -893,7 +896,9 @@ public final class ArchivePages {
                     for (Data.Doc d : sel) {
                         Data.CERTS.remove(d);
                         SyncTombstones.mark(act, SyncTombstones.CAT_CERTS, SyncTombstones.docClientId(d), d.cloudId);
-                        FileBox.delete(act, d);
+                        if (!Store.fileReferenced(d.file)) {  // 还被合同/笔记共用时不删原文件
+                            FileBox.delete(act, d);
+                        }
                     }
                     Data.log(Data.ME.name, "删除 " + sel.size() + " 份证件");
                     Store.save(act);
@@ -907,15 +912,14 @@ public final class ArchivePages {
         }
     }
 
+    /** 只读信息页：缩略图 + 档案信息（证件含关联成员）；不再放预览/分享/删除等动作（都收进预览页「更多」）。 */
     public static class DocDetail extends Page {
         private final Data.Doc doc;
         private final List<Data.Doc> group;
         private final Runnable after;
-        // 等用户选完另存位置再回写的档案
-        private Data.Doc pending;
 
         public DocDetail(HomeActivity a, Data.Doc doc, List<Data.Doc> group, Runnable after) {
-            super(a, doc.name, null, null);
+            super(a, "信息详情", null, null);
             this.doc = doc;
             this.group = group;
             this.after = after;
@@ -953,31 +957,6 @@ public final class ArchivePages {
                     act.runOnUiThread(() -> Overlay.toast(act, "文件下载失败，请重试"));
                 }
             }).start();
-        }
-
-        @Override
-        public boolean onResult(int requestCode, int resultCode, Intent data) {
-            if (requestCode != REQ_SAVE_DOC) {
-                return false;
-            }
-            final Data.Doc target = pending;
-            pending = null;
-            if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null || target == null) {
-                return true;
-            }
-            final Uri uri = data.getData();
-            new Thread(() -> {
-                String msg;
-                try {
-                    FileBox.exportTo(act, target, uri);
-                    msg = "已另存为 · " + target.name;
-                } catch (Exception e) {
-                    msg = "另存失败：" + reason(e);
-                }
-                String text = msg;
-                act.runOnUiThread(() -> Overlay.toast(act, text));
-            }).start();
-            return true;
         }
 
         @Override
@@ -1024,46 +1003,6 @@ public final class ArchivePages {
                 info.addView(memberRow());
             }
             add(info);
-
-            // 底部三动作：预览（主）+ 加水印导出/分享 + 更多
-            boolean previewable = doc.hasFile() && f != null && f.isFile()
-                    && (FileBox.isImage(doc.name) || FileBox.isPdf(doc.name));
-            TextView previewBtn = Ui.pill("预览", true);
-            previewBtn.setGravity(Gravity.CENTER);
-            previewBtn.setAlpha(previewable ? 1f : 0.5f);
-            Ui.tap(previewBtn, v -> openPreview());
-            add(previewBtn, 18);
-
-            boolean watermark = isCert() && FileBox.isImage(doc.name);
-            LinearLayout row2 = Ui.row();
-            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
-            TextView secondary = Ui.ghost(watermark ? "加水印导出" : "分享");
-            secondary.setGravity(Gravity.CENTER);
-            row2.addView(secondary, lp2);
-            TextView more = Ui.ghost("更多");
-            more.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
-            lp3.leftMargin = Ui.dp(10);
-            row2.addView(more, lp3);
-            Ui.tap(secondary, v -> {
-                if (watermark) {
-                    act.push(new WatermarkPage(act, doc));
-                } else {
-                    shareFile();
-                }
-            });
-            Ui.tap(more, v -> {
-                Overlay.sheet(act, "更多", new String[]{"分享", "另存为", "删除"}, new String[]{"share", "download", "trash"}, index -> {
-                    if (index == 0) {
-                        shareFile();
-                    } else if (index == 1) {
-                        saveAs();
-                    } else {
-                        deleteDoc();
-                    }
-                });
-            });
-            add(row2, 10);
         }
 
         /** 关联成员行（仅证件）：无关联显示「未关联 ›」，多人单行省略；点行进多选页。 */
@@ -1078,7 +1017,12 @@ public final class ArchivePages {
             vlp.leftMargin = Ui.dp(8);
             row.addView(val, vlp);
             row.addView(Ui.icon("chev", 14, Ui.INK3));
-            Ui.tap(row, v -> act.push(new MemberPicker(act, doc, this::reload)));
+            Ui.tap(row, v -> act.push(new MemberPicker(act, doc, () -> {
+                reload();                 // 刷新本信息页
+                if (after != null) {
+                    after.run();          // 顺带刷新来源列表的成员标记
+                }
+            })));
             return row;
         }
 
@@ -1110,68 +1054,6 @@ public final class ArchivePages {
             return false;
         }
 
-        private void openPreview() {
-            if (!doc.hasFile() || FileBox.file(act, doc) == null) {
-                Overlay.toast(act, "还没有原文件，重新上传后可预览");
-                return;
-            }
-            if (!FileBox.isImage(doc.name) && !FileBox.isPdf(doc.name)) {
-                Overlay.toast(act, "这个格式不支持系统预览，可以分享或另存");
-                return;
-            }
-            Uri uri = DocProvider.uriFor(doc.file);
-            Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, FileBox.mime(doc.name))
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            if (i.resolveActivity(act.getPackageManager()) == null) {
-                Overlay.toast(act, "没有能打开这个文件的应用");
-                return;
-            }
-            act.startActivity(i);
-        }
-
-        private void shareFile() {
-            try {
-                Uri uri = FileBox.shareUri(act, doc);
-                Intent send = new Intent(Intent.ACTION_SEND).setType(FileBox.mime(doc.name))
-                        .putExtra(Intent.EXTRA_STREAM, uri)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                act.startActivity(Intent.createChooser(send, "分享档案"));
-            } catch (Exception e) {
-                Overlay.toast(act, reason(e));
-            }
-        }
-
-        private void saveAs() {
-            if (FileBox.file(act, doc) == null) {
-                Overlay.toast(act, "这份档案没有原文件，重新上传后才能导出");
-                return;
-            }
-            pending = doc;
-            Intent pick = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-                    .addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType(FileBox.mime(doc.name))
-                    .putExtra(Intent.EXTRA_TITLE, doc.name);
-            act.startActivityForResult(pick, REQ_SAVE_DOC);
-        }
-
-        private void deleteDoc() {
-            if (group == null) {
-                return;
-            }
-            Overlay.confirm(act, "删除「" + doc.name + "」？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
-                String cat = group == Data.CERTS ? SyncTombstones.CAT_CERTS : SyncTombstones.CAT_CONTRACTS;
-                SyncTombstones.mark(act, cat, SyncTombstones.docClientId(doc), doc.cloudId);
-                group.remove(doc);
-                FileBox.delete(act, doc);
-                Data.log(Data.ME.name, "删除「" + doc.name + "」");
-                Store.save(act);
-                if (after != null) {
-                    after.run();
-                }
-                act.pop();
-                Overlay.toast(act, "已删除");
-            });
-        }
     }
 
     /** 关联成员多选页：checkbox 复选，右上「完成」写回。 */
