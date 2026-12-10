@@ -239,7 +239,7 @@ public final class WelfarePages {
                 Ui.tap(del, v -> {
                     Overlay.confirm(act, "删除「" + editing.name + "」？", "删掉后卡号与密码一起消失，无法恢复。", "删除", true, () -> {
                         Data.WELFARE.remove(editing);
-                        SyncTombstones.mark(act, SyncTombstones.CAT_WELFARE, SyncTombstones.welfareClientId(editing), null);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_WELFARE, SyncTombstones.welfareClientId(editing), editing.cloudId);
                         Store.save(act);
                         if (after != null) {
                             after.run();

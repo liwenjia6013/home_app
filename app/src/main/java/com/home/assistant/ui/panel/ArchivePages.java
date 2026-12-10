@@ -563,7 +563,7 @@ public final class ArchivePages {
                     com.home.assistant.ui.view.SwipeRow sr = new com.home.assistant.ui.view.SwipeRow(Ui.ctx(), row, () -> {
                         Overlay.confirm(act, "删除「" + d.name + "」？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
                             Data.CONTRACTS.remove(d);
-                            SyncTombstones.mark(act, SyncTombstones.CAT_CONTRACTS, SyncTombstones.docClientId(d), null);
+                            SyncTombstones.mark(act, SyncTombstones.CAT_CONTRACTS, SyncTombstones.docClientId(d), d.cloudId);
                             FileBox.delete(act, d);
                             Data.log(Data.ME.name, "删除「" + d.name + "」");
                             Store.save(act);
@@ -714,7 +714,7 @@ public final class ArchivePages {
                 Overlay.confirm(act, "删除选中的 " + sel.size() + " 份合同？", "原文件会一起删除，删了就找不回来。", "删除", true, () -> {
                     for (Data.Doc d : sel) {
                         Data.CONTRACTS.remove(d);
-                        SyncTombstones.mark(act, SyncTombstones.CAT_CONTRACTS, SyncTombstones.docClientId(d), null);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_CONTRACTS, SyncTombstones.docClientId(d), d.cloudId);
                         FileBox.delete(act, d);
                     }
                     Data.log(Data.ME.name, "删除 " + sel.size() + " 份合同");
@@ -892,7 +892,7 @@ public final class ArchivePages {
                 Overlay.confirm(act, "删除选中的 " + sel.size() + " 份证件？", "原文件会一起删除；成员详情里的关联证件也会一起消失。", "删除", true, () -> {
                     for (Data.Doc d : sel) {
                         Data.CERTS.remove(d);
-                        SyncTombstones.mark(act, SyncTombstones.CAT_CERTS, SyncTombstones.docClientId(d), null);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_CERTS, SyncTombstones.docClientId(d), d.cloudId);
                         FileBox.delete(act, d);
                     }
                     Data.log(Data.ME.name, "删除 " + sel.size() + " 份证件");
@@ -925,6 +925,36 @@ public final class ArchivePages {
             return group == Data.CERTS;
         }
 
+        /** 后台按需下载云端文件（拉取时 file 置空、pendingDoc 记 sha256）；成功落 docs/ 并回填 file。 */
+        private void triggerPendingDownload(final String sha256) {
+            new Thread(() -> {
+                try {
+                    String filename = com.home.assistant.data.SyncPrefs.pendingFilename(act, sha256);
+                    if (filename == null || filename.isEmpty()) {
+                        filename = doc.name;
+                    }
+                    java.io.File out = com.home.assistant.data.SyncClient.downloadFile(
+                            com.home.assistant.data.SyncPrefs.server(act),
+                            com.home.assistant.data.SyncPrefs.token(act),
+                            sha256, FileBox.docsDir(act), filename);
+                    if (out != null && out.isFile()) {
+                        // 回填 Doc.file 为 docs/ 相对路径 + 清 pending + 落盘 + 刷新
+                        doc.file = "docs/" + out.getName();
+                        com.home.assistant.data.SyncPrefs.clearPendingDownload(act, sha256);
+                        String pendingKey = doc.cloudId == null || doc.cloudId.isEmpty() ? sha256 : doc.cloudId;
+                        com.home.assistant.data.SyncPrefs.clearPendingDoc(act, pendingKey);
+                        com.home.assistant.data.SyncPrefs.setFileHash(act, doc.file, sha256);
+                        com.home.assistant.data.Store.save(act);
+                        act.runOnUiThread(this::reload);
+                    } else {
+                        act.runOnUiThread(() -> Overlay.toast(act, "文件下载失败，请重试"));
+                    }
+                } catch (Exception e) {
+                    act.runOnUiThread(() -> Overlay.toast(act, "文件下载失败，请重试"));
+                }
+            }).start();
+        }
+
         @Override
         public boolean onResult(int requestCode, int resultCode, Intent data) {
             if (requestCode != REQ_SAVE_DOC) {
@@ -952,6 +982,14 @@ public final class ArchivePages {
 
         @Override
         protected void build() {
+            // 云端拉取的文件尚未下载（file 置空、pending 有 sha256）→ 后台按需下载后刷新。
+            // 用 cloudId 做键（稳定且必填），退化为 sha256。
+            String pendingKey = doc.cloudId == null || doc.cloudId.isEmpty() ? "" : doc.cloudId;
+            String pendingSha = com.home.assistant.data.SyncPrefs.pendingDocSha(act, pendingKey);
+            if (pendingSha != null && !pendingSha.isEmpty() && (doc.file == null || doc.file.isEmpty())) {
+                triggerPendingDownload(pendingSha);
+            }
+
             File f = FileBox.file(act, doc);
             Bitmap bmp = FileBox.image(act, doc, 900);
 
@@ -1122,7 +1160,7 @@ public final class ArchivePages {
             }
             Overlay.confirm(act, "删除「" + doc.name + "」？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
                 String cat = group == Data.CERTS ? SyncTombstones.CAT_CERTS : SyncTombstones.CAT_CONTRACTS;
-                SyncTombstones.mark(act, cat, SyncTombstones.docClientId(doc), null);
+                SyncTombstones.mark(act, cat, SyncTombstones.docClientId(doc), doc.cloudId);
                 group.remove(doc);
                 FileBox.delete(act, doc);
                 Data.log(Data.ME.name, "删除「" + doc.name + "」");

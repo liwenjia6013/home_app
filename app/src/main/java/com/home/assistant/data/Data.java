@@ -53,6 +53,8 @@ public final class Data {
         public final List<String> phones = new ArrayList<>();
         /** 记录级最后修改时间（ms, UTC），0 = 无时间戳（存量，首次同步前用 savedAt 兜底补）。 */
         public long updatedAtMs = 0;
+        /** 云端 UUID（同步回填）；null = 尚未同步。改名后身份不变，靠它跨端匹配。 */
+        public String cloudId = null;
 
         public Member(String name, String role, String birth, String id, String... phones) {
             this.name = name;
@@ -161,6 +163,8 @@ public final class Data {
         public boolean hasBlocks = false;
         /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
         public long updatedAtMs = 0;
+        /** 云端 UUID（同步回填）；null = 尚未同步。 */
+        public String cloudId = null;
 
         public Note(String title, String body, String author, String time, boolean pinned, String attach) {
             this.title = title;
@@ -207,6 +211,8 @@ public final class Data {
         public boolean paid;
         /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
         public long updatedAtMs = 0;
+        /** 云端 UUID（同步回填）；null = 尚未同步。 */
+        public String cloudId = null;
 
         public Bill(String name, String status, String due, int day, String method) {
             this.name = name;
@@ -556,6 +562,8 @@ public final class Data {
         public java.util.List<String> members = new java.util.ArrayList<>();
         /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
         public long updatedAtMs = 0;
+        /** 云端 UUID（同步回填）；null = 尚未同步。 */
+        public String cloudId = null;
 
         public Doc(String id, String name, String note, String date, long size, String file) {
             this.id = id;
@@ -578,6 +586,8 @@ public final class Data {
         public String password;
         /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
         public long updatedAtMs = 0;
+        /** 云端 UUID（同步回填）；null = 尚未同步。 */
+        public String cloudId = null;
 
         public WelfareCard(String name, String link, String cardNo, String password) {
             this.name = name;

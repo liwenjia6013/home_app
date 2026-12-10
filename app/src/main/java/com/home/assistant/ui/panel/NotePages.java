@@ -229,7 +229,7 @@ public final class NotePages {
                 Overlay.confirm(act, "删除「" + n.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                     List<Data.Doc> files = Store.noteFiles(n);
                     Data.NOTES.remove(n);
-                    SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(n), null);
+                    SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(n), n.cloudId);
                     for (Data.Doc d : files) {
                         if (!Store.fileReferenced(d.file)) {
                             FileBox.delete(act, d);
@@ -408,7 +408,7 @@ public final class NotePages {
                     for (Data.Note n : sel) {
                         List<Data.Doc> files = Store.noteFiles(n);
                         Data.NOTES.remove(n);
-                        SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(n), null);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(n), n.cloudId);
                         for (Data.Doc d : files) {
                             if (!Store.fileReferenced(d.file)) {
                                 FileBox.delete(act, d);
@@ -512,7 +512,7 @@ public final class NotePages {
                 Overlay.confirm(act, "删除「" + note.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                     List<Data.Doc> files = Store.noteFiles(note);
                     Data.NOTES.remove(note);
-                    SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(note), null);
+                    SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(note), note.cloudId);
                     for (Data.Doc d : files) {
                         if (!Store.fileReferenced(d.file)) {
                             FileBox.delete(act, d);
@@ -1077,7 +1077,7 @@ public final class NotePages {
                     Overlay.confirm(act, "删除「" + editing.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                         List<Data.Doc> files = Store.noteFiles(editing);
                         Data.NOTES.remove(editing);
-                        SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(editing), null);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(editing), editing.cloudId);
                         for (Data.Doc d : files) {
                             if (!Store.fileReferenced(d.file)) {
                                 FileBox.delete(act, d);

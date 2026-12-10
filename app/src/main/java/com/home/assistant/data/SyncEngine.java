@@ -330,37 +330,55 @@ public final class SyncEngine {
         }
     }
 
-    /** 云端记录应用本机：按 clientId/cloudId 匹配，云端 updatedAt 新才覆盖（相等云端优先）。 */
+    /** 云端记录应用本机：cloudId 优先匹配（稳定身份，改名不变），无 cloudId 才用 clientId；云端 updatedAt 新才覆盖（相等云端优先）。 */
     private static void applyRemoteRecord(Context c, String cat, JSONObject rec) {
         long remoteAt = rec.optLong("updatedAt", 0);
         switch (cat) {
             case "members": {
-                String key = rec.optString("clientId", rec.optString("name", ""));
-                Data.Member local = findMember(key);
+                String cloudId = rec.optString("cloudId", "");
+                String clientId = rec.optString("clientId", rec.optString("name", ""));
+                Data.Member local = findMemberByCloudId(cloudId);
+                if (local == null) {
+                    local = findMember(clientId);
+                }
                 if (local == null) {
                     Data.MEMBERS.add(SyncMapping.jsonToMember(rec));
                 } else if (remoteAt >= local.updatedAtMs) {
                     Data.MEMBERS.set(Data.MEMBERS.indexOf(local), SyncMapping.jsonToMember(rec));
+                } else if (!cloudId.isEmpty() && local.cloudId == null) {
+                    local.cloudId = cloudId;
                 }
                 break;
             }
             case "notes": {
-                String key = rec.optString("clientId", rec.optString("title", ""));
-                Data.Note local = findNote(key);
+                String cloudId = rec.optString("cloudId", "");
+                String clientId = rec.optString("clientId", rec.optString("title", ""));
+                Data.Note local = findNoteByCloudId(cloudId);
+                if (local == null) {
+                    local = findNote(clientId);
+                }
                 if (local == null) {
                     Data.NOTES.add(SyncMapping.jsonToNote(rec));
                 } else if (remoteAt >= local.updatedAtMs) {
                     Data.NOTES.set(Data.NOTES.indexOf(local), SyncMapping.jsonToNote(rec));
+                } else if (!cloudId.isEmpty() && local.cloudId == null) {
+                    local.cloudId = cloudId;
                 }
                 break;
             }
             case "bills": {
-                String key = rec.optString("clientId", rec.optString("name", ""));
-                Data.Bill local = findBill(key);
+                String cloudId = rec.optString("cloudId", "");
+                String clientId = rec.optString("clientId", rec.optString("name", ""));
+                Data.Bill local = findBillByCloudId(cloudId);
+                if (local == null) {
+                    local = findBill(clientId);
+                }
                 if (local == null) {
                     Data.BILLS.add(SyncMapping.jsonToBill(rec));
                 } else if (remoteAt >= local.updatedAtMs) {
                     Data.BILLS.set(Data.BILLS.indexOf(local), SyncMapping.jsonToBill(rec));
+                } else if (!cloudId.isEmpty() && local.cloudId == null) {
+                    local.cloudId = cloudId;
                 }
                 break;
             }
@@ -393,12 +411,18 @@ public final class SyncEngine {
                 applyRemoteDoc(c, cat, rec, Data.CERTS);
                 break;
             case "welfare_cards": {
-                String key = rec.optString("clientId", rec.optString("name", ""));
-                Data.WelfareCard local = findWelfare(key);
+                String cloudId = rec.optString("cloudId", "");
+                String clientId = rec.optString("clientId", rec.optString("name", ""));
+                Data.WelfareCard local = findWelfareByCloudId(cloudId);
+                if (local == null) {
+                    local = findWelfare(clientId);
+                }
                 if (local == null) {
                     Data.WELFARE.add(SyncMapping.jsonToWelfare(rec));
                 } else if (remoteAt >= local.updatedAtMs) {
                     Data.WELFARE.set(Data.WELFARE.indexOf(local), SyncMapping.jsonToWelfare(rec));
+                } else if (!cloudId.isEmpty() && local.cloudId == null) {
+                    local.cloudId = cloudId;
                 }
                 break;
             }
@@ -440,12 +464,15 @@ public final class SyncEngine {
 
     private static void applyRemoteDoc(Context c, String cat, JSONObject rec, List<Data.Doc> into) {
         long remoteAt = rec.optLong("updatedAt", 0);
+        String cloudId = rec.optString("cloudId", "");
         String key = rec.optString("clientId", rec.optString("id", ""));
-        Data.Doc local = null;
-        for (Data.Doc d : into) {
-            if (key.equals(d.id)) {
-                local = d;
-                break;
+        Data.Doc local = findDocByCloudId(into, cloudId);
+        if (local == null) {
+            for (Data.Doc d : into) {
+                if (key.equals(d.id)) {
+                    local = d;
+                    break;
+                }
             }
         }
         Data.Doc incoming = SyncMapping.jsonToDoc(rec);
@@ -454,6 +481,8 @@ public final class SyncEngine {
             into.add(incoming);
         } else if (remoteAt >= local.updatedAtMs) {
             into.set(into.indexOf(local), incoming);
+        } else if (!cloudId.isEmpty() && local.cloudId == null) {
+            local.cloudId = cloudId;
         }
     }
 
@@ -468,8 +497,9 @@ public final class SyncEngine {
             d.file = rel;
             return;
         }
-        // 本机无此 sha256 文件：标记待下载，file 置空（点开时按 pending 下载）
+        // 本机无此 sha256 文件：标记待下载，file 置空（点开时按 pending 下载）。用 cloudId 做键（稳定且必填，避免 docId 为空撞键）
         SyncPrefs.markPendingDownload(c, file, d.name);
+        SyncPrefs.markPendingDoc(c, d.cloudId == null || d.cloudId.isEmpty() ? file : d.cloudId, file);
         d.file = "";
     }
 
@@ -478,42 +508,75 @@ public final class SyncEngine {
         String cloudId = rec.optString("cloudId", "");
         long deletedAt = rec.optLong("deletedAt", 0);
         switch (cat) {
-            case "members":
-                if (localNewer(findMember(clientId), deletedAt)) {
+            case "members": {
+                Data.Member target = findMemberByCloudId(cloudId);
+                if (target == null) {
+                    target = findMember(clientId);
+                }
+                if (localNewer(target, deletedAt)) {
                     break;  // 本机在云端删除后又编辑过，保留本机（下次 push 上传）
                 }
-                removeMember(clientId);
+                if (target != null) {
+                    Data.MEMBERS.remove(target);
+                    Data.dropBirthday(target.name);
+                }
                 break;
-            case "notes":
-                if (localNewer(findNote(clientId), deletedAt)) {
+            }
+            case "notes": {
+                Data.Note target = findNoteByCloudId(cloudId);
+                if (target == null) {
+                    target = findNote(clientId);
+                }
+                if (localNewer(target, deletedAt)) {
                     break;
                 }
-                removeNote(clientId);
+                if (target != null) {
+                    Data.NOTES.remove(target);
+                }
                 break;
-            case "bills":
-                if (localNewer(findBill(clientId), deletedAt)) {
+            }
+            case "bills": {
+                Data.Bill target = findBillByCloudId(cloudId);
+                if (target == null) {
+                    target = findBill(clientId);
+                }
+                if (localNewer(target, deletedAt)) {
                     break;
                 }
-                removeBill(clientId);
+                if (target != null) {
+                    Data.BILLS.remove(target);
+                }
                 break;
-            case "reminders":
-                if (localNewer(findReminder(cloudId, clientId), deletedAt)) {
+            }
+            case "reminders": {
+                Data.Reminder target = findReminder(cloudId, clientId);
+                if (localNewer(target, deletedAt)) {
                     break;
                 }
-                removeReminder(cloudId, clientId);
+                if (target != null) {
+                    Data.REMINDERS.remove(target);
+                }
                 break;
+            }
             case "contracts":
-                removeRemoteDoc(c, clientId, deletedAt, Data.CONTRACTS);
+                removeRemoteDoc(c, cloudId, clientId, deletedAt, Data.CONTRACTS);
                 break;
             case "certs":
-                removeRemoteDoc(c, clientId, deletedAt, Data.CERTS);
+                removeRemoteDoc(c, cloudId, clientId, deletedAt, Data.CERTS);
                 break;
-            case "welfare_cards":
-                if (localNewer(findWelfare(clientId), deletedAt)) {
+            case "welfare_cards": {
+                Data.WelfareCard target = findWelfareByCloudId(cloudId);
+                if (target == null) {
+                    target = findWelfare(clientId);
+                }
+                if (localNewer(target, deletedAt)) {
                     break;
                 }
-                removeWelfare(clientId);
+                if (target != null) {
+                    Data.WELFARE.remove(target);
+                }
                 break;
+            }
             default:
                 break;
         }
@@ -540,12 +603,14 @@ public final class SyncEngine {
         return w != null && deletedAt > 0 && w.updatedAtMs > deletedAt;
     }
 
-    private static void removeRemoteDoc(Context c, String id, long deletedAt, List<Data.Doc> into) {
-        Data.Doc local = null;
-        for (Data.Doc d : into) {
-            if (id.equals(d.id)) {
-                local = d;
-                break;
+    private static void removeRemoteDoc(Context c, String cloudId, String id, long deletedAt, List<Data.Doc> into) {
+        Data.Doc local = findDocByCloudId(into, cloudId);
+        if (local == null) {
+            for (Data.Doc d : into) {
+                if (id.equals(d.id)) {
+                    local = d;
+                    break;
+                }
             }
         }
         if (local != null && deletedAt > 0 && local.updatedAtMs > deletedAt) {
@@ -561,6 +626,18 @@ public final class SyncEngine {
 
     /* ---------------- 查找/删除辅助 ---------------- */
 
+    private static Data.Member findMemberByCloudId(String cloudId) {
+        if (cloudId == null || cloudId.isEmpty()) {
+            return null;
+        }
+        for (Data.Member m : Data.MEMBERS) {
+            if (cloudId.equals(m.cloudId)) {
+                return m;
+            }
+        }
+        return null;
+    }
+
     private static Data.Member findMember(String name) {
         for (Data.Member m : Data.MEMBERS) {
             if (name.equals(m.name)) {
@@ -570,10 +647,34 @@ public final class SyncEngine {
         return null;
     }
 
+    private static Data.Note findNoteByCloudId(String cloudId) {
+        if (cloudId == null || cloudId.isEmpty()) {
+            return null;
+        }
+        for (Data.Note n : Data.NOTES) {
+            if (cloudId.equals(n.cloudId)) {
+                return n;
+            }
+        }
+        return null;
+    }
+
     private static Data.Note findNote(String title) {
         for (Data.Note n : Data.NOTES) {
             if (title.equals(n.title)) {
                 return n;
+            }
+        }
+        return null;
+    }
+
+    private static Data.Bill findBillByCloudId(String cloudId) {
+        if (cloudId == null || cloudId.isEmpty()) {
+            return null;
+        }
+        for (Data.Bill b : Data.BILLS) {
+            if (cloudId.equals(b.cloudId)) {
+                return b;
             }
         }
         return null;
@@ -602,6 +703,18 @@ public final class SyncEngine {
         return null;
     }
 
+    private static Data.WelfareCard findWelfareByCloudId(String cloudId) {
+        if (cloudId == null || cloudId.isEmpty()) {
+            return null;
+        }
+        for (Data.WelfareCard w : Data.WELFARE) {
+            if (cloudId.equals(w.cloudId)) {
+                return w;
+            }
+        }
+        return null;
+    }
+
     private static Data.WelfareCard findWelfare(String name) {
         for (Data.WelfareCard w : Data.WELFARE) {
             if (name.equals(w.name)) {
@@ -611,45 +724,32 @@ public final class SyncEngine {
         return null;
     }
 
-    private static void removeMember(String name) {
-        Data.Member target = findMember(name);
-        if (target != null) {
-            Data.MEMBERS.remove(target);
-            Data.dropBirthday(target.name);
+    private static Data.Doc findDocByCloudId(List<Data.Doc> into, String cloudId) {
+        if (cloudId == null || cloudId.isEmpty()) {
+            return null;
         }
-    }
-
-    private static void removeNote(String title) {
-        Data.Note target = findNote(title);
-        if (target != null) {
-            Data.NOTES.remove(target);
+        for (Data.Doc d : into) {
+            if (cloudId.equals(d.cloudId)) {
+                return d;
+            }
         }
-    }
-
-    private static void removeBill(String name) {
-        Data.Bill target = findBill(name);
-        if (target != null) {
-            Data.BILLS.remove(target);
-        }
-    }
-
-    private static void removeReminder(String cloudId, String clientId) {
-        Data.Reminder target = findReminder(cloudId, clientId);
-        if (target != null) {
-            Data.REMINDERS.remove(target);
-        }
-    }
-
-    private static void removeWelfare(String name) {
-        Data.WelfareCard target = findWelfare(name);
-        if (target != null) {
-            Data.WELFARE.remove(target);
-        }
+        return null;
     }
 
     private static String friendly(Exception e) {
-        String m = e.getMessage();
-        return m == null || m.isEmpty() ? e.getClass().getSimpleName() : m;
+        // SyncException 的 message 已是中文（「账号或密码错误」/「登录已失效」），直接返回
+        if (e instanceof SyncClient.SyncException) {
+            String m = e.getMessage();
+            return m == null || m.isEmpty() ? "同步失败，请稍后重试" : m;
+        }
+        if (e instanceof java.net.SocketTimeoutException) {
+            return "连接超时，请重试";
+        }
+        if (e instanceof java.net.ConnectException || e instanceof java.net.UnknownHostException
+                || e instanceof java.io.IOException) {
+            return "无法连接服务器，请检查地址与网络";
+        }
+        return "同步失败，请稍后重试";
     }
 
     private static void post(final Callback cb, final boolean ok, final String msg) {

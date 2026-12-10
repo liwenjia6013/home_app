@@ -120,6 +120,19 @@ public final class SyncPrefs {
         p(c).edit().remove("pending_" + sha256).apply();
     }
 
+    /** Doc.id → 待下载的 sha256（拉取后 file 置空，点开 DocDetail 时按此下载）。 */
+    public static void markPendingDoc(Context c, String docId, String sha256) {
+        p(c).edit().putString("pendingdoc_" + docId, sha256 == null ? "" : sha256).apply();
+    }
+
+    public static String pendingDocSha(Context c, String docId) {
+        return p(c).getString("pendingdoc_" + docId, "");
+    }
+
+    public static void clearPendingDoc(Context c, String docId) {
+        p(c).edit().remove("pendingdoc_" + docId).apply();
+    }
+
     /** 退出登录：清 token/账号，保留服务器地址与类别勾选。 */
     public static void logout(Context c) {
         p(c).edit().remove(K_TOKEN).remove(K_USER).apply();

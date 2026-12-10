@@ -30,6 +30,9 @@ public final class SyncMapping {
             o.put("note", m.note == null ? "" : m.note);
             o.put("phones", new JSONArray(m.phones == null ? new ArrayList<String>() : m.phones));
             o.put("clientId", SyncTombstones.memberClientId(m));
+            if (m.cloudId != null) {
+                o.put("cloudId", m.cloudId);
+            }
             o.put("updatedAt", m.updatedAtMs);
         } catch (Exception ignore) {
         }
@@ -46,6 +49,9 @@ public final class SyncMapping {
             o.put("attachments", docListToJson(n.attachments));
             o.put("blocks", n.hasBlocks ? NoteBlocks.write(n.blocks) : new JSONArray());
             o.put("clientId", SyncTombstones.noteClientId(n));
+            if (n.cloudId != null) {
+                o.put("cloudId", n.cloudId);
+            }
             o.put("updatedAt", n.updatedAtMs);
         } catch (Exception ignore) {
         }
@@ -62,6 +68,9 @@ public final class SyncMapping {
             o.put("method", b.method == null ? "" : b.method);
             o.put("paid", b.paid);
             o.put("clientId", SyncTombstones.billClientId(b));
+            if (b.cloudId != null) {
+                o.put("cloudId", b.cloudId);
+            }
             o.put("updatedAt", b.updatedAtMs);
         } catch (Exception ignore) {
         }
@@ -105,6 +114,9 @@ public final class SyncMapping {
             o.put("file", d.file == null ? "" : d.file);
             o.put("members", new JSONArray(d.members == null ? new ArrayList<String>() : d.members));
             o.put("clientId", SyncTombstones.docClientId(d));
+            if (d.cloudId != null) {
+                o.put("cloudId", d.cloudId);
+            }
             o.put("updatedAt", d.updatedAtMs);
         } catch (Exception ignore) {
         }
@@ -119,6 +131,9 @@ public final class SyncMapping {
             o.put("cardNo", w.cardNo == null ? "" : w.cardNo);
             o.put("password", w.password == null ? "" : w.password);
             o.put("clientId", SyncTombstones.welfareClientId(w));
+            if (w.cloudId != null) {
+                o.put("cloudId", w.cloudId);
+            }
             o.put("updatedAt", w.updatedAtMs);
         } catch (Exception ignore) {
         }
@@ -166,6 +181,7 @@ public final class SyncMapping {
             }
         }
         m.updatedAtMs = o.optLong("updatedAt", 0);
+        m.cloudId = o.optString("cloudId", null);
         return m;
     }
 
@@ -179,6 +195,7 @@ public final class SyncMapping {
             n.hasBlocks = true;
         }
         n.updatedAtMs = o.optLong("updatedAt", 0);
+        n.cloudId = o.optString("cloudId", null);
         return n;
     }
 
@@ -187,6 +204,7 @@ public final class SyncMapping {
                 o.optString("due", ""), o.optInt("day", 1), o.optString("method", ""));
         b.paid = o.optBoolean("paid", false);
         b.updatedAtMs = o.optLong("updatedAt", 0);
+        b.cloudId = o.optString("cloudId", null);
         return b;
     }
 
@@ -217,6 +235,7 @@ public final class SyncMapping {
             }
         }
         d.updatedAtMs = o.optLong("updatedAt", 0);
+        d.cloudId = o.optString("cloudId", null);
         return d;
     }
 
@@ -224,6 +243,7 @@ public final class SyncMapping {
         Data.WelfareCard w = new Data.WelfareCard(o.optString("name", ""), o.optString("link", ""),
                 o.optString("cardNo", ""), o.optString("password", ""));
         w.updatedAtMs = o.optLong("updatedAt", 0);
+        w.cloudId = o.optString("cloudId", null);
         return w;
     }
 

@@ -259,7 +259,7 @@ public final class MemberPages {
                     int cnt = sel.size();
                     for (Data.Member m : sel) {
                         Data.MEMBERS.remove(m);
-                        SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), null);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), m.cloudId);
                         Data.dropBirthday(m.name);
                     }
                     Data.log(Data.ME.name, "移出成员 " + cnt + " 位");
@@ -276,7 +276,7 @@ public final class MemberPages {
         private void confirmRemove(final Data.Member m) {
             Overlay.confirm(act, "移出家庭？", "移出后" + m.name + "将无法查看家庭档案，其创建的笔记与提醒会保留。之后可重新邀请。", "移出家庭", true, () -> {
                 Data.MEMBERS.remove(m);
-                SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), null);
+                SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), m.cloudId);
                 Data.dropBirthday(m.name);
                 Data.log(Data.ME.name, "移出成员「" + m.name + "」");
                 Store.save(act);
@@ -402,7 +402,7 @@ public final class MemberPages {
             Ui.tap(out, v -> {
                 Overlay.confirm(act, "移出家庭？", "移出后" + m.name + "将无法查看家庭档案，其创建的笔记与提醒会保留。之后可重新邀请。", "移出家庭", true, () -> {
                     Data.MEMBERS.remove(m);
-                    SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), null);
+                    SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), m.cloudId);
                     Data.dropBirthday(m.name);
                     Data.log(Data.ME.name, "移出成员「" + m.name + "」");
                     Store.save(act);

@@ -873,6 +873,9 @@ public final class Store {
             if (d.updatedAtMs > 0) {
                 o.put("updatedAtMs", d.updatedAtMs);
             }
+            if (d.cloudId != null) {
+                o.put("cloudId", d.cloudId);
+            }
             out.put(o);
         }
         return out;
@@ -905,6 +908,9 @@ public final class Store {
             if (n.updatedAtMs > 0) {
                 o.put("updatedAtMs", n.updatedAtMs);
             }
+            if (n.cloudId != null) {
+                o.put("cloudId", n.cloudId);
+            }
             out.put(o);
         }
         return out;
@@ -926,6 +932,9 @@ public final class Store {
                     .put("phones", new JSONArray(m.phones));
             if (m.updatedAtMs > 0) {
                 o.put("updatedAtMs", m.updatedAtMs);
+            }
+            if (m.cloudId != null) {
+                o.put("cloudId", m.cloudId);
             }
             out.put(o);
         }
@@ -973,6 +982,9 @@ public final class Store {
             if (b.updatedAtMs > 0) {
                 o.put("updatedAtMs", b.updatedAtMs);
             }
+            if (b.cloudId != null) {
+                o.put("cloudId", b.cloudId);
+            }
             out.put(o);
         }
         return out;
@@ -1011,6 +1023,9 @@ public final class Store {
             if (w.updatedAtMs > 0) {
                 o.put("updatedAtMs", w.updatedAtMs);
             }
+            if (w.cloudId != null) {
+                o.put("cloudId", w.cloudId);
+            }
             out.put(o);
         }
         return out;
@@ -1033,6 +1048,7 @@ public final class Store {
                     o.optString("cardNo", "").trim(),
                     o.optString("password", ""));
             w.updatedAtMs = o.optLong("updatedAtMs", 0);
+            w.cloudId = o.optString("cloudId", null);
             Data.WELFARE.add(w);
         }
     }
@@ -1061,6 +1077,7 @@ public final class Store {
             }
             Data.WelfareCard base = idx < 0 ? null : Data.WELFARE.get(idx);
             w.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
+            w.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
             if (idx < 0) {
                 Data.WELFARE.add(w);
             } else {
@@ -1157,6 +1174,7 @@ public final class Store {
                 d.members = new java.util.ArrayList<>(base.members);
             }
             d.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
+            d.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
             if (base == null) {
                 into.add(d);
             } else {
@@ -1221,6 +1239,7 @@ public final class Store {
                 n.body = NoteBlocks.body(n.blocks);
             }
             n.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
+            n.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
             if (base == null) {
                 Data.NOTES.add(n);
             } else {
@@ -1282,6 +1301,7 @@ public final class Store {
                 m.phones.addAll(base.phones);
             }
             m.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
+            m.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
             if (base == null) {
                 Data.MEMBERS.add(m);
             } else {
@@ -1396,6 +1416,7 @@ public final class Store {
                     str(o, "method", base == null ? "" : base.method));
             b.paid = bool(o, "paid", base != null && base.paid);
             b.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
+            b.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
             if (base == null) {
                 Data.BILLS.add(b);
             } else {
