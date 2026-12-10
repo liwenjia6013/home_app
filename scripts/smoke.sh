@@ -449,6 +449,11 @@ expect_text "编辑"
 expect_no_text "编辑笔记"
 # 块渲染：待办项文本、表格表头单元格都要渲染出来（分割线 0 高不可见，不判像素，交设备用例）
 expect "买鸡蛋"; expect "数量"; expect "嵌入文件.pdf"
+# 本轮「独立标题」：进编辑页，标题输入框预填当前标题（编辑页没有别的 SmokeNote 文案，text 精确命中即标题字段）
+tap_text "编辑"
+expect "编辑笔记"
+expect_text "SmokeNote"
+tap_text "返回"; expect "笔记详情"
 tap_text "返回"; expect "家庭备忘"
 tap_text "返回"; expect "家庭档案"
 

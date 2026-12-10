@@ -55,7 +55,8 @@ class Member(TimestampMixin, Base):
 class Note(TimestampMixin, Base):
     __tablename__ = "notes"
 
-    title = Column(String, unique=True, nullable=False, index=True)
+    # 标题允许重名：去唯一约束，保留普通索引；空标题默认空串
+    title = Column(String, nullable=False, default="", index=True)
     body = Column(Text, nullable=True)
     author = Column(String, nullable=True)
     time = Column(String, nullable=True)

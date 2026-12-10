@@ -116,8 +116,11 @@ public final class SyncTombstones {
         return m.name == null ? "" : m.name;
     }
 
-    /** 备忘：本地身份 = 标题（唯一键）。 */
+    /** 备忘：本地身份 = 稳定 uid（为空时回退 title，兼容老墓碑）。 */
     public static String noteClientId(Data.Note n) {
+        if (n.uid != null && !n.uid.isEmpty()) {
+            return n.uid;
+        }
         return n.title == null ? "" : n.title;
     }
 

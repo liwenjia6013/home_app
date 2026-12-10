@@ -5,6 +5,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import auth, config, crud, files, sync
 from .database import Base, SessionLocal, engine
+from .migration import migrate_notes_title_unique
 from .models import User
 from .security import hash_password
 
@@ -19,7 +20,8 @@ app.add_middleware(
 
 
 def init_db():
-    """建表 + 初始化 admin 账号。"""
+    """迁移（如需）+ 建表 + 初始化 admin 账号。"""
+    migrate_notes_title_unique(engine)  # 去 notes.title 唯一约束（幂等、迁移前备份）
     Base.metadata.create_all(engine)
     db = SessionLocal()
     try:

@@ -226,7 +226,7 @@ public final class NotePages {
                 return card;
             }
             com.home.assistant.ui.view.SwipeRow row = new com.home.assistant.ui.view.SwipeRow(Ui.ctx(), card, () -> {
-                Overlay.confirm(act, "删除「" + n.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
+                Overlay.confirm(act, "删除「" + Data.noteTitle(n) + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                     List<Data.Doc> files = Store.noteFiles(n);
                     Data.NOTES.remove(n);
                     SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(n), n.cloudId);
@@ -235,7 +235,7 @@ public final class NotePages {
                             FileBox.delete(act, d);
                         }
                     }
-                    Data.log(Data.ME.name, "删除笔记「" + n.title + "」");
+                    Data.log(Data.ME.name, "删除笔记「" + Data.noteTitle(n) + "」");
                     Store.save(act);
                     reload();
                     Overlay.toast(act, "笔记已删除");
@@ -253,7 +253,7 @@ public final class NotePages {
         private View noteCard(final Data.Note n, boolean selected) {
             LinearLayout c = Ui.card(selected ? Ui.TINT_WARM : Ui.CARD, 16, 16);
             LinearLayout top = Ui.row();
-            TextView title = Ui.title(n.title, 15f);
+            TextView title = Ui.title(Data.noteTitle(n), 15f);
             top.addView(title, Ui.weight(0, 1f));
             if (multi) {
                 top.addView(check(n));
@@ -293,7 +293,7 @@ public final class NotePages {
                         openRow = null;
                         return;
                     }
-                    act.push(new NoteDetail(act, n));
+                    act.push(new NoteDetail(act, n, this::reload));
                 });
             }
             c.setOnLongClickListener(v -> {
@@ -451,16 +451,23 @@ public final class NotePages {
         private int anchorBlockCount = -1;
         /** 页头「编辑」防连点：300ms 内重复点击只进一次。 */
         private long lastEditTap = 0L;
+        /** 保存后刷新列表的回调（标题改名后列表立即显示新标题）。 */
+        private final Runnable onChanged;
 
         public NoteDetail(HomeActivity a, Data.Note note) {
+            this(a, note, null);
+        }
+
+        public NoteDetail(HomeActivity a, Data.Note note, Runnable onChanged) {
             super(a, "笔记详情", null, null);
             this.note = note;
+            this.onChanged = onChanged;
         }
 
         @Override
         protected void build() {
             buildHeaderEdit();
-            add(Ui.title(note.title, 24f), 6);
+            add(Ui.title(Data.noteTitle(note), 24f), 6);
             TextView meta = Ui.text(note.author + " · " + note.time, 10.5f, Ui.INK3, false);
             meta.setPadding(0, Ui.dp(8), 0, Ui.dp(16));
             add(meta);
@@ -544,10 +551,13 @@ public final class NotePages {
             }
         }
 
-        /** 编辑页保存/删除后回调：重建详情再按锚点滚回（删块则落到最近块）。 */
+        /** 编辑页保存/删除后回调：重建详情再按锚点滚回（删块则落到最近块）；顺带刷新列表（标题改名立即显示）。 */
         private void onReturnFromEdit() {
             reload();
             scroll.post(this::restoreAnchor);
+            if (onChanged != null) {
+                onChanged.run();  // 保存后刷新「家庭备忘」列表（只 save 走这里，delete 已走 reloadTop）
+            }
         }
 
         private void restoreAnchor() {
@@ -1084,6 +1094,8 @@ public final class NotePages {
         /** 从详情进入时的锚点块索引（blocks 下标）与块内偏移（px）；<0 表示无锚点（新建笔记）。 */
         private final int anchorIndex;
         private final int anchorOffsetPx;
+        /** 标题输入框（正文上方，24sp 加粗单行）。 */
+        private EditText titleField;
 
         public NoteEdit(HomeActivity a, Data.Note editing, Runnable after) {
             this(a, editing, after, -1, 0);
@@ -1114,6 +1126,7 @@ public final class NotePages {
                 }
             }
 
+            buildTitleField();
             blockList = Ui.col();
             add(blockList, 6);
             renderBlocks();
@@ -1136,7 +1149,7 @@ public final class NotePages {
                 del.setTextColor(Ui.DANGER);
                 del.setGravity(Gravity.CENTER);
                 Ui.tap(del, v -> {
-                    Overlay.confirm(act, "删除「" + editing.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
+                    Overlay.confirm(act, "删除「" + Data.noteTitle(editing) + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                         List<Data.Doc> files = Store.noteFiles(editing);
                         Data.NOTES.remove(editing);
                         SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(editing), editing.cloudId);
@@ -1145,7 +1158,7 @@ public final class NotePages {
                                 FileBox.delete(act, d);
                             }
                         }
-                        Data.log(Data.ME.name, "删除笔记「" + editing.title + "」");
+                        Data.log(Data.ME.name, "删除笔记「" + Data.noteTitle(editing) + "」");
                         Store.save(act);
                         // 删完直接回笔记列表：先出编辑页、再出详情页（栈空 pop 只刷 tab，不刷 push 出来的列表页，
                         // 故再显式 reloadTop 刷新「家庭备忘」列表），避免删后残留详情/列表仍显示已删笔记
@@ -1182,10 +1195,20 @@ public final class NotePages {
             kbdRoot.getViewTreeObserver().addOnGlobalLayoutListener(kbdListener);
 
             // 从详情带锚点进入：滚到锚点块附近（不抢焦点/不弹键盘，用户先定位再点），保证锚点块不被遮挡
-            // 否则（新建/无锚点）：聚焦首块首个输入框，别让打字写进下层搜索框
+            // 否则（新建/无锚点）：聚焦标题输入（不是首块正文），别让打字写进下层搜索框
             blockList.post(() -> {
                 if (anchorIndex >= 0) {
                     scrollToAnchor();
+                    return;
+                }
+                if (titleField != null) {
+                    titleField.requestFocus();
+                    titleField.post(() -> {
+                        android.view.inputmethod.InputMethodManager imm = (android.view.inputmethod.InputMethodManager) act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+                        if (imm != null) {
+                            imm.showSoftInput(titleField, 0);
+                        }
+                    });
                     return;
                 }
                 EditText first = findFirstEdit(blockList);
@@ -1199,6 +1222,46 @@ public final class NotePages {
                     });
                 }
             });
+        }
+
+        /** 正文上方的标题输入：24sp 加粗单行、hint「标题（留空自动取第一行）」、≤40 code point、下方 1dp 分隔线。 */
+        private void buildTitleField() {
+            // 保留已输入文本（reload 时不丢用户正在敲的标题）
+            String cur = titleField != null ? titleField.getText().toString()
+                    : (editing == null || editing.title == null ? "" : editing.title);
+            titleField = new EditText(Ui.ctx());
+            titleField.setText(cur);
+            titleField.setHint("标题（留空自动取第一行）");
+            titleField.setHintTextColor(Ui.INK3);
+            titleField.setTextColor(Ui.INK);
+            titleField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f);
+            titleField.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            titleField.setSingleLine(true);
+            titleField.setBackground(null);
+            titleField.setPadding(0, 0, 0, Ui.dp(10));
+            titleField.setFilters(new android.text.InputFilter[]{cpLimit(40)});
+            add(titleField, 0);
+            View div = new View(Ui.ctx());
+            div.setBackgroundColor(Ui.LINE);
+            add(div, 0, Ui.dp(1));
+        }
+
+        /** 按 Unicode code point 限长（emoji 不截半）。 */
+        private static android.text.InputFilter cpLimit(final int maxCp) {
+            return (source, start, end, dest, dstart, dend) -> {
+                String d = dest.toString();
+                String s = source.toString();
+                int keep = d.codePointCount(0, dstart) + d.codePointCount(dend, d.length());
+                int room = maxCp - keep;
+                if (room <= 0) {
+                    return "";
+                }
+                if (s.codePointCount(start, end) <= room) {
+                    return null;  // 全部放行
+                }
+                int cut = start + s.offsetByCodePoints(start, room);
+                return s.subSequence(start, cut);
+            };
         }
 
         /** 滚到锚点块顶部（再减去块内偏移），锚点越界落到最近块。 */
@@ -2040,7 +2103,9 @@ public final class NotePages {
                 Overlay.toast(act, "写点什么再保存");
                 return;
             }
-            String first = com.home.assistant.data.NoteBlocks.title(cleaned);
+            // 标题：用户输入 trim；空 → 回退自动首行（剥标记）；仍空 → 拒绝。填了则原样保存（不剥标记、不查重）。
+            String typedTitle = titleField == null ? "" : titleField.getText().toString().trim();
+            String first = typedTitle.isEmpty() ? com.home.assistant.data.NoteBlocks.title(cleaned) : typedTitle;
             if (first.isEmpty()) {
                 Overlay.toast(act, "写点什么再保存");
                 return;
@@ -2050,6 +2115,7 @@ public final class NotePages {
                 Data.Note n = new Data.Note(first, body, Data.ME.name, "编辑于刚刚", false, null);
                 n.blocks = cleaned;
                 n.hasBlocks = true;
+                n.uid = java.util.UUID.randomUUID().toString();  // 新笔记生成稳定 uid
                 n.updatedAtMs = Data.nextUpdatedAt(0);
                 Data.NOTES.add(0, n);
             } else {
@@ -2062,6 +2128,7 @@ public final class NotePages {
                 editing.blocks = cleaned;
                 editing.hasBlocks = true;
                 editing.updatedAtMs = Data.nextUpdatedAt(editing.updatedAtMs);
+                Data.ensureNoteUid(editing);  // 老笔记保存时惰性补 uid 并落盘
             }
             Data.log(Data.ME.name, (editing == null ? "新建" : "修改") + "笔记「" + first + "」");
             // 编辑态删除的文件延迟到保存才删：更新完 note 引用后再查引用删文件，取消编辑则不走到这里

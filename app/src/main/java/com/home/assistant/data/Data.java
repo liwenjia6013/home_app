@@ -165,6 +165,8 @@ public final class Data {
         public long updatedAtMs = 0;
         /** 云端 UUID（同步回填）；null = 尚未同步。 */
         public String cloudId = null;
+        /** 本机稳定身份：创建后永不改变；标题改名/重名都不影响同步与合并匹配。 */
+        public String uid = "";
 
         public Note(String title, String body, String author, String time, boolean pinned, String attach) {
             this.title = title;
@@ -685,6 +687,21 @@ public final class Data {
             max = Math.max(max, r.id);
         }
         return max + 1;
+    }
+
+    /** 惰性补齐 Note.uid：空时先取 cloudId、再取新 UUID；只在内存改，落盘由保存时统一写（不单独写文件）。 */
+    public static void ensureNoteUid(Note n) {
+        if (n.uid == null || n.uid.isEmpty()) {
+            n.uid = (n.cloudId != null && !n.cloudId.isEmpty())
+                    ? n.cloudId
+                    : java.util.UUID.randomUUID().toString();
+        }
+    }
+
+    /** 显示用标题：空标题（主要来自 Web 新建，含纯空白）显示「（无标题）」。 */
+    public static String noteTitle(Note n) {
+        String t = n.title == null ? "" : n.title;
+        return t.trim().isEmpty() ? "（无标题）" : t;
     }
 
     /** 老数据 / 老备份没有 id 的补一个，保证每条提醒都有稳定标识。 */

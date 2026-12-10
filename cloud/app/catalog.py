@@ -7,6 +7,7 @@
 """
 from dataclasses import dataclass, field
 from typing import Optional
+import uuid
 
 from . import models
 
@@ -43,7 +44,7 @@ CATEGORIES: dict[str, CategorySpec] = {
         json_keys=["title", "body", "author", "time", "attachments", "blocks"],
         col_of={"title": "title", "body": "body", "author": "author", "time": "time",
                 "attachments": "attachments", "blocks": "blocks"},
-        business_key="title",
+        # 无 business_key：标题不再作身份键；client_id 由 App 的 uid 或服务端 UUID 生成
     ),
     "bills": CategorySpec(
         key="bills", model=models.Bill,
@@ -138,9 +139,16 @@ def make_client_id(spec: CategorySpec, fields: dict, local_id=None) -> Optional[
             title = fields.get("title", "")
             return f"{lid}:{title}" if lid else None
         return lid or None
-    # 业务唯一键作 client_id（members.name / notes.title / bills.name / welfare.name）
+    # 业务唯一键作 client_id（members.name / bills.name / welfare.name）
     if spec.business_key:
         return fields.get(spec.business_key)
+    # notes：无业务键（标题不作身份）；优先请求里的 clientId（App 的 uid），
+    # 没有则由服务端生成 UUID（Web 新建）
+    if spec.key == "notes":
+        cid = fields.get("clientId") or fields.get("client_id")
+        if cid:
+            return cid
+        return str(uuid.uuid4())
     return None
 
 

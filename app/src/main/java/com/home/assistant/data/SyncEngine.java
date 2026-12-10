@@ -352,7 +352,7 @@ public final class SyncEngine {
             }
             case "notes": {
                 String cloudId = rec.optString("cloudId", "");
-                String clientId = rec.optString("clientId", rec.optString("title", ""));
+                String clientId = rec.optString("clientId", "");
                 Data.Note local = findNoteByCloudId(cloudId);
                 if (local == null) {
                     local = findNote(clientId);
@@ -360,7 +360,12 @@ public final class SyncEngine {
                 if (local == null) {
                     Data.NOTES.add(SyncMapping.jsonToNote(rec));
                 } else if (remoteAt >= local.updatedAtMs) {
-                    Data.NOTES.set(Data.NOTES.indexOf(local), SyncMapping.jsonToNote(rec));
+                    Data.Note updated = SyncMapping.jsonToNote(rec);
+                    // 保留本机稳定 uid（uid 永不改变；线上旧记录的 clientId 是旧 title，不能覆盖本机 uid）
+                    if (local.uid != null && !local.uid.isEmpty()) {
+                        updated.uid = local.uid;
+                    }
+                    Data.NOTES.set(Data.NOTES.indexOf(local), updated);
                 } else if (!cloudId.isEmpty() && local.cloudId == null) {
                     local.cloudId = cloudId;
                 }
@@ -659,9 +664,9 @@ public final class SyncEngine {
         return null;
     }
 
-    private static Data.Note findNote(String title) {
+    private static Data.Note findNote(String uid) {
         for (Data.Note n : Data.NOTES) {
-            if (title.equals(n.title)) {
+            if (uid.equals(n.uid)) {
                 return n;
             }
         }

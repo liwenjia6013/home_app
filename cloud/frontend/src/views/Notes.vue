@@ -9,7 +9,7 @@
         <thead><tr><th>标题</th><th>作者</th><th>时间</th><th>附件</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="n in rows" :key="n.cloudId">
-            <td>{{ n.title }}</td>
+            <td>{{ n.title || '（无标题）' }}</td>
             <td>{{ n.author || '—' }}</td>
             <td>{{ n.time || '—' }}</td>
             <td>{{ (n.attachments || []).length }}</td>
@@ -26,7 +26,7 @@
     <div v-if="editing" class="modal-mask" @click.self="close">
       <div class="modal">
         <h2>{{ form.cloudId ? '编辑' : '新建' }}备忘</h2>
-        <div class="form-row"><label>标题 *</label><input v-model="form.title" /></div>
+        <div class="form-row"><label>标题（可空、可重名）</label><input v-model="form.title" /></div>
         <div class="form-row"><label>作者</label><input v-model="form.author" /></div>
         <div v-if="form.hasBlocks" class="form-row">
           <p class="muted" style="color:#c0533f">⚠ 这条笔记含富文本内容（表格/待办/图片等），Web 端仅支持编辑标题和附件，正文请在 App 内编辑。</p>
@@ -127,10 +127,9 @@ function detach(a) {
 
 async function save() {
   error.value = ''
-  if (!form.title) { error.value = '标题不能为空'; return }
   try {
     const payload = {
-      title: form.title, author: form.author,
+      title: form.title || '', author: form.author,
       attachments: form.attachments.map(({ _url, ...a }) => a)
     }
     // 含富文本块时不提交 body，避免正文被 Web 纯文本覆盖（blocks 以 App 为准）
@@ -143,7 +142,8 @@ async function save() {
 }
 
 async function remove(n) {
-  if (!confirm('确定删除「' + n.title + '」？')) return
+  const t = n.title || '（无标题）'
+  if (!confirm('确定删除「' + t + '」？')) return
   try {
     await api.del('/notes/' + n.cloudId)
     await load()

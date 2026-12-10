@@ -517,7 +517,7 @@ public final class SettingPages {
                 act.startActivityForResult(i, REQ_EXPORT);
             }));
             io.addView(Ui.divider());
-            io.addView(actionRow("upload", "导入备份", "按 id / 标题合并，同名以后导入的为准", () -> {
+            io.addView(actionRow("upload", "导入备份", "按身份合并，本机独有的保留", () -> {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{ZIP, "application/json"});
                 act.startActivityForResult(i, REQ_IMPORT);
@@ -684,7 +684,7 @@ public final class SettingPages {
         }
 
         private void importFrom(Uri uri) {
-            Overlay.confirm(act, "合并导入这份备份？", "档案按 id、提醒按 id + 标题、笔记按标题，成员和账单按名字合并；本机独有的内容保留。", "合并导入", false, () -> {
+            Overlay.confirm(act, "合并导入这份备份？", "档案按 id、提醒按 id + 标题、笔记按身份（云端 id / 本地 id，老备份按标题）、成员和账单按名字合并；本机独有的内容保留。", "合并导入", false, () -> {
                 new Thread(() -> {
                     String msg;
                     try (java.io.InputStream in = act.getContentResolver().openInputStream(uri)) {

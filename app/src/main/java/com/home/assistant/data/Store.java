@@ -911,6 +911,9 @@ public final class Store {
             if (n.cloudId != null) {
                 o.put("cloudId", n.cloudId);
             }
+            if (n.uid != null && !n.uid.isEmpty()) {
+                o.put("uid", n.uid);
+            }
             out.put(o);
         }
         return out;
@@ -1189,20 +1192,38 @@ public final class Store {
     }
 
     private static void mergeNotes(JSONArray array) throws Exception {
+        // 匹配前先给本机已有笔记惰性补 uid（只内存、不写盘），保证 uid 匹配可用
+        for (Data.Note existing : Data.NOTES) {
+            Data.ensureNoteUid(existing);
+        }
         for (int i = 0; array != null && i < array.length(); i++) {
             JSONObject o = array.optJSONObject(i);
             if (o == null) {
                 continue;
             }
-            String title = str(o, "title", "").trim();
-            if (title.isEmpty()) {
+            String title = str(o, "title", "");
+            String cloudId = o.optString("cloudId", null);
+            String uid = str(o, "uid", "");
+            // 空标题不再跳过（Web 来源可空，显示「无标题」）；只跳过「标题/正文/块/附件全空」的废记录
+            boolean empty = title.isEmpty() && str(o, "body", "").isEmpty()
+                    && !has(o, "blocks") && !has(o, "attachments") && !has(o, "attach");
+            if (empty) {
                 continue;
             }
+            // 匹配顺序：cloudId → uid → title（本机第一条同名，兼容老备份无身份字段）
             Data.Note base = null;
-            for (int k = 0; k < Data.NOTES.size(); k++) {
-                if (Data.NOTES.get(k).title.equals(title)) {
-                    base = Data.NOTES.get(k);
-                    break;
+            if (cloudId != null && !cloudId.isEmpty()) {
+                base = findNoteByCloudId(cloudId);
+            }
+            if (base == null && !uid.isEmpty()) {
+                base = findNoteByUid(uid);
+            }
+            if (base == null) {
+                for (Data.Note nn : Data.NOTES) {
+                    if (nn.title != null && nn.title.equals(title)) {
+                        base = nn;
+                        break;
+                    }
                 }
             }
             String attach = str(o, "attach", base == null || base.attach == null ? "" : base.attach);
@@ -1212,6 +1233,8 @@ public final class Store {
                     str(o, "time", base == null ? "" : base.time),
                     false,
                     attach.isEmpty() ? null : attach);
+            // uid：匹配到本机则保留本机 uid；新笔记取备份 uid，缺失时由 ensureNoteUid 补（cloudId 或 UUID）
+            n.uid = base != null && !base.uid.isEmpty() ? base.uid : uid;
             n.attachFile = str(o, "attachFile", base == null ? "" : base.attachFile);
             if (has(o, "attachments")) {
                 n.attachments = readDocList(o.optJSONArray("attachments"));
@@ -1240,12 +1263,37 @@ public final class Store {
             }
             n.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
             n.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
+            Data.ensureNoteUid(n);  // uid 仍空则 cloudId → UUID（只内存，下次保存落盘）
             if (base == null) {
                 Data.NOTES.add(n);
             } else {
                 Data.NOTES.set(Data.NOTES.indexOf(base), n);
             }
         }
+    }
+
+    private static Data.Note findNoteByCloudId(String cloudId) {
+        if (cloudId == null || cloudId.isEmpty()) {
+            return null;
+        }
+        for (Data.Note n : Data.NOTES) {
+            if (cloudId.equals(n.cloudId)) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    private static Data.Note findNoteByUid(String uid) {
+        if (uid == null || uid.isEmpty()) {
+            return null;
+        }
+        for (Data.Note n : Data.NOTES) {
+            if (uid.equals(n.uid)) {
+                return n;
+            }
+        }
+        return null;
     }
 
     private static void readMembers(JSONArray array) throws Exception {

@@ -96,7 +96,7 @@ def push(body: dict, db: Session = Depends(get_db), user=Depends(get_current_use
                     p = models.Property()
                     db.add(p)
                 in_at = rec.get("updatedAt") or rec.get("updated_at") or 0
-                if p.updated_at >= in_at:
+                if (p.updated_at or 0) >= in_at:  # 新建对象 default 未 flush 为 None，用 or 0 兜底
                     cat_result["upsert"].append({"status": "conflict", "data": {
                         **{f: getattr(p, f, None) for f in ["name", "room", "area", "layout", "address"]},
                         "updatedAt": p.updated_at}})
@@ -114,7 +114,7 @@ def push(body: dict, db: Session = Depends(get_db), user=Depends(get_current_use
                     m = models.Me()
                     db.add(m)
                 in_at = rec.get("updatedAt") or rec.get("updated_at") or 0
-                if m.updated_at >= in_at:
+                if (m.updated_at or 0) >= in_at:  # 新建对象 default 未 flush 为 None，用 or 0 兜底
                     cat_result["upsert"].append({"status": "conflict", "data": {"name": m.name, "updatedAt": m.updated_at}})
                     continue
                 if "name" in rec:

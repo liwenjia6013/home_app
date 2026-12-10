@@ -96,3 +96,27 @@ def test_updates_readonly(client, headers):
     r = client.get("/api/v1/updates", headers=headers)
     assert r.status_code == 200
     assert isinstance(r.json()["data"], list)
+
+
+def test_notes_allow_duplicate_title(client, headers):
+    """标题允许重名：同名两条都成功，cloudId 不同。"""
+    r1 = client.post("/api/v1/notes", headers=headers, json={"title": "待办", "body": "a"})
+    r2 = client.post("/api/v1/notes", headers=headers, json={"title": "待办", "body": "b"})
+    assert r1.status_code == 200 and r2.status_code == 200
+    assert r1.json()["data"]["cloudId"] != r2.json()["data"]["cloudId"]
+    # client_id 是服务端 UUID，不是 title
+    assert r1.json()["data"]["clientId"] != "待办"
+
+
+def test_notes_client_id_not_title(client, headers):
+    r = client.post("/api/v1/notes", headers=headers, json={"title": "我的笔记"})
+    cid = r.json()["data"]["clientId"]
+    assert cid != "我的笔记"
+    assert len(cid) == 36  # UUID
+
+
+def test_notes_empty_title_ok(client, headers):
+    r = client.post("/api/v1/notes", headers=headers, json={"title": "", "body": "无标题"})
+    assert r.status_code == 200
+    assert r.json()["data"]["title"] == ""
+    assert r.json()["data"]["clientId"]  # 服务端生成 UUID

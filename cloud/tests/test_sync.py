@@ -124,3 +124,45 @@ def test_rename_keeps_same_record_by_cloudid(client, headers):
     assert rows[0]["name"] == "李建国Web改"
     assert rows[0]["clientId"] == "李建国"  # 身份标识不变
     assert rows[0]["cloudId"] == cloud_id
+
+
+def test_notes_sync_identity_by_uid(client, headers):
+    """notes 身份走 uid（clientId），改名（title 变）后按 cloudId 就地更新、client_id 不变。"""
+    t1 = _now()
+    t2 = t1 + 1000
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "notes": {"upsert": [{"clientId": "uid-abc", "updatedAt": t1, "title": "笔记A", "body": "x"}]}}})
+    cloud_id = r.json()["data"]["categories"]["notes"]["upsert"][0]["cloudId"]
+
+    # 改名：clientId 仍是 uid-abc（uid 不可变），title 变
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "notes": {"upsert": [{"cloudId": cloud_id, "clientId": "uid-abc",
+                               "updatedAt": t2, "title": "笔记A改名", "body": "x"}]}}})
+    assert r.json()["data"]["categories"]["notes"]["upsert"][0]["status"] == "accepted"
+
+    r = client.get("/api/v1/notes", headers=headers)
+    rows = r.json()["data"]
+    assert len(rows) == 1
+    assert rows[0]["title"] == "笔记A改名"
+    assert rows[0]["clientId"] == "uid-abc"  # uid 不变
+    assert rows[0]["cloudId"] == cloud_id
+
+
+def test_empty_db_first_push_property_me(client, headers):
+    """空库首次 push property/me 不应 500（updated_at default 未 flush 为 None），应 accepted 并落库。"""
+    t = _now()
+    # property 首推
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "property": {"upsert": [{"name": "阳光小区", "area": "120", "updatedAt": t}]}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["categories"]["property"]["upsert"][0]["status"] == "accepted"
+    r = client.get("/api/v1/property", headers=headers)
+    assert r.json()["data"]["name"] == "阳光小区"
+
+    # me 首推
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "me": {"upsert": [{"name": "老王", "updatedAt": t}]}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["categories"]["me"]["upsert"][0]["status"] == "accepted"
+    r = client.get("/api/v1/me", headers=headers)
+    assert r.json()["data"]["name"] == "老王"

@@ -196,6 +196,9 @@ public final class SyncMapping {
         }
         n.updatedAtMs = o.optLong("updatedAt", 0);
         n.cloudId = o.optString("cloudId", null);
+        // uid 从线上 clientId 回填（缺失时 ensureNoteUid 再按 cloudId → UUID 补）
+        n.uid = o.optString("clientId", "");
+        Data.ensureNoteUid(n);
         return n;
     }
 
