@@ -22,6 +22,7 @@ public abstract class Page extends FrameLayout {
     private View bottomBar;
     private FrameLayout back;
     private TextView titleView;
+    private View headerRightView;
     private boolean rendered;
 
     public boolean fromBottom;
@@ -90,6 +91,26 @@ public abstract class Page extends FrameLayout {
                 r.run();
             });
         }
+    }
+
+    /** 页头右侧放自定义视图（如无底色文字按钮），替换默认深色胶囊；在 build() 里调用，幂等。 */
+    protected void setHeaderRight(View v) {
+        if (titleView == null) {
+            return;
+        }
+        View p = (View) titleView.getParent();
+        if (!(p instanceof LinearLayout)) {
+            return;
+        }
+        LinearLayout h = (LinearLayout) p;
+        if (headerRightView != null && headerRightView.getParent() == h) {
+            h.removeView(headerRightView);
+        }
+        if (rightView != null && rightView.getParent() == h) {
+            h.removeView(rightView);
+        }
+        headerRightView = v;
+        h.addView(v);
     }
 
     private View header(String title, TextView right) {

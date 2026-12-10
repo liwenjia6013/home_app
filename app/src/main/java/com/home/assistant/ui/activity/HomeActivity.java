@@ -317,6 +317,13 @@ public class HomeActivity extends Activity {
         return !extra.isEmpty();
     }
 
+    /** 刷新当前栈顶页：删除后 pop 回列表页时主动刷新（toTab 分支只刷 tab，不刷 push 出来的列表页）。 */
+    public void reloadTop() {
+        if (!extra.isEmpty()) {
+            extra.get(extra.size() - 1).reload();
+        }
+    }
+
     private void setNavVisible(final boolean show, final boolean instant) {
         navBar.animate().cancel();
         if (show) {

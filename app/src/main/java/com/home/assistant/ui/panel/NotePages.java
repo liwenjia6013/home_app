@@ -442,6 +442,15 @@ public final class NotePages {
         private final java.util.Set<Data.Doc> attSel = new java.util.HashSet<>();
         private LinearLayout attSelBar;
         private TextView attSelCount;
+        /** 已渲染的块视图（与 note.blocks 顺序对齐，跳过未知类型），用于锚点定位。 */
+        private final List<View> blockViews = new ArrayList<>();
+        /** 进入编辑时记录的锚点块索引（blockViews 下标）与块内偏移（px）。 */
+        private int anchorIndex = -1;
+        private int anchorOffsetPx = 0;
+        /** 捕获锚点时的块数：保存返回时若块数变了（增/删块）就说明锚点身份可能移位，偏移不再可靠。 */
+        private int anchorBlockCount = -1;
+        /** 页头「编辑」防连点：300ms 内重复点击只进一次。 */
+        private long lastEditTap = 0L;
 
         public NoteDetail(HomeActivity a, Data.Note note) {
             super(a, "笔记详情", null, null);
@@ -450,6 +459,7 @@ public final class NotePages {
 
         @Override
         protected void build() {
+            buildHeaderEdit();
             add(Ui.title(note.title, 24f), 6);
             TextView meta = Ui.text(note.author + " · " + note.time, 10.5f, Ui.INK3, false);
             meta.setPadding(0, Ui.dp(8), 0, Ui.dp(16));
@@ -496,56 +506,98 @@ public final class NotePages {
                 }
                 add(card);
             }
+        }
 
-            LinearLayout actions = Ui.row();
-            TextView edit = Ui.pill("编辑笔记", true);
+        /** 页头右侧「编辑」文字按钮（44×32 热区、无底色、BRAND 加粗），单击进编辑并带锚点。 */
+        private void buildHeaderEdit() {
+            TextView edit = Ui.text("编辑", 13f, Ui.BRAND, true);
             edit.setGravity(Gravity.CENTER);
-            actions.addView(edit, new LinearLayout.LayoutParams(0, Ui.dp(42), 1f));
-            TextView del = Ui.ghost("删除");
-            del.setTextColor(Ui.DANGER);
-            del.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
-            dlp.leftMargin = Ui.dp(10);
-            actions.addView(del, dlp);
-            Ui.tap(edit, v -> act.pushUp(new NoteEdit(act, note, this::reload)));
-            Ui.tap(del, v -> {
-                Overlay.confirm(act, "删除「" + note.title + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
-                    List<Data.Doc> files = Store.noteFiles(note);
-                    Data.NOTES.remove(note);
-                    SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(note), note.cloudId);
-                    for (Data.Doc d : files) {
-                        if (!Store.fileReferenced(d.file)) {
-                            FileBox.delete(act, d);
-                        }
-                    }
-                    Data.log(Data.ME.name, "删除笔记「" + note.title + "」");
-                    Store.save(act);
-                    act.pop();
-                    Overlay.toast(act, "笔记已删除");
-                });
+            edit.setMinWidth(Ui.dp(44));
+            edit.setMinHeight(Ui.dp(32));
+            edit.setContentDescription("编辑笔记");
+            Ui.tap(edit, v -> {
+                long now = System.currentTimeMillis();
+                if (now - lastEditTap < 300) {
+                    return;
+                }
+                lastEditTap = now;
+                captureAnchor();
+                act.pushUp(new NoteEdit(act, note, this::onReturnFromEdit, anchorIndex, anchorOffsetPx));
             });
-            add(actions, 22);
+            setHeaderRight(edit);
+        }
+
+        /** 记录当前视口第一个仍可见的块（bottom > scrollY+8dp）及其块内偏移；滚过全部块则记为末尾。 */
+        private void captureAnchor() {
+            int scrollY = scroll.getScrollY();
+            int threshold = scrollY + Ui.dp(8);
+            anchorIndex = blockViews.size();
+            anchorOffsetPx = 0;
+            anchorBlockCount = blockViews.size();
+            for (int i = 0; i < blockViews.size(); i++) {
+                View v = blockViews.get(i);
+                if (v.getBottom() > threshold) {
+                    anchorIndex = i;
+                    anchorOffsetPx = Math.max(0, scrollY - v.getTop());
+                    break;
+                }
+            }
+        }
+
+        /** 编辑页保存/删除后回调：重建详情再按锚点滚回（删块则落到最近块）。 */
+        private void onReturnFromEdit() {
+            reload();
+            scroll.post(this::restoreAnchor);
+        }
+
+        private void restoreAnchor() {
+            if (blockViews.isEmpty()) {
+                scroll.scrollTo(0, 0);
+                return;
+            }
+            int idx = Math.min(anchorIndex, blockViews.size() - 1);
+            if (idx < 0) {
+                scroll.scrollTo(0, 0);
+                return;
+            }
+            // 锚点块被删（块数变化）时，原块内偏移套到新块会漂（图片块 400px 套到 43px 段落会多走 5 块），
+            // 此时只滚到最近块顶部、不套偏移；块数未变才保留 top+offset 的精确回位。
+            int offset = (anchorBlockCount == blockViews.size()) ? anchorOffsetPx : 0;
+            View v = blockViews.get(idx);
+            scroll.scrollTo(0, Math.max(0, v.getTop() + offset));
         }
 
         private void renderBlocks() {
             com.home.assistant.data.NoteBlocks.parse(note);
+            blockViews.clear();
             int idx = 0;
             for (Data.NoteBlock b : note.blocks) {
                 float top = idx == 0 ? 0 : 12;
                 if ("p".equals(b.type)) {
-                    add(Ui.body(RichText.rich(b.text)), top);
+                    View v = Ui.body(RichText.rich(b.text));
+                    add(v, top);
+                    blockViews.add(v);
                 } else if ("todo".equals(b.type)) {
-                    add(todoBlock(b), top);
+                    View v = todoBlock(b);
+                    add(v, top);
+                    blockViews.add(v);
                 } else if ("table".equals(b.type)) {
-                    add(tableBlock(b), top);
+                    View v = tableBlock(b);
+                    add(v, top);
+                    blockViews.add(v);
                 } else if ("divider".equals(b.type)) {
                     View line = new View(Ui.ctx());
                     line.setBackgroundColor(Ui.LINE);
                     add(line, top, Ui.dp(1));
+                    blockViews.add(line);
                 } else if ("image".equals(b.type)) {
-                    add(detailImage(b), top);
+                    View v = detailImage(b);
+                    add(v, top);
+                    blockViews.add(v);
                 } else if ("file".equals(b.type)) {
-                    add(detailFile(b), top);
+                    View v = detailFile(b);
+                    add(v, top);
+                    blockViews.add(v);
                 } else {
                     continue;  // 未知块跳过渲染
                 }
@@ -1029,11 +1081,20 @@ public final class NotePages {
         private android.view.ViewTreeObserver.OnGlobalLayoutListener kbdListener;
         private boolean initialized = false;
         private final java.util.List<TextView> styleBtns = new java.util.ArrayList<>();
+        /** 从详情进入时的锚点块索引（blocks 下标）与块内偏移（px）；<0 表示无锚点（新建笔记）。 */
+        private final int anchorIndex;
+        private final int anchorOffsetPx;
 
         public NoteEdit(HomeActivity a, Data.Note editing, Runnable after) {
+            this(a, editing, after, -1, 0);
+        }
+
+        public NoteEdit(HomeActivity a, Data.Note editing, Runnable after, int anchorIndex, int anchorOffsetPx) {
             super(a, editing == null ? "新笔记" : "编辑笔记", "保存", null);
             this.editing = editing;
             this.after = after;
+            this.anchorIndex = anchorIndex;
+            this.anchorOffsetPx = anchorOffsetPx;
         }
 
         @Override
@@ -1085,10 +1146,11 @@ public final class NotePages {
                         }
                         Data.log(Data.ME.name, "删除笔记「" + editing.title + "」");
                         Store.save(act);
-                        if (after != null) {
-                            after.run();
-                        }
+                        // 删完直接回笔记列表：先出编辑页、再出详情页（栈空 pop 只刷 tab，不刷 push 出来的列表页，
+                        // 故再显式 reloadTop 刷新「家庭备忘」列表），避免删后残留详情/列表仍显示已删笔记
                         act.pop();
+                        act.pop();
+                        act.reloadTop();
                         Overlay.toast(act, "笔记已删除");
                     });
                 });
@@ -1118,8 +1180,13 @@ public final class NotePages {
             };
             kbdRoot.getViewTreeObserver().addOnGlobalLayoutListener(kbdListener);
 
-            // 入口场景抢焦点：从列表（搜索框聚焦）点进编辑页时，聚焦首块首个输入框，别让打字写进下层搜索框
+            // 从详情带锚点进入：滚到锚点块附近（不抢焦点/不弹键盘，用户先定位再点），保证锚点块不被遮挡
+            // 否则（新建/无锚点）：聚焦首块首个输入框，别让打字写进下层搜索框
             blockList.post(() -> {
+                if (anchorIndex >= 0) {
+                    scrollToAnchor();
+                    return;
+                }
                 EditText first = findFirstEdit(blockList);
                 if (first != null) {
                     first.requestFocus();
@@ -1131,6 +1198,19 @@ public final class NotePages {
                     });
                 }
             });
+        }
+
+        /** 滚到锚点块顶部（再减去块内偏移），锚点越界落到最近块。 */
+        private void scrollToAnchor() {
+            if (blockList.getChildCount() == 0) {
+                return;
+            }
+            int idx = Math.min(anchorIndex, blockList.getChildCount() - 1);
+            if (idx < 0) {
+                return;
+            }
+            View v = blockList.getChildAt(idx);
+            scroll.scrollTo(0, Math.max(0, blockList.getTop() + v.getTop() + anchorOffsetPx));
         }
 
         private View oldAttachRow(final int ai) {

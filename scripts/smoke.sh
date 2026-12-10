@@ -176,6 +176,63 @@ PYDIAG
   exit 1
 }
 
+# 精确断言：某节点的 text 属性恰好等于「want」时命中（不是 grep 子串，能避开 content-desc 同名坑）。
+# 例：页头「编辑」按钮的 text=编辑、content-desc=编辑笔记，用 expect_text 只认 text，不会被 content-desc 干扰。
+expect_text() {
+  local want="$1"
+  local deadline=$(( $(date +%s) + 3 ))
+  while :; do
+    ensure_dump
+    if python3 - "$want" "$XML" <<'PY'
+import sys, xml.etree.ElementTree as ET
+want = sys.argv[1]
+root = ET.parse(sys.argv[2]).getroot()
+for n in root.iter('node'):
+    if (n.get('text') or '') == want:
+        sys.exit(0)
+sys.exit(1)
+PY
+    then
+      echo "ok  text=$want"
+      return 0
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then break; fi
+    mark_dirty; sleep 0.2
+  done
+  echo "FAIL 缺少 text=\"$want\"（等了 3 秒仍未出现）"
+  echo "  dump 文件：$XML"
+  exit 1
+}
+
+# 精确反断言：text 属性恰好等于「want」的节点必须不存在（出现即 FAIL）。
+expect_no_text() {
+  local want="$1"
+  local deadline=$(( $(date +%s) + 3 ))
+  while :; do
+    ensure_dump
+    if python3 - "$want" "$XML" <<'PY'
+import sys, xml.etree.ElementTree as ET
+want = sys.argv[1]
+root = ET.parse(sys.argv[2]).getroot()
+for n in root.iter('node'):
+    if (n.get('text') or '') == want:
+        sys.exit(0)
+sys.exit(1)
+PY
+    then
+      :  # 仍存在，继续等
+    else
+      echo "ok  无 text=$want"
+      return 0
+    fi
+    if [ "$(date +%s)" -ge "$deadline" ]; then break; fi
+    mark_dirty; sleep 0.2
+  done
+  echo "FAIL 出现 text=\"$want\"（应已移除）"
+  echo "  dump 文件：$XML"
+  exit 1
+}
+
 # 按字段名点输入框：Ui.fieldRow 把字段名写进了输入框的 content-desc，
 # 所以不再靠像素坐标（不同分辨率、不同字号下坐标全不一样）。
 # 注意：Android 14 起 uiautomator 把 EditText 的 hint 当 text 返回（例如出生日期框
@@ -384,6 +441,12 @@ tap_text "家庭备忘"; expect "SmokeNote"
 # 有笔记时搜索框 + 分段 + 计数行都出现（0 条时隐藏）
 expect "搜索标题或内容"; expect "全部"; expect "有附件"; expect "1 条笔记"
 tap_text "SmokeNote"; expect "附件 · 1 份"
+# 本轮「详情页编辑入口」：页头固定「编辑」文字按钮命中（text 精确，content-desc=编辑笔记 不算）；
+# 底部「编辑笔记 / 删除」整行已移除——「编辑笔记」底栏按钮 text 必须为 0（页头那个是 content-desc 不是 text）。
+# 「删除」不做 text 反向断言：附件行 SwipeRow 的「删除」是合法常驻，和旧底栏「删除」同 text，无法用 text 区分；
+# 底栏整行移除已由「编辑笔记」0 命中覆盖（旧底栏两按钮同框，编辑笔记没了整行就没了）。
+expect_text "编辑"
+expect_no_text "编辑笔记"
 # 块渲染：待办项文本、表格表头单元格都要渲染出来（分割线 0 高不可见，不判像素，交设备用例）
 expect "买鸡蛋"; expect "数量"; expect "嵌入文件.pdf"
 tap_text "返回"; expect "家庭备忘"
