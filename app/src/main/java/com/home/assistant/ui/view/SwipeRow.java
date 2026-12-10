@@ -4,6 +4,7 @@ import android.content.Context;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -41,8 +42,10 @@ public class SwipeRow extends FrameLayout {
         red.setVisibility(View.INVISIBLE);  // 闭合态隐藏：未左滑时绝不露红
         addView(red, new FrameLayout.LayoutParams(maxSlide, FrameLayout.LayoutParams.MATCH_PARENT,
                 Gravity.END | Gravity.CENTER_VERTICAL));
-        addView(content, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT));
+        // 根治：保留 content 自带的固定高度（合同/成员/备忘行设了 72 不能被覆盖成 WRAP_CONTENT）
+        ViewGroup.LayoutParams clp = content.getLayoutParams();
+        int contentH = (clp != null && clp.height > 0) ? clp.height : FrameLayout.LayoutParams.WRAP_CONTENT;
+        addView(content, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, contentH));
     }
 
     /** 红底只在左滑/展开时可见；闭合态隐藏，避免页面背景或圆角透红。 */

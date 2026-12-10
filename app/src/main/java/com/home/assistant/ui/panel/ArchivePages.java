@@ -479,7 +479,7 @@ public final class ArchivePages {
                 initUpload();
                 setRightLabel("上传");
             }
-            TextView sub = Ui.text(Data.CONTRACTS.isEmpty() ? "还没有合同" : "共 " + docGroupSub(Data.CONTRACTS, ""), 11f, Ui.INK3, false);
+            TextView sub = Ui.text(Data.CONTRACTS.isEmpty() ? "" : "共 " + docGroupSub(Data.CONTRACTS, ""), Ui.FS_META, Ui.TEXT_MUTED, false);
             if (multi) {
                 sub.setVisibility(View.GONE);
             }
@@ -533,8 +533,7 @@ public final class ArchivePages {
                 }
             }
             if (Data.CONTRACTS.isEmpty()) {
-                group.addView(Ui.empty("file", "还没有合同", "点右上角「上传」添加合同文件",
-                        "上传合同", v -> { }));
+                group.addView(Ui.empty("file", "还没有合同", "点右上角「上传」添加合同文件", null, null));
             }
             add(group, 8);
         }
@@ -702,7 +701,7 @@ public final class ArchivePages {
                 initUpload();
                 setRightLabel("上传");
             }
-            TextView sub = Ui.text(Data.CERTS.isEmpty() ? "还没有证件" : "共 " + docGroupSub(Data.CERTS, ""), Ui.FS_META, Ui.TEXT_MUTED, false);
+            TextView sub = Ui.text(Data.CERTS.isEmpty() ? "" : "共 " + docGroupSub(Data.CERTS, ""), Ui.FS_META, Ui.TEXT_MUTED, false);
             if (multi) {
                 sub.setVisibility(View.GONE);
             }
@@ -733,6 +732,7 @@ public final class ArchivePages {
             LinearLayout wrap = Ui.col();
             if (Data.CERTS.isEmpty()) {
                 wrap.addView(Ui.empty("shield", "还没有证件", "点右上角「上传」添加证件图片或 PDF", null, null));
+            // 空态不放动作按钮：上传入口在页头，避免出现点了没反应的死按钮
                 return wrap;
             }
             for (int i = 0; i < Data.CERTS.size(); i += 2) {
@@ -740,6 +740,16 @@ public final class ArchivePages {
                 LinearLayout c1 = certCard(a);
                 LinearLayout c2 = i + 1 < Data.CERTS.size() ? certCard(Data.CERTS.get(i + 1)) : null;
                 LinearLayout pair = Ui.pair(c1, c2);
+                // 同行两 tile 强制等高（内容不同会差 3dp 左右，观感不齐）
+                int tileH = Ui.dp(132);
+                LinearLayout.LayoutParams p1 = (LinearLayout.LayoutParams) c1.getLayoutParams();
+                p1.height = tileH;
+                c1.setLayoutParams(p1);
+                if (c2 != null) {
+                    LinearLayout.LayoutParams p2lp = (LinearLayout.LayoutParams) c2.getLayoutParams();
+                    p2lp.height = tileH;
+                    c2.setLayoutParams(p2lp);
+                }
                 if (i > 0) {
                     pair.setPadding(0, Ui.dp(12), 0, 0);
                 }
@@ -763,10 +773,10 @@ public final class ArchivePages {
             }
             c.addView(top);
             TextView t = Ui.text(d.name, Ui.FS_BODY, Ui.TEXT, true);
-            t.setSingleLine(true);
+            t.setMaxLines(2);
             t.setEllipsize(TextUtils.TruncateAt.END);
             t.setPadding(0, Ui.dp(8), 0, 0);
-            c.addView(t);
+            c.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(44)));
             TextView s = Ui.text(d.hasFile() ? Data.sizeText(d.size) + " · " + d.date : d.note, Ui.FS_META, Ui.TEXT_MUTED, false);
             s.setPadding(0, Ui.dp(4), 0, 0);
             c.addView(s);
@@ -940,7 +950,7 @@ public final class ArchivePages {
             add(preview, 4);
 
             add(Ui.section("档案信息", null), 8);
-            LinearLayout info = Ui.card();
+            LinearLayout info = Ui.col();  // 方向 B：档案信息去卡
             info.addView(Ui.kvRow("文件名称", doc.name));
             info.addView(Ui.divider());
             info.addView(Ui.kvRow("文件大小", Data.sizeText(doc.size)));

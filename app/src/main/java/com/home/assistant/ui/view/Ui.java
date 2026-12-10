@@ -377,9 +377,11 @@ public final class Ui {
         e.setFocusableInTouchMode(true);
         e.setContentDescription(label);
         c.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)));
-        View line = new View(ctx);
+        final View line = new View(ctx);
         line.setBackgroundColor(LINE);
         c.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.8f))));
+        // 聚焦时底线变 ACCENT_TEXT（方向 B 输入框口径）
+        e.setOnFocusChangeListener((v, has) -> line.setBackgroundColor(has ? ACCENT_TEXT : LINE));
         return c;
     }
 
