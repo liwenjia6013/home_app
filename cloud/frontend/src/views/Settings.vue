@@ -12,7 +12,7 @@
       <h2 style="font-size:15px; margin-bottom:14px">同步类别</h2>
       <p class="muted" style="margin-bottom:10px">云端记录的同步范围建议；App 端实际以各设备「同步设置」勾选为准。</p>
       <label v-for="c in syncCats" :key="c" class="form-row" style="display:flex; align-items:center; gap:8px">
-        <input type="checkbox" :value="c" v-model="syncSelected" /> {{ c }}
+        <input type="checkbox" :value="c" v-model="syncSelected" /> {{ categoryLabel(c) }}
       </label>
       <button class="btn" @click="saveSync">保存同步类别</button>
     </div>
@@ -31,6 +31,7 @@
 <script setup>
 import { onMounted, ref } from 'vue'
 import { api } from '../api'
+import { categoryLabel } from '../categories'
 
 const meName = ref('')
 const oldPwd = ref('')
@@ -38,7 +39,7 @@ const newPwd = ref('')
 const error = ref('')
 const okMsg = ref('')
 
-const syncCats = ['members', 'notes', 'bills', 'reminders', 'contracts', 'certs', 'welfare_cards', 'property', 'me', 'settings']
+const syncCats = ['members', 'notes', 'bills', 'reminders', 'contracts', 'certs', 'welfare_cards', 'property']
 const syncSelected = ref([])
 
 onMounted(async () => {

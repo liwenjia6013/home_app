@@ -21,8 +21,9 @@ public final class SyncEngine {
     /** 同步类别键（与云端 catalog.py CATEGORIES key 一致；settings 只同步 upcomingMode）。 */
     public static final String[] CATEGORIES = {
             "members", "notes", "bills", "reminders", "contracts", "certs", "welfare_cards",
-            "property", "me", "settings"
+            "property"
     };
+    // 昵称（me.name）与本机设置（settings，含 upcomingMode）都不同步：本机偏好不该被另一台设备/云端覆盖。
 
     private SyncEngine() {
     }
@@ -178,22 +179,6 @@ public final class SyncEngine {
             case "property":
                 if (Data.PROPERTY.updatedAtMs > cursor) {
                     upsert.put(SyncMapping.propertyToJson());
-                }
-                break;
-            case "me":
-                if (Data.ME.updatedAtMs > cursor) {
-                    upsert.put(SyncMapping.meToJson());
-                }
-                break;
-            case "settings":
-                if (Data.num("upcomingMode", 0) != 0 || Data.SETTINGS.has("upcomingMode")) {
-                    // settings 只同步 upcomingMode（值 + 它的 ts 键）
-                    long ts = Data.SETTINGS.optLong("__updatedAtMs__upcomingMode", Data.ME.updatedAtMs);
-                    JSONObject s = new JSONObject().put("upcomingMode", new JSONObject()
-                            .put("value", Data.num("upcomingMode", 0)).put("updatedAt", ts));
-                    if (ts > cursor) {
-                        upsert.put(s);
-                    }
                 }
                 break;
             default:
@@ -441,27 +426,6 @@ public final class SyncEngine {
                     Data.PROPERTY.updatedAtMs = remoteAt;
                 }
                 break;
-            case "me":
-                if (remoteAt >= Data.ME.updatedAtMs) {
-                    Data.ME.name = rec.optString("name", "我");
-                    Data.ME.updatedAtMs = remoteAt;
-                }
-                break;
-            case "settings": {
-                JSONObject upc = rec.optJSONObject("upcomingMode");
-                if (upc != null) {
-                    long ts = upc.optLong("updatedAt", 0);
-                    long localTs = Data.SETTINGS.optLong("__updatedAtMs__upcomingMode", 0);
-                    if (ts >= localTs) {
-                        try {
-                            Data.SETTINGS.put("upcomingMode", upc.optInt("value", 0));
-                            Data.SETTINGS.put("__updatedAtMs__upcomingMode", ts);
-                        } catch (Exception ignore) {
-                        }
-                    }
-                }
-                break;
-            }
             default:
                 break;
         }

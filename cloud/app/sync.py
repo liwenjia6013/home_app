@@ -1,7 +1,6 @@
 """同步端点（§3.3 / §4）：push / pull / status。
 
 冲突规则：按 updated_at 新覆盖旧；相等时云端优先（已定稿）。
-settings 白名单：仅 upcomingMode（§2.4）。
 """
 from datetime import datetime, timezone
 
@@ -15,8 +14,8 @@ from .deps import get_current_user
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 
-# 同步类别：7 类通用 + 3 个单对象/键值类别（updates 不同步）
-SYNC_SETTING_KEYS = {"upcomingMode"}  # settings 同步白名单
+# 同步类别：7 类通用 + 1 个单对象（property）；
+# updates、me（昵称）、settings（设置）不参与同步，App 推送它们会被安全忽略（返回空结果）
 
 
 def now_ms() -> int:
@@ -107,36 +106,6 @@ def push(body: dict, db: Session = Depends(get_db), user=Depends(get_current_use
                 p.updated_at = in_at or now_ms()
                 cat_result["upsert"].append({"status": "accepted"})
 
-        elif cat == "me":
-            for rec in upserts:
-                m = db.query(models.Me).first()
-                if m is None:
-                    m = models.Me()
-                    db.add(m)
-                in_at = rec.get("updatedAt") or rec.get("updated_at") or 0
-                if (m.updated_at or 0) >= in_at:  # 新建对象 default 未 flush 为 None，用 or 0 兜底
-                    cat_result["upsert"].append({"status": "conflict", "data": {"name": m.name, "updatedAt": m.updated_at}})
-                    continue
-                if "name" in rec:
-                    m.name = rec["name"] or "我"
-                m.updated_at = in_at or now_ms()
-                cat_result["upsert"].append({"status": "accepted"})
-
-        elif cat == "settings":
-            for rec in upserts:
-                for k, v in rec.items():
-                    if k in SYNC_SETTING_KEYS:
-                        r = db.query(models.Setting).filter(models.Setting.key == k).first()
-                        in_at = v.get("updatedAt", 0) if isinstance(v, dict) else 0
-                        val = v.get("value") if isinstance(v, dict) else v
-                        if r is None:
-                            r = models.Setting(key=k, value=val, updated_at=in_at or now_ms())
-                            db.add(r)
-                        elif r.updated_at < in_at:
-                            r.value = val
-                            r.updated_at = in_at or now_ms()
-                cat_result["upsert"].append({"status": "accepted"})
-
         result["categories"][cat] = cat_result
     db.commit()
     return {"code": 0, "data": result}
@@ -172,19 +141,6 @@ def pull(body: dict, db: Session = Depends(get_db), user=Depends(get_current_use
                                             | {"updatedAt": p.updated_at})
                 cat_result["cursor"] = p.updated_at
 
-        elif cat == "me":
-            m = db.query(models.Me).first()
-            if m is not None and m.updated_at > since:
-                cat_result["upsert"].append({"name": m.name, "updatedAt": m.updated_at})
-                cat_result["cursor"] = m.updated_at
-
-        elif cat == "settings":
-            for k in SYNC_SETTING_KEYS:
-                r = db.query(models.Setting).filter(models.Setting.key == k).first()
-                if r is not None and r.updated_at > since:
-                    cat_result["upsert"].append({k: {"value": r.value, "updatedAt": r.updated_at}})
-                    cat_result["cursor"] = max(cat_result["cursor"], r.updated_at)
-
         result["categories"][cat] = cat_result
     return {"code": 0, "data": result}
 
@@ -198,8 +154,4 @@ def status(db: Session = Depends(get_db), user=Depends(get_current_user)):
         out[key] = row.updated_at if row else 0
     p = db.query(models.Property).first()
     out["property"] = p.updated_at if p else 0
-    m = db.query(models.Me).first()
-    out["me"] = m.updated_at if m else 0
-    s = db.query(models.Setting).order_by(models.Setting.updated_at.desc()).first()
-    out["settings"] = s.updated_at if s else 0
     return {"code": 0, "data": out}

@@ -10,7 +10,7 @@
         <thead><tr><th>类别</th><th>条数</th><th>最近更新</th></tr></thead>
         <tbody>
           <tr v-for="c in listCats" :key="c.key">
-            <td>{{ c.key }}</td>
+            <td>{{ categoryLabel(c.key) }}</td>
             <td>{{ counts[c.key] ?? '—' }}</td>
             <td>{{ fmt(status[c.key]) }}</td>
           </tr>
@@ -23,6 +23,7 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { api } from '../api'
+import { categoryLabel } from '../categories'
 
 const listCats = [
   { key: 'members' }, { key: 'notes' }, { key: 'bills' }, { key: 'reminders' },

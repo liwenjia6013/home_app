@@ -154,16 +154,6 @@ public final class SyncMapping {
         return o;
     }
 
-    public static JSONObject meToJson() {
-        JSONObject o = new JSONObject();
-        try {
-            o.put("name", Data.ME.name == null ? "我" : Data.ME.name);
-            o.put("updatedAt", Data.ME.updatedAtMs);
-        } catch (Exception ignore) {
-        }
-        return o;
-    }
-
     /* ---------------- pull 反序列化 ---------------- */
 
     public static Data.Member jsonToMember(JSONObject o) {

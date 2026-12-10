@@ -34,8 +34,6 @@ public final class SyncPages {
             {"certs", "证件"},
             {"welfare_cards", "福利卡"},
             {"property", "房产"},
-            {"me", "昵称"},
-            {"settings", "设置"},
     };
 
     public static class SyncSettings extends Page {

@@ -80,17 +80,28 @@ def test_delete_tombstone_sync(client, headers):
     assert cat["upsert"] == []
 
 
-def test_settings_whitelist_only_upcoming(client, headers):
+def test_settings_not_synced(client, headers):
+    """设置 settings 不参与同步：push/pull 安全忽略，但 Web 端 settings 读写仍可用。"""
     t = _now()
-    # push settings：upcomingMode 应被接受，非白名单键忽略
-    client.post("/api/v1/sync/push", headers=headers, json={"categories": {
-        "settings": {"upsert": [{"upcomingMode": {"value": 1, "updatedAt": t},
-                                  "avatar": {"value": "avatar.jpg", "updatedAt": t}}]}}})
+    # Web 端写 setting
+    client.put("/api/v1/settings", headers=headers, json={"upcomingMode": 1})
+
+    # push settings（旧 App 行为）：不 500，且不改变 settings
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "settings": {"upsert": [{"upcomingMode": {"value": 0, "updatedAt": t}}]}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["categories"]["settings"]["upsert"] == []  # 不再处理 settings
+    r = client.get("/api/v1/settings", headers=headers)
+    assert r.json()["data"]["upcomingMode"] == 1  # 未被同步覆盖
+
+    # pull settings：返回空
     r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"settings": {"since": 0}}})
-    ups = r.json()["data"]["categories"]["settings"]["upsert"]
-    # 只有 upcomingMode 被同步
-    keys = [list(u.keys())[0] for u in ups]
-    assert keys == ["upcomingMode"]
+    assert r.status_code == 200
+    assert r.json()["data"]["categories"]["settings"]["upsert"] == []
+
+    # status 不含 settings
+    r = client.get("/api/v1/sync/status", headers=headers)
+    assert "settings" not in r.json()["data"]
 
 
 def test_pull_returns_cloud_id_for_reminder(client, headers):
@@ -148,10 +159,9 @@ def test_notes_sync_identity_by_uid(client, headers):
     assert rows[0]["cloudId"] == cloud_id
 
 
-def test_empty_db_first_push_property_me(client, headers):
-    """空库首次 push property/me 不应 500（updated_at default 未 flush 为 None），应 accepted 并落库。"""
+def test_empty_db_first_push_property(client, headers):
+    """空库首次 push property 不应 500（updated_at default 未 flush 为 None），应 accepted 并落库。"""
     t = _now()
-    # property 首推
     r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
         "property": {"upsert": [{"name": "阳光小区", "area": "120", "updatedAt": t}]}}})
     assert r.status_code == 200, r.text
@@ -159,10 +169,26 @@ def test_empty_db_first_push_property_me(client, headers):
     r = client.get("/api/v1/property", headers=headers)
     assert r.json()["data"]["name"] == "阳光小区"
 
-    # me 首推
+
+def test_me_not_synced(client, headers):
+    """昵称 me 不参与同步：push/pull 安全忽略，但 Web 端 me 读写仍可用。"""
+    t = _now()
+    # Web 端设昵称（me 表有数据）
+    client.put("/api/v1/me", headers=headers, json={"name": "本机昵称"})
+
+    # 旧 App push me：不 500，且不改变 me 数据
     r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
-        "me": {"upsert": [{"name": "老王", "updatedAt": t}]}}})
+        "me": {"upsert": [{"name": "云端不该写入的昵称", "updatedAt": t}]}}})
     assert r.status_code == 200, r.text
-    assert r.json()["data"]["categories"]["me"]["upsert"][0]["status"] == "accepted"
+    assert r.json()["data"]["categories"]["me"]["upsert"] == []  # 不再处理 me
     r = client.get("/api/v1/me", headers=headers)
-    assert r.json()["data"]["name"] == "老王"
+    assert r.json()["data"]["name"] == "本机昵称"  # 未被同步覆盖
+
+    # pull me：返回空 upsert
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"me": {"since": 0}}})
+    assert r.status_code == 200
+    assert r.json()["data"]["categories"]["me"]["upsert"] == []
+
+    # status 不含 me 游标
+    r = client.get("/api/v1/sync/status", headers=headers)
+    assert "me" not in r.json()["data"]
