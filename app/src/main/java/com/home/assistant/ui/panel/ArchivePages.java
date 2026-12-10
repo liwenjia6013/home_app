@@ -489,7 +489,7 @@ public final class ArchivePages {
             add(selBar, 0);
             renderSelBar();
 
-            LinearLayout group = Ui.card();
+            LinearLayout group = Ui.col();  // 方向 B：去卡，整行 + 分割线
             scroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
                 if (openRow != null && openRow.isOpen()) {
                     openRow.close();
@@ -500,7 +500,7 @@ public final class ArchivePages {
                 final Data.Doc d = Data.CONTRACTS.get(i);
                 LinearLayout row = docRow(d, multi && sel.contains(d));
                 if (multi) {
-                    Ui.tap(row, v -> toggleSel(d));
+                    Ui.tapRow(row, v -> toggleSel(d));
                     row.setOnLongClickListener(v -> {
                         toggleSel(d);
                         return true;
@@ -533,7 +533,8 @@ public final class ArchivePages {
                 }
             }
             if (Data.CONTRACTS.isEmpty()) {
-                group.addView(Ui.text("还没有合同，点右上角上传", 12f, Ui.INK3, false));
+                group.addView(Ui.empty("file", "还没有合同", "点右上角「上传」添加合同文件",
+                        "上传合同", v -> { }));
             }
             add(group, 8);
         }
@@ -551,19 +552,20 @@ public final class ArchivePages {
         }
 
         private LinearLayout docRow(final Data.Doc d, boolean selected) {
+            // 方向 B：去卡整行、固定高 72；选中态用浅暖底
             LinearLayout row = Ui.row();
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(Ui.dp(62));
-            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            // 非选中态给不透明白底（同卡片色+圆角），盖住 SwipeRow 的红底，未滑动时不透出
-            row.setBackground(Ui.bg(selected ? Ui.TINT_WARM : Ui.CARD, 16));
-            row.addView(thumbTile(act, d, 40, 8));
+            row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(Ui.ROW_H)));
+            if (selected) {
+                row.setBackgroundColor(Ui.TINT_WARM);
+            }
+            row.addView(thumbTile(act, d, 48, 10));
             LinearLayout col = Ui.col();
-            TextView nm = Ui.text(d.name, 13.5f, Ui.INK, true);
+            TextView nm = Ui.text(d.name, Ui.FS_ROW, Ui.TEXT, true);
             nm.setSingleLine(true);
             nm.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(nm);
-            TextView meta = Ui.text(d.note, 10.5f, Ui.INK3, false);
+            String metaText = d.hasFile() ? Data.sizeText(d.size) + " · " + d.date : d.note;
+            TextView meta = Ui.text(metaText, Ui.FS_META, Ui.TEXT_MUTED, false);
             meta.setPadding(0, Ui.dp(4), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -572,8 +574,8 @@ public final class ArchivePages {
             if (multi) {
                 row.addView(check(d));
             } else {
-                row.addView(Ui.icon("chev", 14, Ui.INK3));
-                Ui.tap(row, v -> {
+                row.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
+                Ui.tapRow(row, v -> {
                     if (openRow != null && openRow.isOpen()) {
                         openRow.close();
                         openRow = null;
@@ -700,7 +702,7 @@ public final class ArchivePages {
                 initUpload();
                 setRightLabel("上传");
             }
-            TextView sub = Ui.text(Data.CERTS.isEmpty() ? "还没有证件" : "共 " + docGroupSub(Data.CERTS, ""), 11f, Ui.INK3, false);
+            TextView sub = Ui.text(Data.CERTS.isEmpty() ? "还没有证件" : "共 " + docGroupSub(Data.CERTS, ""), Ui.FS_META, Ui.TEXT_MUTED, false);
             if (multi) {
                 sub.setVisibility(View.GONE);
             }
@@ -710,7 +712,7 @@ public final class ArchivePages {
             add(selBar, 0);
             renderSelBar();
 
-            LinearLayout group = Ui.card();
+            LinearLayout group = Ui.col();  // 方向 B：证件宫格去卡（不再白卡套白卡）
             group.addView(certGrid());
             add(group, 8);
         }
@@ -730,7 +732,7 @@ public final class ArchivePages {
         private LinearLayout certGrid() {
             LinearLayout wrap = Ui.col();
             if (Data.CERTS.isEmpty()) {
-                wrap.addView(Ui.text("还没有证件，点右上角上传", 12f, Ui.INK3, false));
+                wrap.addView(Ui.empty("shield", "还没有证件", "点右上角「上传」添加证件图片或 PDF", null, null));
                 return wrap;
             }
             for (int i = 0; i < Data.CERTS.size(); i += 2) {
@@ -748,9 +750,11 @@ public final class ArchivePages {
 
         private LinearLayout certCard(final Data.Doc d) {
             // 按 C 屏定高：缩略图 x16 y16、名称 y72、大小 y94、下距约 8 → 卡片 116
-            LinearLayout c = Ui.card(multi && sel.contains(d) ? Ui.TINT_WARM : Ui.CARD, 16, 0);
-            c.setPadding(Ui.dp(16), Ui.dp(16), Ui.dp(16), Ui.dp(8));
-            c.setMinimumHeight(Ui.dp(116));
+            // 方向 B：外层卡去掉（不再白卡套白卡）；tile 保留白面（缩略图需要底色）
+            LinearLayout c = Ui.col();
+            c.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(10));
+            c.setBackground(Ui.bg(multi && sel.contains(d) ? Ui.TINT_WARM : Ui.SURFACE, 12));
+            c.setMinimumHeight(Ui.dp(104));  // 宫格单元定高，两列对齐（pair 传 WRAP_CONTENT，靠 minHeight）
             FrameLayout top = new FrameLayout(Ui.ctx());
             top.addView(thumbTile(act, d, 48, 10));
             if (multi) {
@@ -758,12 +762,12 @@ public final class ArchivePages {
                 top.addView(check(d), clp);
             }
             c.addView(top);
-            TextView t = Ui.text(d.name, 13f, Ui.INK, true);
+            TextView t = Ui.text(d.name, Ui.FS_BODY, Ui.TEXT, true);
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
             t.setPadding(0, Ui.dp(8), 0, 0);
             c.addView(t);
-            TextView s = Ui.text(d.hasFile() ? Data.sizeText(d.size) + " · " + d.date : d.note, 10.5f, Ui.INK3, false);
+            TextView s = Ui.text(d.hasFile() ? Data.sizeText(d.size) + " · " + d.date : d.note, Ui.FS_META, Ui.TEXT_MUTED, false);
             s.setPadding(0, Ui.dp(4), 0, 0);
             c.addView(s);
             if (multi) {

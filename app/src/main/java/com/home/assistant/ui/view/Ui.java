@@ -359,6 +359,30 @@ public final class Ui {
         return r;
     }
 
+    /** 方向 B 下划线字段：标签 11 TEXT_MUTED 在上、值 15 TEXT 在下，底边 1px LINE。 */
+    public static LinearLayout field(String label, String value, String hint, EditText out) {
+        LinearLayout c = col();
+        c.setPadding(0, dp(10), 0, 0);
+        c.addView(text(label, FS_META, TEXT_MUTED, false));
+        EditText e = out;
+        e.setText(value == null ? "" : value);
+        e.setHint(hint == null ? "" : hint);
+        e.setHintTextColor(TEXT_MUTED);
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, FS_ROW);
+        e.setTextColor(TEXT);
+        e.setBackground(null);
+        e.setPadding(0, dp(6), 0, dp(8));
+        e.setInputType(InputType.TYPE_CLASS_TEXT);
+        e.setSingleLine(true);
+        e.setFocusableInTouchMode(true);
+        e.setContentDescription(label);
+        c.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(30)));
+        View line = new View(ctx);
+        line.setBackgroundColor(LINE);
+        c.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.8f))));
+        return c;
+    }
+
     public static LinearLayout fieldRow(String labelText, String value, String hint, EditText out) {
         LinearLayout r = row();
         r.setPadding(0, dp(2), 0, dp(2));
