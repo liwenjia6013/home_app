@@ -698,8 +698,10 @@ public final class ReminderPages {
         private LinearLayout customBox;
         private LinearLayout titleBlock;
         private TextView errorText;
-        private Segment segment;
-        private Segment aheadSegment;
+        private int repeatIdx = 0;
+        private LinearLayout repeatTabs;
+        private int aheadSel = 0;
+        private LinearLayout aheadTabs;
         private EditText repeatNInput;
         private Segment unitSegment;
         private LinearLayout customRow;
@@ -735,12 +737,12 @@ public final class ReminderPages {
             }
 
             // 卡片 1：提醒事项 + 备注（提醒事项字段块整体描红是 D 屏错误态）
-            LinearLayout card = Ui.cardTight(Ui.CARD_EDIT);
+            LinearLayout card = Ui.col();  // 方向 B：表单去卡
             titleBlock = Ui.col();
-            titleBlock.addView(Ui.text("提醒事项", 10.5f, Ui.INK3, false));
+            titleBlock.addView(Ui.text("提醒事项", Ui.FS_META, Ui.TEXT_MUTED, false));
             titleInput = inputField(editing == null ? "" : plainTitle(editing.title));
             titleInput.setHint("例如：续宽带年费");
-            titleInput.setHintTextColor(Ui.INK3);
+            titleInput.setHintTextColor(Ui.TEXT_MUTED);
             titleBlock.addView(titleInput);
             card.addView(titleBlock);
             errorText = Ui.text("提醒事项不能为空", 11f, Ui.DANGER, false);
@@ -748,14 +750,14 @@ public final class ReminderPages {
             errorText.setVisibility(View.GONE);
             card.addView(errorText);
             card.addView(Ui.divider());
-            TextView noteLabel = Ui.text("备注", 10.5f, Ui.INK3, false);
+            TextView noteLabel = Ui.text("备注", Ui.FS_META, Ui.TEXT_MUTED, false);
             noteLabel.setPadding(0, Ui.dp(10), 0, 0);
             card.addView(noteLabel);
             noteInput = new EditText(Ui.ctx());
             noteInput.setHint("宽带账号、客服电话这类要一起想起来的信息");
-            noteInput.setHintTextColor(Ui.INK3);
-            noteInput.setTextColor(Ui.INK);
-            noteInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            noteInput.setHintTextColor(Ui.TEXT_MUTED);
+            noteInput.setTextColor(Ui.TEXT);
+            noteInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, Ui.FS_BODY);
             noteInput.setBackground(null);
             noteInput.setLineSpacing(Ui.dp(5), 1f);
             noteInput.setPadding(0, Ui.dp(8), 0, Ui.dp(6));
@@ -768,13 +770,12 @@ public final class ReminderPages {
             add(card, 4);
 
             // 卡片 2：日期 + 时间
-            LinearLayout time = Ui.cardTight(Ui.CARD_EDIT);
-            LinearLayout timeRow = Ui.row();
-            timeRow.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
-            timeRow.addView(Ui.text("日期", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
-            dateLabel = Ui.text(year + "年" + month + "月" + day + "日", 13.5f, Ui.INK, true);
+            LinearLayout time = Ui.col();  // 方向 B：去卡
+            LinearLayout timeRow = Ui.rowBoxOne();
+            timeRow.addView(Ui.text("日期", Ui.FS_ROW, Ui.TEXT, false), Ui.weight(0, 1f));
+            dateLabel = Ui.text(year + "年" + month + "月" + day + "日", Ui.FS_BODY, Ui.TEXT_2, false);
             timeRow.addView(dateLabel);
-            timeRow.addView(Ui.icon("chev", 14, Ui.INK3));
+            timeRow.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
             Ui.tap(timeRow, v -> {
                 new DatePickerDialog(act, (picker, y, m, d) -> {
                     year = y;
@@ -785,13 +786,12 @@ public final class ReminderPages {
             });
             time.addView(timeRow);
             time.addView(Ui.divider());
-            LinearLayout clockRow = Ui.row();
-            clockRow.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
-            clockRow.addView(Ui.text("时间", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
-            clockLabel = Ui.text(two(hour) + ":" + two(minute), 13.5f, Ui.INK, true);
+            LinearLayout clockRow = Ui.rowBoxOne();  // 方向 B：与日期行一致 64 真行
+            clockRow.addView(Ui.text("时间", Ui.FS_ROW, Ui.TEXT, false), Ui.weight(0, 1f));
+            clockLabel = Ui.text(two(hour) + ":" + two(minute), Ui.FS_BODY, Ui.TEXT_2, false);
             clockRow.addView(clockLabel);
-            clockRow.addView(Ui.icon("chev", 14, Ui.INK3));
-            Ui.tap(clockRow, v -> {
+            clockRow.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
+            Ui.tapRow(clockRow, v -> {
                 new TimePickerDialog(act, (picker, h, m) -> {
                     hour = h;
                     minute = m;
@@ -802,38 +802,28 @@ public final class ReminderPages {
             add(time, Ui.GAP_EDIT);
 
             // 卡片 3：重复规则（4 段：不重复 / 每天 / 每周 / 自定义；自定义展开「每 N 天/周/月/年」）
-            LinearLayout repeat = Ui.cardTight(Ui.CARD_EDIT);
-            repeat.addView(Ui.text("重复规则", 10.5f, Ui.INK3, false));
-            segment = new Segment(Ui.ctx(), new String[]{"不重复", "每天", "每周", "自定义"},
-                    editing == null ? 0 : editing.repeatIndex);
-            LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            segLp.topMargin = Ui.dp(10);
-            repeat.addView(segment, segLp);
+            add(Ui.section("重复规则", null), 0);
+            repeatIdx = editing == null ? 0 : editing.repeatIndex;
+            repeatTabs = Ui.col();
+            renderRepeatTabs();
+            add(repeatTabs, 0);
             customBox = Ui.col();
-            repeat.addView(customBox);
-            add(repeat, Ui.GAP_EDIT);
-            segment.onSelect(index -> renderCustom(index == 3));
-            renderCustom(segment.selected() == 3);
+            add(customBox, 0);
+            renderCustom(repeatIdx == 3);
 
             // 卡片 4：提前提醒（4 段：不提前 / 提前 1 天 / 提前 3 天 / 提前 7 天）
-            LinearLayout ahead = Ui.cardTight(Ui.CARD_EDIT);
-            ahead.addView(Ui.text("提前提醒", 10.5f, Ui.INK3, false));
+            add(Ui.section("提前提醒", null), 0);
             int aheadIdx = editing == null ? -1 : editing.aheadIdx;
-            aheadSegment = new Segment(Ui.ctx(), Data.AHEAD_LABELS, Data.aheadIndex(aheadIdx));
-            LinearLayout.LayoutParams aheadLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            aheadLp.topMargin = Ui.dp(10);
-            ahead.addView(aheadSegment, aheadLp);
-            TextView aheadHint = Ui.text("「不提前」＝当天到点提醒", 10.5f, Ui.INK3, false);
+            aheadSel = Data.aheadIndex(aheadIdx);
+            aheadTabs = Ui.col();
+            renderAheadTabs();
+            add(aheadTabs, 0);
+            TextView aheadHint = Ui.text("「不提前」＝当天到点提醒", Ui.FS_META, Ui.TEXT_MUTED, false);
             aheadHint.setPadding(0, Ui.dp(6), 0, 0);
-            ahead.addView(aheadHint);
-            add(ahead, Ui.GAP_EDIT);
+            add(aheadHint, 0);
 
             if (editing != null) {
-                TextView del = Ui.ghost("删除这条提醒");
-                del.setTextColor(Ui.DANGER);
-                del.setGravity(Gravity.CENTER);
+                TextView del = Ui.actionText("删除这条提醒", true);  // 方向 B：文字动作，危险色
                 Ui.tap(del, v -> {
                     Overlay.confirm(act, "删除「" + plainTitle(editing.title) + "」？", "删掉后不会再提醒。", "删除", true, () -> {
                         Data.REMINDERS.remove(editing);
@@ -907,6 +897,23 @@ public final class ReminderPages {
             e.setPadding(0, Ui.dp(8), 0, Ui.dp(6));
             e.setSingleLine(true);
             return e;
+        }
+
+        private void renderRepeatTabs() {
+            repeatTabs.removeAllViews();
+            repeatTabs.addView(Ui.textTabs(new String[]{"不重复", "每天", "每周", "自定义"}, repeatIdx, index -> {
+                repeatIdx = index;
+                renderRepeatTabs();
+                renderCustom(index == 3);
+            }));
+        }
+
+        private void renderAheadTabs() {
+            aheadTabs.removeAllViews();
+            aheadTabs.addView(Ui.textTabs(Data.AHEAD_LABELS, aheadSel, index -> {
+                aheadSel = index;
+                renderAheadTabs();
+            }));
         }
 
         private void renderCustom(boolean show) {
@@ -1019,7 +1026,7 @@ public final class ReminderPages {
                 return;
             }
             clearTitleError();
-            int repeatIndex = segment.selected();
+            int repeatIndex = repeatIdx;
             int repeatN = 1;
             int repeatUnit = Data.UNIT_YEAR;
             if (repeatIndex == Data.REPEAT_CUSTOM) {
@@ -1037,7 +1044,7 @@ public final class ReminderPages {
                 repeatN = n;
                 repeatUnit = unitSegment == null ? Data.UNIT_YEAR : unitSegment.selected();
             }
-            int aheadIdx = aheadSegment == null ? -1 : Data.AHEAD_DAYS[aheadSegment.selected()];
+            int aheadIdx = aheadSel < 0 || aheadSel >= Data.AHEAD_DAYS.length ? -1 : Data.AHEAD_DAYS[aheadSel];
             String when = when(year, month, day, hour, minute);
             String date = year + "年" + month + "月" + day + "日";
             String clock = two(hour) + ":" + two(minute);

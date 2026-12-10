@@ -498,8 +498,8 @@ public final class NotePages {
             renderAttSelBar();
 
             if (!note.attachments.isEmpty()) {
-                add(Ui.section("附件 · " + note.attachments.size() + " 份", null), 14);
-                LinearLayout card = Ui.card();
+                add(Ui.section("附件 · " + note.attachments.size() + " 份", null), 0);
+                LinearLayout card = Ui.col();  // 方向 B：附件区去卡
                 for (int i = 0; i < note.attachments.size(); i++) {
                     final Data.Doc d = note.attachments.get(i);
                     if (multiAtt) {
@@ -539,8 +539,8 @@ public final class NotePages {
         private void buildHeaderEdit() {
             TextView edit = Ui.text("编辑", 13f, Ui.BRAND, true);
             edit.setGravity(Gravity.CENTER);
-            edit.setMinWidth(Ui.dp(44));
-            edit.setMinHeight(Ui.dp(32));
+            edit.setMinWidth(Ui.dp(Ui.HIT));   // 方向 B：热区 ≥48（视觉文字尺寸不变）
+            edit.setMinHeight(Ui.dp(Ui.HIT));
             edit.setContentDescription("编辑笔记");
             Ui.tap(edit, v -> {
                 long now = System.currentTimeMillis();
@@ -734,7 +734,7 @@ public final class NotePages {
         }
 
         private View todoBlock(final Data.NoteBlock b) {
-            LinearLayout card = Ui.card(Ui.CARD, 14, 14);
+            LinearLayout card = Ui.col();  // 方向 B：待办去卡（表格/图片保留 surface）
             if (b.items != null) {
                 for (final Data.NoteItem it : b.items) {
                     LinearLayout row = Ui.row();
@@ -840,23 +840,23 @@ public final class NotePages {
         }
 
         private View attachRow(final Data.Doc d, boolean selected) {
-            LinearLayout row = Ui.row();
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            row.setBackground(Ui.bg(selected ? Ui.TINT_WARM : Ui.CARD, 0));  // 不透明白底，盖住 SwipeRow 红底
-            row.addView(Ui.iconTile(FileBox.isImage(d.name) ? "image" : "file", 34, Ui.TINT_SAND, Ui.INK2));
+            // 方向 B：附件行去白底（透页面底），固定 72、整行可点；选中态才铺浅暖底
+            LinearLayout row = Ui.rowBox();
+            if (selected) {
+                row.setBackgroundColor(Ui.TINT_WARM);
+            }
+            row.addView(Ui.iconTile(FileBox.isImage(d.name) ? "image" : "file", 40, Ui.TINT_SAND, Ui.TEXT_2));
             LinearLayout col = Ui.col();
-            TextView nm = Ui.text(d.name, 13f, Ui.INK, true);
+            TextView nm = Ui.text(d.name, Ui.FS_ROW, Ui.TEXT, true);
             nm.setSingleLine(true);
             nm.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(nm);
-            TextView m = Ui.text(Data.sizeText(d.size) + " · " + d.date, 10.5f, Ui.INK3, false);
+            TextView m = Ui.text(Data.sizeText(d.size) + " · " + d.date, Ui.FS_META, Ui.TEXT_MUTED, false);
             m.setPadding(0, Ui.dp(4), 0, 0);
             col.addView(m);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Ui.dp(12);
             row.addView(col, lp);
-            row.addView(Ui.icon("chev", 14, Ui.INK3));
             if (multiAtt) {
                 TextView check = Ui.text(selected ? "✓" : "", 12f, 0xFFFFFFFF, true);
                 check.setGravity(Gravity.CENTER);
@@ -868,8 +868,8 @@ public final class NotePages {
                 check.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
                 row.addView(check);
             } else {
-                row.addView(Ui.icon("chev", 14, Ui.INK3));
-                Ui.tap(row, v -> act.push(new PreviewPage(act, note, d, this::reload)));
+                row.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
+                Ui.tapRow(row, v -> act.push(new PreviewPage(act, note, d, this::reload)));
                 row.setOnLongClickListener(v -> {
                     enterAttMulti(d);
                     return true;
@@ -1155,9 +1155,7 @@ public final class NotePages {
             }
 
             if (editing != null) {
-                TextView del = Ui.ghost("删除这条笔记");
-                del.setTextColor(Ui.DANGER);
-                del.setGravity(Gravity.CENTER);
+                TextView del = Ui.actionText("删除这条笔记", true);  // 方向 B：文字动作，危险色
                 Ui.tap(del, v -> {
                     Overlay.confirm(act, "删除「" + Data.noteTitle(editing) + "」？", "附件会一起删除，删了就找不回来。", "删除", true, () -> {
                         List<Data.Doc> files = Store.noteFiles(editing);
@@ -1244,7 +1242,7 @@ public final class NotePages {
             titleField.setHint("标题（留空自动取第一行）");
             titleField.setHintTextColor(Ui.INK3);
             titleField.setTextColor(Ui.INK);
-            titleField.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f);
+            titleField.setTextSize(TypedValue.COMPLEX_UNIT_SP, Ui.FS_DETAIL_TITLE);
             titleField.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             titleField.setSingleLine(true);
             titleField.setBackground(null);
@@ -1478,7 +1476,7 @@ public final class NotePages {
             e.setHint("记点什么…");
             e.setHintTextColor(Ui.INK3);
             e.setTextColor(Ui.INK);
-            e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+            e.setTextSize(TypedValue.COMPLEX_UNIT_SP, Ui.FS_BODY);
             e.setBackground(null);
             e.setLineSpacing(Ui.dp(7), 1f);
             e.setGravity(Gravity.TOP | Gravity.START);
