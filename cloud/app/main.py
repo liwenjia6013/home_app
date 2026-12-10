@@ -1,0 +1,53 @@
+"""FastAPI 应用入口。"""
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+
+from . import auth, config, crud, files, sync
+from .database import Base, SessionLocal, engine
+from .models import User
+from .security import hash_password
+
+app = FastAPI(title="家庭小管家云端服务", version="1.1")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # 内网自用；生产可收紧
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+def init_db():
+    """建表 + 初始化 admin 账号。"""
+    Base.metadata.create_all(engine)
+    db = SessionLocal()
+    try:
+        existing = db.query(User).filter(User.username == config.ADMIN_USERNAME).first()
+        if existing is None:
+            pwd = config.INITIAL_PASSWORD or "admin123"
+            db.add(User(username=config.ADMIN_USERNAME, password_hash=hash_password(pwd)))
+            db.commit()
+    finally:
+        db.close()
+
+
+init_db()
+
+API_PREFIX = "/api/v1"
+app.include_router(auth.router, prefix=API_PREFIX)
+app.include_router(crud.router, prefix=API_PREFIX)
+app.include_router(sync.router, prefix=API_PREFIX)
+app.include_router(files.router, prefix=API_PREFIX)
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+# 前端静态文件（Vue 构建产物，存在则托管）
+import os
+_dist = os.path.join(os.path.dirname(os.path.dirname(__file__)), "frontend", "dist")
+if os.path.isdir(_dist):
+    app.mount("/", StaticFiles(directory=_dist, html=True), name="frontend")

@@ -1,0 +1,14 @@
+services:
+  home-cloud:
+    build: .
+    image: home-cloud:1.1
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - SECRET_KEY=${SECRET_KEY:-please-change-to-a-long-random-secret}
+      - INITIAL_PASSWORD=${INITIAL_PASSWORD:-}
+      - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
+      - TZ=Asia/Shanghai
+    restart: unless-stopped
