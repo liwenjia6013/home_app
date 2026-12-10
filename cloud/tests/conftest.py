@@ -5,7 +5,7 @@ import tempfile
 # 必须在 import app 之前设置，让 config 指向临时目录
 _tmp = tempfile.mkdtemp(prefix="home_cloud_test_")
 os.environ["HOME_CLOUD_DATA"] = _tmp
-os.environ["SECRET_KEY"] = "test-secret-key"
+os.environ["SECRET_KEY"] = "test-secret-key-32-bytes-long-00000000"
 os.environ["INITIAL_PASSWORD"] = "test123"
 os.environ["ADMIN_USERNAME"] = "admin"
 

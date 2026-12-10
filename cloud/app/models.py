@@ -26,6 +26,7 @@ class TimestampMixin:
     client_id = Column(String, nullable=True, index=True)
     updated_at = Column(Integer, nullable=False, default=now_ms, index=True)
     deleted_at = Column(Integer, nullable=True, index=True)  # 墓碑：非空=已删除
+    seq = Column(Integer, nullable=False, default=0, index=True)  # 服务端单调游标（增量同步用，与客户端时间戳无关）
 
 
 class User(Base):
@@ -133,6 +134,7 @@ class Property(Base):
     layout = Column(String, nullable=True)
     address = Column(String, nullable=True)
     updated_at = Column(Integer, nullable=False, default=now_ms)
+    seq = Column(Integer, nullable=False, default=0, index=True)  # 服务端单调游标
 
 
 class Me(Base):
@@ -170,3 +172,10 @@ class UpdateLog(Base):
     what = Column(String, nullable=True)
     when = Column(String, nullable=True)
     at = Column(Integer, nullable=False, default=now_ms)
+
+
+class SyncSeq(Base):
+    """服务端单调序列：每次写入业务记录时 insert 一行，取其自增 id 作为 seq 游标。"""
+    __tablename__ = "sync_seq"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)

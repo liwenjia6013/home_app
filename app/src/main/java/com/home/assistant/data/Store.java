@@ -35,10 +35,6 @@ public final class Store {
     private static final String BACKUP = "family-backup.zip";
     private static final String BACKUP_TMP = "family-backup.tmp";
     private static final String PREFS = "family_backup";
-    private static final String KEY_CLOUD = "cloud";
-    private static final String KEY_CLOUD_NAME = "cloudName";
-    private static final String KEY_CLOUD_AT = "cloudAt";
-    private static final String KEY_CLOUD_ERR = "cloudErr";
     private static final String KEY_AUTO = "auto";
     private static final String KEY_TS_BACKFILLED = "tsBackfilled";
     private static final long AUTO_GAP = 6L * 3600 * 1000;
@@ -150,12 +146,14 @@ public final class Store {
             tmp.delete();
             return false;
         }
+        // 一次性清理旧「云端备份」SAF 配置（该功能已删除，改由同步承担）
+        prefs(context).edit().remove("cloud").remove("cloudName").remove("cloudAt").remove("cloudErr").apply();
         lastSaved = root.optString("savedAtText");
         lastSavedAtMs = root.optLong("savedAt", System.currentTimeMillis());
         saveError = "";
-        autoBackup(context);
         // 数据变更后立即刷一次桌面小组件（新增/修改/删除提醒、生日立即可见，不必等次日）
         com.home.assistant.widget.ReminderWidgetProvider.broadcastRefresh(context);
+        AutoSync.onDataChanged(context);  // 自动同步：保存后 5s 去抖（开关关/非 Wi-Fi 时内部直接返回）
         return true;
     }
 
@@ -559,7 +557,6 @@ public final class Store {
             boolean recovering = Data.CORRUPT;
             Data.CORRUPT = false;
             // 恢复/导入成功也说明数据链路好了，别让「上次失败」留在状态卡上（与备份成功同口径）
-            prefs(context).edit().putString(KEY_CLOUD_ERR, "").apply();
             // 缓存清理只在成功路径做：保存失败时不该动这里的任何状态（原来是放在 finally，失败也会跑）
             pruneCache(context);
             // 恢复路径（原来是损坏状态）跳过清理：老索引已经读不出来，未被新数据引用的 docs
@@ -676,188 +673,10 @@ public final class Store {
         }
     }
 
-    public static Uri cloudFolder(Context context) {
-        String raw = prefs(context).getString(KEY_CLOUD, null);
-        return raw == null ? null : Uri.parse(raw);
-    }
-
-    public static String cloudName(Context context) {
-        return prefs(context).getString(KEY_CLOUD_NAME, "未设置");
-    }
-
-    public static void setCloudFolder(Context context, Uri tree) {
-        try {
-            context.getContentResolver().takePersistableUriPermission(tree,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-        } catch (Exception e) {
-            Log.w(TAG, "persist cloud folder failed", e);
-        }
-        prefs(context).edit().putString(KEY_CLOUD, tree.toString()).putString(KEY_CLOUD_NAME, cloudLabel(context, tree))
-                .putString(KEY_CLOUD_ERR, "").apply();
-    }
-
-    public static boolean autoOn(Context context) {
-        return prefs(context).getBoolean(KEY_AUTO, false);
-    }
-
-    public static void setAuto(Context context, boolean on) {
-        prefs(context).edit().putBoolean(KEY_AUTO, on).apply();
-        if (on) {
-            autoBackup(context);
-        }
-    }
-
-    public static String lastCloud(Context context) {
-        long at = prefs(context).getLong(KEY_CLOUD_AT, 0);
-        return at == 0 ? "还没备份过" : "上次备份 " + new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(new Date(at));
-    }
-
-    public static String cloudError(Context context) {
-        return prefs(context).getString(KEY_CLOUD_ERR, "");
-    }
-
-    private static void autoBackup(Context context) {
-        if (!autoOn(context) || cloudFolder(context) == null) {
-            return;
-        }
-        long gap = System.currentTimeMillis() - prefs(context).getLong(KEY_CLOUD_AT, 0);
-        if (gap < AUTO_GAP || !BUSY.compareAndSet(false, true)) {
-            return;
-        }
-        final Context app = context.getApplicationContext();
-        AUTO.execute(() -> {
-            try {
-                backupCloud(app);
-            } catch (Exception e) {
-                Log.w(TAG, "auto backup failed", e);
-                prefs(app).edit().putString(KEY_CLOUD_ERR, cloudReason(e)).apply();
-            } finally {
-                BUSY.set(false);
-            }
-        });
-    }
-
+    /** 异常转一句可读文案（导出/导入失败提示用）。 */
     public static String reason(Exception e) {
-        return cloudReason(e);
-    }
-
-    private static String cloudReason(Exception e) {
-        String m = e.getMessage() == null ? "" : e.getMessage();
-        String low = m.toLowerCase(Locale.CHINA);
-        if (low.contains("missing file")) {
-            return "云端备份文件夹被删了，重新选一个位置";
-        }
-        if (low.contains("permission") || low.contains("unable to resolve")) {
-            return "云端目录权限没了，重新选一个位置";
-        }
-        if (low.contains("no space") || low.contains("enospc")) {
-            return "云端空间不足";
-        }
-        return m.isEmpty() ? e.getClass().getSimpleName() : m;
-    }
-
-    public static void backupCloud(Context context) throws Exception {
-        // 手动「立即备份」原来失败只弹 toast、不落状态，状态卡看不到「上次失败」；这里和自动备份对齐
-        try {
-            doBackupCloud(context);
-        } catch (Exception e) {
-            prefs(context).edit().putString(KEY_CLOUD_ERR, cloudReason(e)).apply();
-            throw e;
-        }
-    }
-
-    private static void doBackupCloud(Context context) throws Exception {
-        ContentResolver cr = context.getContentResolver();
-        Uri tree = cloudFolder(context);
-        if (tree == null) {
-            throw new IllegalStateException("还没设置云端备份位置");
-        }
-        File zip = exportZip(context);
-        String rootId = DocumentsContract.getTreeDocumentId(tree);
-        Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, rootId);
-        // 先写临时文件，写成功了再换掉旧备份：任何一步失败都不会动到唯一一份备份
-        Uri temp = DocumentsContract.createDocument(cr, parent, ZIP, BACKUP_TMP);
-        if (temp == null) {
-            throw new IllegalStateException("无法在云端目录新建文件");
-        }
-        boolean oldRemoved = false;
-        try {
-            try (InputStream in = new FileInputStream(zip);
-                 OutputStream out = cr.openOutputStream(temp)) {
-                if (out == null) {
-                    throw new IllegalStateException("无法写入云端目录");
-                }
-                copy(in, out);
-                out.flush();
-            }
-            Uri old = findCloud(context, BACKUP);
-            if (old != null) {
-                DocumentsContract.deleteDocument(cr, old);
-                oldRemoved = true;
-            }
-            if (DocumentsContract.renameDocument(cr, temp, BACKUP) == null) {
-                throw new IllegalStateException("云端备份改名失败，新包留在 " + BACKUP_TMP + "，请重试");
-            }
-        } catch (Exception e) {
-            // 旧备份还在就删掉半成品；旧备份已删则保留临时文件（里面是完整新备份）
-            if (!oldRemoved) {
-                try {
-                    DocumentsContract.deleteDocument(cr, temp);
-                } catch (Exception ignore) {
-                    Log.w(TAG, "drop temp cloud backup failed", ignore);
-                }
-            }
-            throw e;
-        }
-        lastSaved = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(new Date());
-        prefs(context).edit().putLong(KEY_CLOUD_AT, System.currentTimeMillis()).putString(KEY_CLOUD_ERR, "").apply();
-    }
-
-    public static void restoreCloud(Context context) throws Exception {
-        Uri source = findCloud(context, BACKUP);
-        if (source == null) {
-            throw new IllegalStateException("云端还没有备份");
-        }
-        try (InputStream in = context.getContentResolver().openInputStream(source)) {
-            if (in == null) {
-                throw new IllegalStateException("无法读取云端备份");
-            }
-            importZip(context, in, false);
-        }
-    }
-
-    // 在云端目录里按文件名找文档，不新建、不删除
-    private static Uri findCloud(Context context, String name) throws Exception {
-        Uri tree = cloudFolder(context);
-        if (tree == null) {
-            throw new IllegalStateException("还没设置云端备份位置");
-        }
-        String rootId = DocumentsContract.getTreeDocumentId(tree);
-        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId);
-        String[] cols = {DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME};
-        try (Cursor cur = context.getContentResolver().query(children, cols, null, null, null)) {
-            while (cur != null && cur.moveToNext()) {
-                if (name.equals(cur.getString(1))) {
-                    return DocumentsContract.buildDocumentUriUsingTree(tree, cur.getString(0));
-                }
-            }
-        }
-        return null;
-    }
-
-    private static String cloudLabel(Context context, Uri tree) {
-        try {
-            Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
-            try (Cursor cur = context.getContentResolver().query(doc,
-                    new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
-                if (cur != null && cur.moveToFirst()) {
-                    return cur.getString(0);
-                }
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "cloud label failed", e);
-        }
-        return tree.getLastPathSegment() == null ? "已选择文件夹" : tree.getLastPathSegment();
+        String m = e == null ? null : e.getMessage();
+        return m == null || m.isEmpty() ? "未知错误" : m;
     }
 
     private static File doc(Context context) {

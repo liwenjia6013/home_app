@@ -12,6 +12,7 @@ from . import models
 from .catalog import CATEGORIES, apply_fields, serialize
 from .database import get_db
 from .deps import get_current_user
+from .seq import touch_seq
 
 router = APIRouter(tags=["crud"])
 
@@ -46,6 +47,7 @@ def build_crud(spec):
         obj = Model()
         apply_fields(spec, obj, body)
         obj.updated_at = now_ms()
+        touch_seq(db, obj)  # 推进服务端游标
         db.add(obj)
         db.commit()
         db.refresh(obj)
@@ -67,6 +69,7 @@ def build_crud(spec):
         apply_fields(spec, obj, body, keep_client_id=True)
         obj.updated_at = now_ms()
         obj.deleted_at = None
+        touch_seq(db, obj)  # 推进服务端游标
         db.commit()
         db.refresh(obj)
         return {"code": 0, "data": serialize(spec, obj)}
@@ -77,6 +80,7 @@ def build_crud(spec):
             raise HTTPException(status_code=404, detail="记录不存在")
         obj.deleted_at = now_ms()
         obj.updated_at = now_ms()
+        touch_seq(db, obj)  # 推进服务端游标（让对端拉到墓碑）
         db.commit()
         return {"code": 0, "message": "已删除"}
 
@@ -105,12 +109,11 @@ def _property_dict(p: models.Property) -> dict:
 
 @router.get("/property")
 def get_property(db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """只读：无行时返回空对象，不落盘（避免 App 首次推旧房产被判 conflict 死锁）。"""
     p = db.query(models.Property).first()
     if p is None:
-        p = models.Property()
-        db.add(p)
-        db.commit()
-        db.refresh(p)
+        return {"code": 0, "data": {"name": None, "room": None, "area": None,
+                                    "layout": None, "address": None, "updatedAt": 0}}
     return {"code": 0, "data": _property_dict(p)}
 
 
@@ -124,6 +127,7 @@ def put_property(body: dict, db: Session = Depends(get_db), user=Depends(get_cur
         if f in body:
             setattr(p, f, body[f])
     p.updated_at = now_ms()
+    touch_seq(db, p)  # 推进服务端游标
     db.commit()
     db.refresh(p)
     return {"code": 0, "data": _property_dict(p)}

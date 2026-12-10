@@ -192,3 +192,161 @@ def test_me_not_synced(client, headers):
     # status 不含 me 游标
     r = client.get("/api/v1/sync/status", headers=headers)
     assert "me" not in r.json()["data"]
+
+
+def test_cursor_not_missed_by_old_timestamp(client, headers):
+    """P1-2：更旧时间戳的记录不会被游标漏掉（服务端 seq 与客户端时间戳无关）。"""
+    t = _now()
+    t_old = t - 100000
+    # A push 记录（时间戳 t）
+    client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "爸爸", "updatedAt": t, "name": "爸爸"}]}}})
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"members": {"since": 0}}})
+    cursor = r.json()["data"]["categories"]["members"]["cursor"]
+    assert cursor > 0
+    # B push 更旧时间戳的记录
+    client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "妈妈", "updatedAt": t_old, "name": "妈妈"}]}}})
+    # A pull since=cursor：能拉到妈妈的记录
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"members": {"since": cursor}}})
+    names = [u["name"] for u in r.json()["data"]["categories"]["members"]["upsert"]]
+    assert "妈妈" in names
+
+
+def test_cursor_not_frozen_by_future_timestamp(client, headers):
+    """P1-2：未来时间戳被钳制，不会冻结增量同步（用非零 cursor 复验，旧实现必失败）。"""
+    t_future = _now() + 10 ** 12
+    client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "bills": {"upsert": [{"clientId": "水费", "updatedAt": t_future, "name": "水费"}]}}})
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"bills": {"since": 0}}})
+    cursor = r.json()["data"]["categories"]["bills"]["cursor"]
+    assert cursor > 0
+    # 未来时间戳之后，正常时间戳的记录仍能拉到（游标不被冻结）
+    client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "bills": {"upsert": [{"clientId": "电费", "updatedAt": _now(), "name": "电费"}]}}})
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"bills": {"since": cursor}}})
+    names = [u["name"] for u in r.json()["data"]["categories"]["bills"]["upsert"]]
+    assert "电费" in names
+
+
+def test_old_timestamp_cursor_normalized(client, headers):
+    """P1-②：旧 App 游标是毫秒时间戳（~1.7e12），pull since 远大于 seq 应按 0 全量处理。
+
+    用未来时间戳作 since：旧实现（updated_at > since）恒空必红，新实现归一按 0 拉到。
+    """
+    client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "张三", "updatedAt": _now(), "name": "张三"}]}}})
+    r = client.post("/api/v1/sync/pull", headers=headers, json={
+        "categories": {"members": {"since": _now() + 10 ** 12}}})
+    ups = r.json()["data"]["categories"]["members"]["upsert"]
+    assert any(u["name"] == "张三" for u in ups)
+
+
+def test_web_crud_advances_seq(client, headers):
+    """P1-①：Web create/update/delete 都推进 seq（直接查库断言 seq>0 且递增）。"""
+    from app.database import SessionLocal
+    from app import models
+
+    def seq_of(mid):
+        db = SessionLocal()
+        try:
+            row = db.query(models.Member).filter(models.Member.id == mid).first()
+            return row.seq if row else None
+        finally:
+            db.close()
+
+    # Web create
+    r = client.post("/api/v1/members", headers=headers, json={"name": "Web新建", "role": "户主"})
+    assert r.status_code == 200
+    mid = r.json()["data"]["cloudId"]
+    s1 = seq_of(mid)
+    assert s1 and s1 > 0  # create 推进 seq
+
+    # Web update：seq 增加
+    client.put(f"/api/v1/members/{mid}", headers=headers, json={"name": "Web改"})
+    s2 = seq_of(mid)
+    assert s2 > s1
+
+    # Web delete：seq 再增加
+    client.delete(f"/api/v1/members/{mid}", headers=headers)
+    s3 = seq_of(mid)
+    assert s3 > s2
+
+    # pull 能拉到墓碑（seq 推进后 App 可见）
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"members": {"since": 0}}})
+    assert any(d["cloudId"] == mid for d in r.json()["data"]["categories"]["members"]["deleted"])
+
+
+def test_get_property_no_side_effect_then_push(client, headers):
+    """P1-3：GET /property 不落盘；首次 push 旧房产 accepted 而非 conflict 死锁。"""
+    # GET 不落盘（空对象，updatedAt=0）
+    r = client.get("/api/v1/property", headers=headers)
+    assert r.json()["data"]["updatedAt"] == 0
+
+    # 首次 push 旧时间戳房产：应 accepted（不是 conflict）
+    t_old = 1000
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "property": {"upsert": [{"name": "阳光小区", "area": "120", "updatedAt": t_old}]}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["categories"]["property"]["upsert"][0]["status"] == "accepted"
+
+    # 数据落库
+    r = client.get("/api/v1/property", headers=headers)
+    assert r.json()["data"]["name"] == "阳光小区"
+
+
+def test_property_push_missing_updated_at(client, headers):
+    """P1-3：property push 缺 updatedAt 按服务端时刻处理，不 0>=0 conflict。"""
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "property": {"upsert": [{"name": "阳光小区"}]}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["categories"]["property"]["upsert"][0]["status"] == "accepted"
+
+
+def test_put_property_advances_seq(client, headers):
+    """P2-2：Web put_property 推进 seq（直接查库断言 seq>0）。"""
+    from app.database import SessionLocal
+    from app import models
+
+    client.put("/api/v1/property", headers=headers, json={"name": "Web房产"})
+    db = SessionLocal()
+    try:
+        p = db.query(models.Property).first()
+        assert p.seq > 0  # put_property 推进 seq
+    finally:
+        db.close()
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"property": {"since": 0}}})
+    assert r.json()["data"]["categories"]["property"]["cursor"] > 0
+    assert r.json()["data"]["categories"]["property"]["upsert"][0]["name"] == "Web房产"
+
+
+def test_future_updated_at_clamped(client, headers):
+    """P2-②：未来 updated_at 被钳到服务端时刻，落库不是未来值。"""
+    t_future = _now() + 10 ** 12
+    client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "张三", "updatedAt": t_future, "name": "张三"}]}}})
+    r = client.get("/api/v1/members", headers=headers)
+    row = r.json()["data"][0]
+    assert row["updatedAt"] < t_future  # 被钳制，不是未来值
+    assert row["updatedAt"] > 0
+
+
+def test_existing_record_zero_updated_at_not_override(client, headers):
+    """P2-3：已存在记录收到 updatedAt=0 不得当最新覆盖（防 SPOOF）。"""
+    t = _now()
+    client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "张三", "updatedAt": t, "name": "张三", "note": "旧备注"}]}}})
+    # 已存在记录缺时间戳 push：应 conflict，云端 note 不变
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "张三", "updatedAt": 0, "name": "张三", "note": "恶意覆盖"}]}}})
+    assert r.json()["data"]["categories"]["members"]["upsert"][0]["status"] == "conflict"
+    r = client.get("/api/v1/members", headers=headers)
+    assert r.json()["data"][0]["note"] == "旧备注"
+
+
+def test_pull_since_invalid_returns_400(client, headers):
+    """P2-4：pull 的 since 为 null/字符串时返回 400 而非 500。"""
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"members": {"since": None}}})
+    assert r.status_code == 400
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"members": {"since": "abc"}}})
+    assert r.status_code == 400

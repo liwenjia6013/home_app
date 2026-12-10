@@ -116,13 +116,9 @@ public final class SettingPages {
             }
         }
 
-        /** 「数据与备份」副行三态：有备份 / 有位置没备份 / 没位置。 */
+        /** 「数据与备份」副行：改为本机 ZIP 导出/导入口径，不再提云端。 */
         private String dataBackupSub() {
-            String last = Store.lastCloud(act);
-            if (Store.cloudFolder(act) == null) {
-                return "还没备份过 · 点这里设置";
-            }
-            return last.startsWith("上次备份") ? last : "云端位置已设置 · 还没备份";
+            return "导出/导入本机备份 · 换机/清空前用";
         }
 
         /** 同步设置副行：已登录显示账号 + 上次同步，未登录显示引导。 */
@@ -472,11 +468,11 @@ public final class SettingPages {
     }
 
     /**
-     * 数据与备份（原「云端备份」页）：档案页的导出/导入与本机数据状态一并收进来。
-     * 分区：状态卡 → 本机数据 → 导出与导入 → 云端备份 → 从云端恢复（danger，最后）→ 备份内容 → 页尾说明。
+     * 数据与备份：本机 ZIP 导出/导入 + 本机数据状态 + 清空数据。
+     * 分区：状态卡 → 本机数据 → 导出与导入 → 清空数据（danger，最后）→ 页尾说明。
+     * 云端备份 / 从云端恢复两段已删除（与「同步设置」的云同步重复，改由同步承担）。
      */
     public static class Backup extends Page {
-        private static final int REQ_CLOUD = 4302;
         private static final int REQ_EXPORT = 4304;
         private static final int REQ_IMPORT = 4305;
         private static final String ZIP = "application/zip";
@@ -487,18 +483,14 @@ public final class SettingPages {
 
         @Override
         public boolean onResult(int requestCode, int resultCode, Intent data) {
-            if (requestCode != REQ_CLOUD && requestCode != REQ_EXPORT && requestCode != REQ_IMPORT) {
+            if (requestCode != REQ_EXPORT && requestCode != REQ_IMPORT) {
                 return false;
             }
             if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
                 return true;
             }
             Uri uri = data.getData();
-            if (requestCode == REQ_CLOUD) {
-                Store.setCloudFolder(act, uri);
-                reload();
-                Overlay.toast(act, "云端位置设为 " + Store.cloudName(act));
-            } else if (requestCode == REQ_EXPORT) {
+            if (requestCode == REQ_EXPORT) {
                 exportTo(uri);
             } else {
                 importFrom(uri);
@@ -511,82 +503,20 @@ public final class SettingPages {
             /* 1. 导出与导入 */
             add(Ui.section("导出与导入", null), 2);
             LinearLayout io = Ui.card();
-            io.addView(actionRow("download", "导出备份", "ZIP · 档案数据 + 原文件", () -> {
+            io.addView(actionRow("upload", "导出备份", "ZIP · 档案数据 + 原文件", () -> {
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType(ZIP).putExtra(Intent.EXTRA_TITLE, "family-backup-" + stamp() + ".zip");
                 act.startActivityForResult(i, REQ_EXPORT);
             }));
             io.addView(Ui.divider());
-            io.addView(actionRow("upload", "导入备份", "按身份合并，本机独有的保留", () -> {
+            io.addView(actionRow("download", "导入备份", "按身份合并，本机独有的保留", () -> {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{ZIP, "application/json"});
                 act.startActivityForResult(i, REQ_IMPORT);
             }));
             add(io, 0);
 
-            /* 2. 云端备份：位置 + 自动备份 + 立即备份 */
-            add(Ui.section("云端备份", null), 6);
-            LinearLayout cloud = Ui.card();
-            LinearLayout wrow = Ui.row();
-            wrow.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
-            wrow.addView(Ui.text("云端备份位置", 13f, Ui.INK, false), Ui.weight(0, 1f));
-            TextView wv = Ui.text(Store.cloudName(act), 11f, Ui.INK3, false);
-            wv.setPadding(0, 0, Ui.dp(6), 0);
-            wrow.addView(wv);
-            wrow.addView(Ui.icon("chev", 14, Ui.INK3));
-            Ui.tap(wrow, v -> pickFolder());
-            cloud.addView(wrow);
-            cloud.addView(Ui.divider());
-            cloud.addView(autoRow());
-            cloud.addView(Ui.divider());
-            cloud.addView(backupNowRow());
-            add(cloud, 0);
-
-            /* 3. 从云端恢复 */
-            add(Ui.section("从云端恢复", null), 6);
-            LinearLayout danger = Ui.card();
-            LinearLayout rrow = Ui.row();
-            rrow.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            rrow.addView(Ui.iconTile("back", 34, Ui.TINT_SAND, Ui.DANGER));
-            LinearLayout rcol = Ui.col();
-            TextView rt = Ui.text("从云端恢复", 13.5f, Ui.DANGER, false);
-            rcol.addView(rt);
-            TextView rs = Ui.text("覆盖本机，用云端那份", 10.5f, Ui.INK3, false);
-            rs.setPadding(0, Ui.dp(3), 0, 0);
-            rcol.addView(rs);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            rlp.leftMargin = Ui.dp(12);
-            rrow.addView(rcol, rlp);
-            rrow.addView(Ui.icon("chev", 14, Ui.INK3));
-            Ui.tap(rrow, v -> {
-                if (Store.cloudFolder(act) == null) {
-                    Overlay.toast(act, "先选一个云端备份位置");
-                    return;
-                }
-                Overlay.confirm(act, "用云端备份覆盖本机？", "本机档案会被云端那份替换，原文件一起还原。建议先导出备份。", "恢复", true, () -> {
-                    rt.setText("恢复中…");
-                    rrow.setEnabled(false);
-                    rrow.setAlpha(0.6f);
-                    new Thread(() -> {
-                        String msg;
-                        try {
-                            Store.restoreCloud(act.getApplicationContext());
-                            msg = "已从云端恢复";
-                        } catch (Exception e) {
-                            msg = "恢复失败：" + Store.reason(e);
-                        }
-                        final String text = msg;
-                        act.runOnUiThread(() -> {
-                            Overlay.toast(act, text);
-                            reload();
-                        });
-                    }).start();
-                });
-            });
-            danger.addView(rrow);
-            add(danger, 0);
-
-            /* 4. 清空数据（danger） */
+            /* 2. 清空数据（danger，最后）：删本机全部数据，保留验证方式与锁屏设置 */
             add(Ui.section("清空数据", null), 6);
             LinearLayout clear = Ui.card();
             LinearLayout crow = Ui.row();
@@ -613,53 +543,11 @@ public final class SettingPages {
             clear.addView(crow);
             add(clear, 0);
 
-            /* 5. 页尾说明 */
+            /* 3. 页尾说明 */
             TextView tip = Ui.text("数据全部存在本机；换机用「数据与备份」搬过去，清空前建议先导出备份", 10.5f, Ui.INK3, false);
             tip.setGravity(Gravity.CENTER);
             tip.setLineSpacing(Ui.dp(3), 1f);
             add(tip, 16);
-        }
-
-        /** 云端段里的「立即备份」行：副行上次备份时间，右侧 pill。 */
-        private View backupNowRow() {
-            LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
-            LinearLayout col = Ui.col();
-            col.addView(Ui.text("立即备份", 13f, Ui.INK, false));
-            TextView sub = Ui.text(Store.lastCloud(act), 10.5f, Ui.INK3, false);
-            sub.setPadding(0, Ui.dp(3), 0, 0);
-            col.addView(sub);
-            row.addView(col, Ui.weight(0, 1f));
-            final TextView btn = Ui.pill("立即备份", true);
-            btn.setGravity(Gravity.CENTER);
-            Ui.tap(btn, v -> {
-                if (Store.cloudFolder(act) == null) {
-                    pickFolder();
-                    return;
-                }
-                btn.setText("备份中…");
-                btn.setEnabled(false);
-                new Thread(() -> {
-                    String msg;
-                    try {
-                        Store.backupCloud(act.getApplicationContext());
-                        msg = "已备份到 " + Store.cloudName(act);
-                    } catch (Exception e) {
-                        msg = "备份失败：" + Store.reason(e);
-                    }
-                    final String text = msg;
-                    act.runOnUiThread(() -> {
-                        Overlay.toast(act, text);
-                        reload();
-                    });
-                }).start();
-            });
-            row.addView(btn);
-            return row;
-        }
-
-        private void pickFolder() {
-            act.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQ_CLOUD);
         }
 
         private void exportTo(Uri target) {
@@ -727,37 +615,5 @@ public final class SettingPages {
             return row;
         }
 
-        private View autoRow() {
-            LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            row.addView(Ui.iconTile("clock", 34, Ui.TINT_SAGE, Ui.OK));
-            LinearLayout col = Ui.col();
-            col.addView(Ui.text("自动备份", 13.5f, Ui.INK, false));
-            String err = Store.cloudError(act);
-            TextView s = Ui.text(err.isEmpty() ? "保存改动后自动上传，6 小时内最多一次" : "上次失败：" + err,
-                    10.5f, err.isEmpty() ? Ui.INK3 : Ui.DANGER, false);
-            s.setPadding(0, Ui.dp(3), 0, 0);
-            s.setMaxLines(2);
-            col.addView(s);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = Ui.dp(12);
-            row.addView(col, lp);
-            Toggle toggle = new Toggle(Ui.ctx(), Store.autoOn(act));
-            toggle.setOnChange(on -> {
-                if (on && Store.cloudFolder(act) == null) {
-                    Overlay.toast(act, "先选一个云端备份位置");
-                    reload();
-                    return;
-                }
-                Store.setAuto(act, on);
-                Overlay.toast(act, on ? "已开启自动备份" : "已关闭自动备份");
-                reload();
-                if (on) {
-                    body.postDelayed(this::reload, 3000L);
-                }
-            });
-            row.addView(toggle);
-            return row;
-        }
     }
 }

@@ -5,9 +5,12 @@ from fastapi.staticfiles import StaticFiles
 
 from . import auth, config, crud, files, sync
 from .database import Base, SessionLocal, engine
-from .migration import migrate_notes_title_unique
+from .migration import migrate_notes_title_unique, migrate_seq_columns
 from .models import User
 from .security import hash_password
+
+# 启动校验：拒绝默认/空凭据（NAS 部署安全），在 init_db 之前执行
+config.validate_config()
 
 app = FastAPI(title="家庭小管家云端服务", version="1.1")
 
@@ -23,12 +26,12 @@ def init_db():
     """迁移（如需）+ 建表 + 初始化 admin 账号。"""
     migrate_notes_title_unique(engine)  # 去 notes.title 唯一约束（幂等、迁移前备份）
     Base.metadata.create_all(engine)
+    migrate_seq_columns(engine)  # 补 seq 游标列 + 存量记录 backfill
     db = SessionLocal()
     try:
         existing = db.query(User).filter(User.username == config.ADMIN_USERNAME).first()
         if existing is None:
-            pwd = config.INITIAL_PASSWORD or "admin123"
-            db.add(User(username=config.ADMIN_USERNAME, password_hash=hash_password(pwd)))
+            db.add(User(username=config.ADMIN_USERNAME, password_hash=hash_password(config.INITIAL_PASSWORD)))
             db.commit()
     finally:
         db.close()

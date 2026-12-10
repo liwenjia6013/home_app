@@ -277,6 +277,22 @@ if grep -qE "缴费记录|个人与系统" "$XML"; then
   echo "FAIL 设置页不该有「缴费记录」「个人与系统」"; exit 1
 fi
 echo "ok  设置页无「缴费记录」「个人与系统」"
+# 同步设置：自动同步开关默认关（显「关闭」）、类别只剩 8 项（无昵称/设置）
+tap_text "同步设置"; expect "自动同步"; expect "关闭"; expect "参与同步的类别"
+expect "成员"; expect "备忘"; expect "账单"; expect "提醒"
+# 类别 8 项首屏放不下：合同/证件/福利卡/房产在下方，按脚本纪律先滑动再断言
+"$ADB" shell input swipe 540 2000 540 800 300 >/dev/null 2>&1
+sleep 1
+mark_dirty
+expect "合同"; expect "证件"; expect "福利卡"; expect "房产"
+if grep -qE "昵称|设置</node>" "$XML"; then
+  : # 设置二字太泛，不做负向断言；昵称单独判
+fi
+if grep -q 'text="昵称"' "$XML"; then
+  echo "FAIL 同步类别里不该再有「昵称」"; exit 1
+fi
+echo "ok  同步类别无「昵称」"
+tap_text "返回"; expect "账号与安全"
 # 设置页删隐私/关于/退出登录，底部显示版本号
 if grep -qE "隐私与权限|关于家庭小管家|退出登录" "$XML"; then
   echo "FAIL 设置页不该有「隐私与权限/关于家庭小管家/退出登录」"; exit 1
@@ -290,13 +306,14 @@ tap_text "返回"; expect "数据与备份"
 # 最近更新二级页：空态副行 + 空态文案，只读无清空
 tap_text "最近更新"; expect "还没有改动记录"; expect "改档案、备忘、提醒后，这里会留一条"
 tap_text "返回"; expect "数据与备份"
-# 数据与备份页：合并后的七块（上半屏 3 块就地断言；「从云端恢复」「备份内容」在下半屏，必须先上滑）
-tap_text "数据与备份"; expect "云端备份位置"; expect "导出备份"; expect "导入备份"
-# dump 只含可见节点：不滑动时「备份内容」根本不在树里（原始脚本就是在这里 27 ok 后挂的）
-"$ADB" shell input swipe 540 1800 540 800 300
-sleep 1
-mark_dirty
-expect "从云端恢复"; expect "清空数据"
+# 数据与备份页（本轮删掉了云端备份/从云端恢复两段，只剩导出导入 + 清空数据）
+tap_text "数据与备份"; expect "导出备份"; expect "导入备份"
+# 旧云端备份两段必须 0 命中（同时确认没有死链文案残留）
+if grep -qE "云端备份位置|从云端恢复" "$XML"; then
+  echo "FAIL 数据与备份页仍出现已删除的云端备份/从云端恢复"
+  exit 1
+fi
+expect "清空数据"
 tap_text "返回"; expect "最近更新"
 tap_text "档案"
 tap_text "提醒"

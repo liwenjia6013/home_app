@@ -22,6 +22,9 @@ public final class SyncPrefs {
     private static final String K_CURSOR = "cursor_";
     private static final String K_ENABLED = "sync_";
     private static final String K_FILE_HASH = "filehash_";
+    private static final String K_AUTO = "autoSync";
+    private static final String K_WIFI_ONLY = "wifiOnly";
+    private static final String K_AUTO_ATTEMPT = "autoAttempt";
 
     private SyncPrefs() {
     }
@@ -54,12 +57,54 @@ public final class SyncPrefs {
         p(c).edit().putString(K_USER, v == null ? "" : v).apply();
     }
 
+    /** 自动同步最近一次的行内状态文案 + 时间（供同步设置页显示，空串=正常）。 */
+    public static void setAutoState(Context c, String msg, long at) {
+        p(c).edit().putString("autoState", msg == null ? "" : msg).putLong("autoStateAt", at).apply();
+    }
+
+    public static String autoState(Context c) {
+        return p(c).getString("autoState", "");
+    }
+
+    /** 自动同步总开关（默认关）。 */
+    public static boolean autoSync(Context c) {
+        return p(c).getBoolean(K_AUTO, false);
+    }
+
+    public static void setAutoSync(Context c, boolean on) {
+        p(c).edit().putBoolean(K_AUTO, on).apply();
+    }
+
+    /** 仅 Wi-Fi 自动同步（默认开）。 */
+    public static boolean wifiOnly(Context c) {
+        return p(c).getBoolean(K_WIFI_ONLY, true);
+    }
+
+    public static void setWifiOnly(Context c, boolean on) {
+        p(c).edit().putBoolean(K_WIFI_ONLY, on).apply();
+    }
+
     public static long lastSyncAt(Context c) {
         return p(c).getLong(K_LAST_SYNC, 0);
     }
 
     public static void setLastSyncAt(Context c, long v) {
         p(c).edit().putLong(K_LAST_SYNC, v).apply();
+    }
+
+    /** 游标语义版本：1=旧的时间戳游标，2=服务端 seq 游标。旧版本升级时一次性清零，避免时间戳与 seq 混比。 */
+    public static void ensureCursorVersion(Context c) {
+        int v = p(c).getInt("cursorVer", 1);
+        if (v >= 2) {
+            return;
+        }
+        android.content.SharedPreferences.Editor e = p(c).edit();
+        for (String k : p(c).getAll().keySet()) {
+            if (k.startsWith(K_CURSOR)) {
+                e.remove(k);  // 旧时间戳游标作废：首轮按 since=0 全量拉一次
+            }
+        }
+        e.putInt("cursorVer", 2).apply();
     }
 
     public static long cursor(Context c, String cat) {

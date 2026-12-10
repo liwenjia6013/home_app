@@ -371,6 +371,9 @@ public class HomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 自动同步：进前台触发（距上次成功 ≥30s、开关开、Wi-Fi 策略满足时才会真正跑）。
+        // 必须放在 firstResume 分支之前：冷启动首帧也要能触发一次，否则杀进程重开永远不同步。
+        com.home.assistant.data.AutoSync.onForeground(this);
         // 首次启动由 onCreate 里的 lockGate() 负责，这里跳过，避免一进来就弹两次。
         if (firstResume) {
             firstResume = false;

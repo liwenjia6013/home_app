@@ -7,8 +7,8 @@ services:
     volumes:
       - ./data:/app/data
     environment:
-      - SECRET_KEY=${SECRET_KEY:-please-change-to-a-long-random-secret}
-      - INITIAL_PASSWORD=${INITIAL_PASSWORD:-}
+      - SECRET_KEY=${SECRET_KEY:?SECRET_KEY 未设置，请复制 .env.example 为 .env 并填写}
+      - INITIAL_PASSWORD=${INITIAL_PASSWORD:?INITIAL_PASSWORD 未设置，请复制 .env.example 为 .env 并填写}
       - ADMIN_USERNAME=${ADMIN_USERNAME:-admin}
       - TZ=Asia/Shanghai
     restart: unless-stopped

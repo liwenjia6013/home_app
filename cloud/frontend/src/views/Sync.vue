@@ -7,12 +7,12 @@
     <button class="btn" @click="load" style="margin-bottom:14px">刷新</button>
     <div class="card">
       <table>
-        <thead><tr><th>类别</th><th>条数</th><th>最近更新</th></tr></thead>
+        <thead><tr><th>类别</th><th>条数</th><th>游标(seq)</th></tr></thead>
         <tbody>
           <tr v-for="c in listCats" :key="c.key">
             <td>{{ categoryLabel(c.key) }}</td>
             <td>{{ counts[c.key] ?? '—' }}</td>
-            <td>{{ fmt(status[c.key]) }}</td>
+            <td>{{ status[c.key] || '—' }}</td>
           </tr>
         </tbody>
       </table>
@@ -31,11 +31,6 @@ const listCats = [
 ]
 const status = reactive({})
 const counts = reactive({})
-
-function fmt(ms) {
-  if (!ms) return '—'
-  return new Date(ms).toLocaleString('zh-CN', { hour12: false })
-}
 
 async function load() {
   try {

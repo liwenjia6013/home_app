@@ -82,6 +82,7 @@ public final class SyncEngine {
         JSONObject pushCats = new JSONObject();
         // 本轮发送的墓碑清单（类别 + clientId + at），push 成功后按本地清单清（不依赖响应回显）
         java.util.List<Object[]> sentTombstones = new java.util.ArrayList<>();
+        SyncPrefs.ensureCursorVersion(c);  // 旧时间戳游标一次性作废（游标语义已改为服务端 seq）
         for (String cat : CATEGORIES) {
             if (!SyncPrefs.enabled(c, cat)) {
                 continue;
@@ -125,61 +126,59 @@ public final class SyncEngine {
     private static JSONObject buildPush(Context c, String cat, java.util.List<Object[]> sentTombstones) throws Exception {
         JSONObject payload = new JSONObject();
         JSONArray upsert = new JSONArray();
-        long cursor = SyncPrefs.cursor(c, cat);
         switch (cat) {
             case "members":
                 for (Data.Member m : Data.MEMBERS) {
-                    if (m.updatedAtMs > cursor) {
+                if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
                         upsert.put(SyncMapping.memberToJson(m));
                     }
                 }
                 break;
             case "notes":
                 for (Data.Note n : Data.NOTES) {
-                    if (n.updatedAtMs > cursor) {
+                if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
                         upsert.put(SyncMapping.noteToJson(n));
                     }
                 }
                 break;
             case "bills":
                 for (Data.Bill b : Data.BILLS) {
-                    if (b.updatedAtMs > cursor) {
+                if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
                         upsert.put(SyncMapping.billToJson(b));
                     }
                 }
                 break;
             case "reminders":
                 for (Data.Reminder r : Data.REMINDERS) {
-                    if (r.updatedAtMs > cursor) {
+                if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
                         upsert.put(SyncMapping.reminderToJson(r));
                     }
                 }
                 break;
             case "contracts":
                 for (Data.Doc d : Data.CONTRACTS) {
-                    if (d.updatedAtMs > cursor) {
+                if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
                         upsert.put(docWithHash(c, d));
                     }
                 }
                 break;
             case "certs":
                 for (Data.Doc d : Data.CERTS) {
-                    if (d.updatedAtMs > cursor) {
+                if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
                         upsert.put(docWithHash(c, d));
                     }
                 }
                 break;
             case "welfare_cards":
                 for (Data.WelfareCard w : Data.WELFARE) {
-                    if (w.updatedAtMs > cursor) {
+                if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
                         upsert.put(SyncMapping.welfareToJson(w));
                     }
                 }
                 break;
             case "property":
-                if (Data.PROPERTY.updatedAtMs > cursor) {
-                    upsert.put(SyncMapping.propertyToJson());
-                }
+                // 同上一律推全量（服务端按 updated_at 去重）；property 只有一条
+                upsert.put(SyncMapping.propertyToJson());
                 break;
             default:
                 return null;

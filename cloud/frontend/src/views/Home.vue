@@ -2,7 +2,7 @@
   <div class="page">
     <h1>概览</h1>
     <p class="muted" style="margin-bottom:20px">
-      数据最近更新：{{ lastSync }}
+      同步游标：{{ lastSync }}
     </p>
     <div class="grid">
       <div v-for="c in cats" :key="c.path" class="card" style="cursor:pointer" @click="$router.push(c.path)">
@@ -32,12 +32,6 @@ const cats = [
 
 const lastSync = ref('—')
 
-function fmt(ms) {
-  if (!ms) return '—'
-  const d = new Date(ms)
-  return d.toLocaleString('zh-CN', { hour12: false })
-}
-
 onMounted(async () => {
   await Promise.all(cats.filter(c => c.endpoint).map(async (c) => {
     try {
@@ -48,7 +42,7 @@ onMounted(async () => {
   try {
     const s = await api.get('/sync/status')
     const vals = Object.values(s.data || {}).filter(Number)
-    lastSync.value = vals.length ? fmt(Math.max(...vals)) : '—'
+    lastSync.value = vals.length ? `第 ${Math.max(...vals)} 次变更` : '—'
   } catch (e) { /* 忽略 */ }
 })
 </script>

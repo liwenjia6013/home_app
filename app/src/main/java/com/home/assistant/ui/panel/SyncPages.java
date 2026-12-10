@@ -82,8 +82,13 @@ public final class SyncPages {
                 }
                 syncBtn.setText("同步中…");
                 syncBtn.setEnabled(false);
+                com.home.assistant.data.AutoSync.markManualBusy();
                 SyncEngine.sync(act, (ok, msg) -> {
                     act.runOnUiThread(() -> {
+                        com.home.assistant.data.AutoSync.markManualDone();
+                        if (ok) {
+                            com.home.assistant.data.AutoSync.clearState(act);  // 手动成功后清掉自动同步的失败提示
+                        }
                         syncBtn.setText("立即同步");
                         syncBtn.setEnabled(true);
                         Overlay.toast(act, msg);
@@ -98,6 +103,28 @@ public final class SyncPages {
                     10.5f, Ui.INK3, false);
             lastTxt.setGravity(Gravity.CENTER);
             add(lastTxt, 6);
+
+            // 自动同步：总开关（默认关）+ 仅 Wi-Fi 子开关（默认开）+ 行内状态
+            add(Ui.section("自动同步", null), 16);
+            LinearLayout auto = Ui.col();
+            auto.addView(autoRow("自动同步", SyncPrefs.autoSync(act), on -> {
+                SyncPrefs.setAutoSync(act, on);
+                reload();
+            }));
+            if (SyncPrefs.autoSync(act)) {
+                auto.addView(Ui.divider());
+                auto.addView(autoRow("仅 Wi-Fi 下自动同步", SyncPrefs.wifiOnly(act), on -> {
+                    SyncPrefs.setWifiOnly(act, on);
+                    reload();
+                }));
+            }
+            String autoState = com.home.assistant.data.AutoSync.state(act);
+            if (!autoState.isEmpty()) {
+                TextView st = Ui.text(autoState, 11f, Ui.DANGER, false);
+                st.setPadding(0, Ui.dp(8), 0, 0);
+                auto.addView(st);
+            }
+            add(auto, 0);
 
             add(Ui.section("参与同步的类别", null), 16);
             LinearLayout cats = Ui.card();
@@ -157,6 +184,25 @@ public final class SyncPages {
             passInput.setHint("密码");
             passInput.setHintTextColor(Ui.INK3);
             row.addView(passInput, Ui.weight(0, 1f));
+            return row;
+        }
+
+        /** 一行「标题 + 开关」，整行可点。 */
+        /** 一行「标题 + 状态文字 + 开关」：状态文字与 Toggle 同步（关闭/开启），整行可点。 */
+        private LinearLayout autoRow(String title, boolean on, final Toggle.OnChange change) {
+            LinearLayout row = Ui.row();
+            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            row.setMinimumHeight(Ui.dp(60));
+            LinearLayout col = Ui.col();
+            col.addView(Ui.text(title, 14f, Ui.INK, false));
+            TextView st = Ui.text(on ? "开启" : "关闭", 11f, Ui.INK3, false);  // 一眼可见当前状态
+            st.setPadding(0, Ui.dp(3), 0, 0);
+            col.addView(st);
+            row.addView(col, Ui.weight(0, 1f));
+            Toggle t = new Toggle(Ui.ctx(), on);
+            t.setOnChange(change);
+            row.addView(t);
+            row.setOnClickListener(v -> t.performClick());
             return row;
         }
 
