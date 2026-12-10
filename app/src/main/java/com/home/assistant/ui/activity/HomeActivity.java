@@ -273,6 +273,9 @@ public class HomeActivity extends Activity {
         content.addView(p, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setNavVisible(false, true);
         p.fromBottom = true;
+        if (p.noTransition) {
+            return;  // 无转场：直接切到新页，不设 translationY、不动画
+        }
         p.setTranslationY(Ui.dp(600));
         p.animate().translationY(0f).setDuration(300).setInterpolator(Motion.EASE).start();
     }
@@ -295,6 +298,10 @@ public class HomeActivity extends Activity {
                 }
             }
         };
+        if (p.noTransition) {
+            after.run();  // 无转场：立即移除，不播滑出动画
+            return;
+        }
         if (p.fromBottom) {
             Motion.popDown(p, after);
         } else {

@@ -27,6 +27,9 @@ public abstract class Page extends FrameLayout {
 
     public boolean fromBottom;
 
+    /** 无转场动画：push/pop 时直接切换、不做滑动/淡入（如笔记编辑页）。 */
+    public boolean noTransition = false;
+
     protected Page(HomeActivity a) {
         this(a, null, null, null);
     }

@@ -1095,6 +1095,7 @@ public final class NotePages {
             this.after = after;
             this.anchorIndex = anchorIndex;
             this.anchorOffsetPx = anchorOffsetPx;
+            this.noTransition = true;  // 进入/退出编辑页不加滑动过渡（用户要求直切）
         }
 
         @Override
