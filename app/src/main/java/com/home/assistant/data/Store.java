@@ -1210,7 +1210,8 @@ public final class Store {
             if (empty) {
                 continue;
             }
-            // 匹配顺序：cloudId → uid → title（本机第一条同名，兼容老备份无身份字段）
+            // 匹配顺序：cloudId → uid；title 回退仅限「老备份既无 cloudId 又无 uid」的兼容。
+            // 带了任意一个身份（cloudId/uid）但本机匹配不到 → 当新笔记插入，绝不按 title 合并（否则同名丢数据）。
             Data.Note base = null;
             if (cloudId != null && !cloudId.isEmpty()) {
                 base = findNoteByCloudId(cloudId);
@@ -1218,7 +1219,7 @@ public final class Store {
             if (base == null && !uid.isEmpty()) {
                 base = findNoteByUid(uid);
             }
-            if (base == null) {
+            if (base == null && (cloudId == null || cloudId.isEmpty()) && uid.isEmpty()) {
                 for (Data.Note nn : Data.NOTES) {
                     if (nn.title != null && nn.title.equals(title)) {
                         base = nn;
