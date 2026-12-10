@@ -37,7 +37,7 @@ public final class LockPages {
         col.setGravity(Gravity.CENTER_HORIZONTAL);
         col.setPadding(Ui.dp(24), Ui.dp(60), Ui.dp(24), Ui.dp(24));
 
-        TextView name = Ui.title("家庭小管家", 18f);
+        TextView name = Ui.text("家庭小管家", Ui.FS_HERO, Ui.TEXT, true);
         name.setGravity(Gravity.CENTER);
         col.addView(name);
 
@@ -198,7 +198,7 @@ public final class LockPages {
         private EditText pinField() {
             EditText e = new EditText(Ui.ctx());
             e.setTextColor(Ui.INK);
-            e.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18f);
+            e.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, Ui.FS_HERO);
             e.setBackground(null);
             e.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
             e.setSingleLine(true);

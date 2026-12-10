@@ -544,7 +544,9 @@ public final class Ui {
         }
         r.addView(c, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (chev) {
-            r.addView(icon("chev", 15, TEXT_MUTED));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(15), dp(15));
+            clp.leftMargin = dp(6);
+            r.addView(icon("chev", 15, TEXT_MUTED), clp);  // 显式 15×15，别让它吃掉标题宽度
         }
         if (meta != null && !meta.isEmpty()) {
             // 三行（标题+副行+meta）超过 72 时按内容高走，只保底 72，避免裁字
@@ -566,10 +568,9 @@ public final class Ui {
             r.addView(v);
         }
         if (chev) {
-            View ic = icon("chev", 15, TEXT_MUTED);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(15), dp(15));  // 显式尺寸，避免拉伸吃掉标题
             lp.leftMargin = dp(6);
-            r.addView(ic, lp);
+            r.addView(icon("chev", 15, TEXT_MUTED), lp);
         }
         return r;
     }

@@ -42,38 +42,33 @@ public final class SettingPages {
         @Override
         protected void build() {
             navInset();
-            LinearLayout head = Ui.row();
-            TextView t = Ui.title("设置", 24f);
-            t.setPadding(0, Ui.dp(16), 0, 0);
-            head.addView(t, Ui.weight(0, 1f));
-            add(head, 16);
+            // 方向 B：大标题 28，内容去卡
+            add(Ui.pageTitle("设置"), 8);
 
-            LinearLayout profile = Ui.card();
-            LinearLayout row = Ui.row();
-            row.addView(Ui.familyAvatar(54));
+            LinearLayout profile = Ui.rowBox();
+            profile.addView(Ui.familyAvatar(72));
             LinearLayout col = Ui.col();
-            col.addView(Ui.title(Data.ME.name, 16f));
-            TextView meta = Ui.text("家庭创建者", 11f, Ui.INK3, false);
+            col.addView(Ui.text(Data.ME.name, Ui.FS_HERO, Ui.TEXT, true));
+            TextView meta = Ui.text("家庭创建者", Ui.FS_META, Ui.TEXT_MUTED, false);
             meta.setPadding(0, Ui.dp(5), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = Ui.dp(12);
-            row.addView(col, lp);
-            row.addView(Ui.icon("chev", 15, Ui.INK3));
-            profile.addView(row);
-            Ui.tap(profile, v -> {
+            lp.leftMargin = Ui.dp(14);
+            profile.addView(col, lp);
+            profile.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
+            Ui.tapRow(profile, v -> {
                 act.push(new Profile(act));
             });
-            add(profile, 4);
+            add(profile, 12);
 
-            LinearLayout stats = Ui.card();
+            LinearLayout stats = Ui.col();
             LinearLayout statsRow = Ui.row();
             statsRow.addView(stat(String.valueOf(Store.storedFiles(act).size()), "存档文件"));
             statsRow.addView(stat(String.valueOf(Data.MEMBERS.size()), "家庭成员"));
             stats.addView(statsRow);
-            add(stats, 12);
+            add(stats, 8);
 
-            LinearLayout menu = Ui.card();
+            LinearLayout menu = Ui.col();  // 方向 B：菜单去卡，靠分割线分层
             menu.addView(menuRow("lock", "账号与安全", securitySub(), v -> {
                 act.push(new Security(act));
             }));
@@ -97,11 +92,11 @@ public final class SettingPages {
             }));
             add(menu, 12);
 
-            TextView version = Ui.text("家庭小管家 v" + appVersion(act), 10.5f, Ui.INK3, false);
+            TextView version = Ui.text("家庭小管家 v" + appVersion(act), Ui.FS_META, Ui.TEXT_MUTED, false);
             version.setGravity(Gravity.CENTER);
             add(version, 16);
 
-            TextView tip = Ui.text("数据全部存在本机；换机用「数据与备份」搬过去", 10.5f, Ui.INK3, false);
+            TextView tip = Ui.text("数据全部存在本机；换机用「数据与备份」搬过去", Ui.FS_META, Ui.TEXT_MUTED, false);
             tip.setGravity(Gravity.CENTER);
             tip.setLineSpacing(Ui.dp(3), 1f);
             add(tip, 10);
@@ -142,10 +137,10 @@ public final class SettingPages {
         private View stat(String num, String label) {
             LinearLayout col = Ui.col();
             col.setGravity(Gravity.CENTER_HORIZONTAL);
-            TextView n = Ui.title(num, 18f);
+            TextView n = Ui.text(num, Ui.FS_HERO, Ui.TEXT, true);
             n.setGravity(Gravity.CENTER);
             col.addView(n);
-            TextView l = Ui.text(label, 10.5f, Ui.INK3, false);
+            TextView l = Ui.text(label, Ui.FS_META, Ui.TEXT_MUTED, false);
             l.setGravity(Gravity.CENTER);
             l.setPadding(0, Ui.dp(5), 0, 0);
             col.addView(l);
@@ -155,15 +150,13 @@ public final class SettingPages {
         }
 
         private View menuRow(String icon, String title, String value, View.OnClickListener l) {
-            LinearLayout row = Ui.row();
-            // 行高 52 = 上下各 9 + 图标块 34：6 行菜单卡 353，退出登录不被导航压（文档 v1.2 坐标）
-            row.setPadding(0, Ui.dp(9), 0, Ui.dp(9));
-            row.addView(Ui.iconTile(icon, 34, Ui.TINT_SAND, Ui.INK2));
-            TextView t = Ui.text(title, 13.5f, Ui.INK, false);
-            t.setPadding(Ui.dp(12), 0, 0, 0);
+            LinearLayout row = Ui.rowBox();  // 方向 B：72 真行
+            row.addView(Ui.iconTile(icon, 34, Ui.TINT_SAND, Ui.TEXT_2));
+            TextView t = Ui.text(title, Ui.FS_ROW, Ui.TEXT, true);
+            t.setPadding(Ui.dp(14), 0, 0, 0);
             row.addView(t, Ui.weight(0, 1f));
             if (value != null) {
-                TextView v = Ui.text(value, 11f, Ui.INK3, false);
+                TextView v = Ui.text(value, Ui.FS_BODY, Ui.TEXT_MUTED, false);
                 v.setPadding(0, 0, Ui.dp(6), 0);
                 row.addView(v);
             }
@@ -220,18 +213,9 @@ public final class SettingPages {
             add(head, 4);
 
             add(Ui.section("账号资料", null), 12);
-            LinearLayout card = Ui.card();
-            LinearLayout nickRow = Ui.row();
-            nickRow.setPadding(0, Ui.dp(9), 0, Ui.dp(9));
-            nickRow.addView(Ui.text("昵称", 12.5f, Ui.INK3, false));
-            nickRow.addView(Ui.spacer());
-            TextView nickValue = Ui.text(Data.ME.name, 13f, Ui.INK, false);
-            nickValue.setGravity(Gravity.END);
-            nickRow.addView(nickValue);
-            LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(Ui.dp(15), Ui.dp(15));
-            chevLp.leftMargin = Ui.dp(6);
-            nickRow.addView(Ui.icon("chev", 15, Ui.INK3), chevLp);
-            Ui.tap(nickRow, v -> act.push(new EditNickname(act, this::reload)));
+            LinearLayout card = Ui.col();  // 方向 B：去卡
+            LinearLayout nickRow = Ui.settingRow("昵称", Data.ME.name, true);  // 方向 B：64 真行
+            Ui.tapRow(nickRow, v -> act.push(new EditNickname(act, this::reload)));
             card.addView(nickRow);
             add(card);
         }
@@ -250,19 +234,11 @@ public final class SettingPages {
         @Override
         protected void build() {
             setRightAction(this::save);
-            LinearLayout card = Ui.card();
             input = new EditText(Ui.ctx());
-            input.setText(Data.ME.name);
-            input.setTextColor(Ui.INK);
-            input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f);
-            input.setBackground(null);
-            input.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
-            input.setSingleLine(true);
             input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12)});
-            card.addView(input);
-            add(card, 4);
-            TextView hint = Ui.text("昵称只显示在这台设备上，不会上传", 10.5f, Ui.INK3, false);
-            add(hint, 8);
+            add(Ui.field("昵称", Data.ME.name, "输入昵称（≤12 字）", input), 4);  // 方向 B：下划线字段
+            TextView hint = Ui.text("昵称只显示在这台设备上，不会上传", Ui.FS_META, Ui.TEXT_MUTED, false);
+            add(hint, 12);
             input.requestFocus();
         }
 
@@ -296,26 +272,24 @@ public final class SettingPages {
 
         @Override
         protected void build() {
-            add(Ui.section("验证方式", null), 2);
-            LinearLayout card = Ui.card();
-            Segment seg = new Segment(Ui.ctx(), new String[]{"关闭", "锁屏验证", "6 位密码"}, AppLock.mode(act));
-            card.addView(seg);
+            add(Ui.section("验证方式", null), 0);
+            LinearLayout card = Ui.col();  // 方向 B：去卡
+            card.addView(Ui.textTabs(new String[]{"关闭", "锁屏验证", "6 位密码"}, AppLock.mode(act),
+                    index -> onModeSelected(index)));  // 文字 tab，档位语义与原来一致
             if (AppLock.mode(act) == AppLock.MODE_PIN) {
-                TextView change = Ui.text("修改密码", 13f, Ui.BRAND, true);
-                change.setPadding(0, Ui.dp(12), 0, 0);
+                TextView change = Ui.actionText("修改密码", false);
                 Ui.tap(change, v -> act.push(new ChangePin(act)));
                 card.addView(change);
             }
-            add(card, 2);
-            seg.onSelect(index -> onModeSelected(index));
+            add(card, 8);
 
-            LinearLayout note = Ui.card(Ui.TINT_SAND, 16, 14);
-            TextView t = Ui.text(descFor(AppLock.mode(act)), 11.5f, Ui.INK2, false);
+            LinearLayout note = Ui.col();  // 方向 B：说明去卡
+            TextView t = Ui.text(descFor(AppLock.mode(act)), Ui.FS_META, Ui.TEXT_MUTED, false);
             t.setLineSpacing(Ui.dp(4), 1f);
             note.addView(t);
             add(note, 14);
 
-            TextView hint = Ui.text("离开 App 超过 5 分钟再回来，需要重新验证", 10.5f, Ui.INK3, false);
+            TextView hint = Ui.text("离开 App 超过 5 分钟再回来，需要重新验证", Ui.FS_META, Ui.TEXT_MUTED, false);
             hint.setPadding(0, Ui.dp(8), 0, 0);
             add(hint, 8);
         }
@@ -369,19 +343,11 @@ public final class SettingPages {
         @Override
         protected void build() {
             setRightAction(this::verify);
-            LinearLayout card = Ui.card();
-            TextView l = Ui.text("输入当前 6 位密码", 10.5f, Ui.INK3, false);
-            card.addView(l);
+            // 方向 B：下划线字段（密码校验逻辑未动）
             input = new EditText(Ui.ctx());
-            input.setTextColor(Ui.INK);
-            input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18f);
-            input.setBackground(null);
-            input.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            input.setSingleLine(true);
             input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
             input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(6)});
-            card.addView(input);
-            add(card, 4);
+            add(Ui.field("输入当前 6 位密码", "", "6 位数字", input), 4);
             input.requestFocus();
         }
 
@@ -417,7 +383,7 @@ public final class SettingPages {
             }
 
             if (Data.UPDATES.isEmpty()) {
-                LinearLayout empty = Ui.card(Ui.CARD, 14, 14);
+                LinearLayout empty = Ui.col();  // 方向 B：空态去卡
                 TextView t = Ui.text("还没有改动记录", 12f, Ui.INK3, false);
                 t.setGravity(Gravity.CENTER);
                 empty.addView(t);
@@ -510,7 +476,7 @@ public final class SettingPages {
         protected void build() {
             /* 1. 导出与导入 */
             add(Ui.section("导出与导入", null), 2);
-            LinearLayout io = Ui.card();
+            LinearLayout io = Ui.col();  // 方向 B：去卡
             io.addView(actionRow("download", "导出备份", "ZIP · 档案数据 + 原文件", () -> {
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType(ZIP).putExtra(Intent.EXTRA_TITLE, "family-backup-" + stamp() + ".zip");
@@ -526,7 +492,7 @@ public final class SettingPages {
 
             /* 2. 云端备份：位置 + 自动备份 + 立即备份 */
             add(Ui.section("云端备份", null), 6);
-            LinearLayout cloud = Ui.card();
+            LinearLayout cloud = Ui.col();  // 方向 B：去卡
             LinearLayout wrow = Ui.row();
             wrow.setPadding(0, Ui.dp(11), 0, Ui.dp(11));
             wrow.addView(Ui.text("云端备份位置", 13f, Ui.INK, false), Ui.weight(0, 1f));
@@ -544,7 +510,7 @@ public final class SettingPages {
 
             /* 3. 从云端恢复 */
             add(Ui.section("从云端恢复", null), 6);
-            LinearLayout danger = Ui.card();
+            LinearLayout danger = Ui.col();  // 方向 B：去卡
             LinearLayout rrow = Ui.row();
             rrow.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
             rrow.addView(Ui.iconTile("back", 34, Ui.TINT_SAND, Ui.DANGER));
@@ -588,7 +554,7 @@ public final class SettingPages {
 
             /* 4. 清空数据（danger） */
             add(Ui.section("清空数据", null), 6);
-            LinearLayout clear = Ui.card();
+            LinearLayout clear = Ui.col();  // 方向 B：去卡
             LinearLayout crow = Ui.row();
             crow.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
             crow.addView(Ui.iconTile("trash", 34, Ui.TINT_SAND, Ui.DANGER));
@@ -711,12 +677,11 @@ public final class SettingPages {
         }
 
         private View actionRow(String icon, String title, String sub, Runnable tap) {
-            LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            row.addView(Ui.iconTile(icon, 34, Ui.TINT_SAND, Ui.INK2));
+            LinearLayout row = Ui.rowBox();  // 方向 B：72 真行
+            row.addView(Ui.iconTile(icon, 34, Ui.TINT_SAND, Ui.TEXT_2));
             LinearLayout col = Ui.col();
-            col.addView(Ui.text(title, 13.5f, Ui.INK, false));
-            TextView s = Ui.text(sub, 10.5f, Ui.INK3, false);
+            col.addView(Ui.text(title, Ui.FS_ROW, Ui.TEXT, true));
+            TextView s = Ui.text(sub, Ui.FS_META, Ui.TEXT_MUTED, false);
             s.setPadding(0, Ui.dp(3), 0, 0);
             col.addView(s);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
