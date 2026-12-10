@@ -4,7 +4,6 @@ import android.content.Context;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
@@ -30,8 +29,8 @@ public class SwipeRow extends FrameLayout {
 
     public SwipeRow(Context c, View content, OnDelete del) {
         super(c);
-        // 方向 B：容器底色取页面底（不再铺白卡）；红底静止时 INVISIBLE，所以按压/圆角都不会透红
-        setBackgroundColor(Ui.BG);
+        // 容器不透明白底：按压 scale 缩小后露出的缝是白色，不透页面背景、也不透红底
+        setBackgroundColor(Ui.CARD);
         this.content = content;
         this.onDelete = del;
         maxSlide = Ui.dp(88);
@@ -42,10 +41,8 @@ public class SwipeRow extends FrameLayout {
         red.setVisibility(View.INVISIBLE);  // 闭合态隐藏：未左滑时绝不露红
         addView(red, new FrameLayout.LayoutParams(maxSlide, FrameLayout.LayoutParams.MATCH_PARENT,
                 Gravity.END | Gravity.CENTER_VERTICAL));
-        // 根治：保留 content 自带的固定高度（合同/成员/备忘行设了 72 不能被覆盖成 WRAP_CONTENT）
-        ViewGroup.LayoutParams clp = content.getLayoutParams();
-        int contentH = (clp != null && clp.height > 0) ? clp.height : FrameLayout.LayoutParams.WRAP_CONTENT;
-        addView(content, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, contentH));
+        addView(content, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT));
     }
 
     /** 红底只在左滑/展开时可见；闭合态隐藏，避免页面背景或圆角透红。 */

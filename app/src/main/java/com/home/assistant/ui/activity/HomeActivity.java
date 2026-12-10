@@ -37,7 +37,7 @@ public class HomeActivity extends Activity {
 
     private FrameLayout content;
     private FrameLayout navBar;
-    private final View[] navUnderlines = new View[4];
+    private View navIndicator;
     private final IconView[] navIcons = new IconView[4];
     private final TextView[] navTexts = new TextView[4];
     private final Page[] tabs = new Page[4];
@@ -73,7 +73,10 @@ public class HomeActivity extends Activity {
         root.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         navBar = buildNav();
-        FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(64), Gravity.BOTTOM);
+        FrameLayout.LayoutParams nlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(70), Gravity.BOTTOM);
+        nlp.leftMargin = Ui.dp(14);
+        nlp.rightMargin = Ui.dp(14);
+        nlp.bottomMargin = Ui.dp(16);
         root.addView(navBar, nlp);
 
         setContentView(root);
@@ -157,53 +160,68 @@ public class HomeActivity extends Activity {
         }
     }
 
-    /** 方向 B 底栏：64 固定条、顶部 1px 线、图标 20 + 文字 11，选中 ACCENT_TEXT + 2px 下划线；无悬浮卡/胶囊。 */
     private FrameLayout buildNav() {
         final FrameLayout bar = new FrameLayout(this);
-        bar.setBackgroundColor(Ui.PAGE);
-        View topLine = new View(this);
-        topLine.setBackgroundColor(Ui.LINE);
-        bar.addView(topLine, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                Math.max(1, Ui.dp(0.8f)), Gravity.TOP));
+        bar.setBackground(Ui.bg(Ui.CARD, 22));
+        bar.setPadding(Ui.dp(6), Ui.dp(6), Ui.dp(6), Ui.dp(6));
+
+        navIndicator = new View(this);
+        navIndicator.setBackground(Ui.bg(Ui.BRAND, 19));
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT);
+        ilp.leftMargin = Ui.dp(2);
+        bar.addView(navIndicator, ilp);
 
         LinearLayout row = Ui.row();
         row.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         for (int i = 0; i < 4; i++) {
             final int idx = i;
             LinearLayout item = Ui.col();
-            item.setGravity(Gravity.CENTER_HORIZONTAL);
-            item.setPadding(0, Ui.dp(8), 0, 0);
-            IconView icon = Ui.icon(NAV_ICON[i], 20, Ui.TEXT_MUTED);
-            TextView label = Ui.text(NAV_LABEL[i], 11f, Ui.TEXT_MUTED, true);
+            item.setGravity(Gravity.CENTER);
+            IconView icon = Ui.icon(NAV_ICON[i], 19, Ui.INK3);
+            TextView label = Ui.text(NAV_LABEL[i], 10.5f, Ui.INK3, true);
             label.setGravity(Gravity.CENTER);
-            label.setPadding(0, Ui.dp(3), 0, 0);
+            label.setPadding(0, Ui.dp(4), 0, 0);
             navIcons[i] = icon;
             navTexts[i] = label;
-            item.addView(icon, new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
+            item.addView(icon);
             item.addView(label);
-            View under = new View(this);
-            under.setBackgroundColor(Ui.ACCENT_FILL);
-            under.setVisibility(View.INVISIBLE);
-            LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(Ui.dp(20), Math.max(2, Ui.dp(2)));
-            ulp.topMargin = Ui.dp(5);
-            item.addView(under, ulp);
-            navUnderlines[i] = under;
-            item.setOnClickListener(v -> showTab(idx));
+            item.setOnClickListener(v -> {
+                showTab(idx);
+            });
             row.addView(item, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         }
         bar.addView(row);
+        bar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            placeIndicator(false);
+        });
         return bar;
+    }
+
+    private void placeIndicator(boolean animate) {
+        int w = navBar.getWidth() - navBar.getPaddingLeft() - navBar.getPaddingRight();
+        if (w <= 0) {
+            return;
+        }
+        int cell = w / 4;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) navIndicator.getLayoutParams();
+        lp.width = cell - Ui.dp(4);
+        lp.leftMargin = Ui.dp(2) + navBar.getPaddingLeft();
+        navIndicator.setLayoutParams(lp);
+        float x = (tab < 0 ? 0 : tab) * cell;
+        if (animate) {
+            navIndicator.animate().translationX(x).setDuration(280).setInterpolator(Motion.SPRING).start();
+        } else {
+            navIndicator.setTranslationX(x);
+        }
     }
 
     private void selectNav(int index) {
         for (int i = 0; i < 4; i++) {
             boolean on = i == index;
-            navIcons[i].setTint(on ? Ui.ACCENT_TEXT : Ui.TEXT_MUTED);
-            navTexts[i].setTextColor(on ? Ui.ACCENT_TEXT : Ui.TEXT_MUTED);
-            if (navUnderlines[i] != null) {
-                navUnderlines[i].setVisibility(on ? View.VISIBLE : View.INVISIBLE);
-            }
+            navIcons[i].setTint(on ? 0xFFFFFFFF : Ui.INK3);
+            navTexts[i].setTextColor(on ? 0xFFFFFFFF : Ui.INK3);
         }
+        placeIndicator(true);
     }
 
     public void showTab(int index) {

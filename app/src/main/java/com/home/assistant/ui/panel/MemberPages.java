@@ -50,15 +50,15 @@ public final class MemberPages {
             navInset();
             LinearLayout head = Ui.row();
             LinearLayout left = Ui.col();
-            left.addView(Ui.pageTitle("家庭成员"));
-            TextView sub = Ui.text(Data.MEMBERS.isEmpty() ? "" : Data.MEMBERS.size() + " 位成员", Ui.FS_BODY, Ui.TEXT_2, false);
-            sub.setPadding(0, Ui.dp(4), 0, 0);
+            left.addView(Ui.title("家庭成员", 24f));
+            TextView sub = Ui.text(Data.MEMBERS.size() + " 位成员", 13f, Ui.INK2, false);
+            sub.setPadding(0, Ui.dp(5), 0, 0);
             if (multi) {
                 sub.setVisibility(View.GONE);
             }
             left.addView(sub);
             head.addView(left, Ui.weight(0, 1f));
-            TextView add = Ui.actionText(multi ? "取消" : "添加", false);
+            TextView add = Ui.pill(multi ? "取消" : "添加", true);
             Ui.tap(add, v -> {
                 if (multi) {
                     exitMulti();
@@ -67,7 +67,7 @@ public final class MemberPages {
                 }
             });
             head.addView(add);
-            add(head, 8);
+            add(head, 16);
 
             selBar = Ui.col();
             add(selBar, 0);
@@ -83,64 +83,58 @@ public final class MemberPages {
             add(grid, 20);
             renderGrid();
 
-            // 方向 B：去卡，隐私说明直接铺在暖白底上
-            LinearLayout privacy = Ui.col();
-            privacy.addView(Ui.text("成员资料仅家人可见", Ui.FS_META, Ui.TEXT_MUTED, false));
-            TextView note = Ui.text("证件、医保等敏感信息只存在这台设备，App 不联网", Ui.FS_META, Ui.TEXT_MUTED, false);
-            note.setPadding(0, Ui.dp(4), 0, 0);
+            LinearLayout privacy = Ui.card(0xFFF2EBDF, 12f, 0);
+            privacy.setPadding(Ui.dp(10), Ui.dp(11), Ui.dp(12), Ui.dp(11));
+            privacy.addView(Ui.text("成员资料仅家人可见", 12f, Ui.INK2, false));
+            TextView note = Ui.text("证件、医保等敏感信息只存在这台设备，App 不联网", 11f, Ui.INK3, false);
+            note.setPadding(0, Ui.dp(3), 0, 0);
             privacy.addView(note);
-            add(privacy, 32);
+            add(privacy, 13);
         }
 
         private void renderGrid() {
             grid.removeAllViews();
             if (Data.MEMBERS.isEmpty()) {
-                grid.addView(Ui.empty("people", "还没有添加家庭成员",
-                        "点右上角「添加」把家人加进来，生日会自动生成提醒。",
-                        "添加成员", v -> act.pushUp(new MemberEdit(act, null, this::reload))));
+                LinearLayout empty = Ui.card();
+                empty.addView(Ui.text("还没有添加家庭成员", 13f, Ui.INK, true));
+                TextView tip = Ui.text("点右上角「添加」把家人加进来，生日会自动生成提醒。", 11f, Ui.INK3, false);
+                tip.setPadding(0, Ui.dp(5), 0, 0);
+                empty.addView(tip);
+                grid.addView(empty);
                 return;
             }
-            // 方向 B：整行列表 + 1px 分割线，无卡、无 13dp 卡距
             for (int i = 0; i < Data.MEMBERS.size(); i++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(70));
                 if (i > 0) {
-                    grid.addView(Ui.divider());
+                    lp.topMargin = Ui.dp(13);
                 }
-                grid.addView(memberRow(Data.MEMBERS.get(i)),
-                        new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                grid.addView(memberRow(Data.MEMBERS.get(i)), lp);
             }
         }
 
         private View memberRow(final Data.Member m) {
-            // 方向 B：去卡整行、固定高 72、分割线分层
-            final LinearLayout c = Ui.col();
-            c.setMinimumHeight(Ui.dp(Ui.ROW_H));
-            c.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(Ui.ROW_H)));
-            if (multi && sel.contains(m)) {
-                c.setBackgroundColor(Ui.TINT_WARM);
-            }
+            final LinearLayout c = Ui.card(multi && sel.contains(m) ? Ui.TINT_WARM : Ui.CARD, 16f, 0);
             LinearLayout inner = Ui.row();
-            c.addView(inner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(Ui.ROW_H)));
-            inner.addView(Ui.avatar(m, 40));
+            inner.setPadding(Ui.dp(11), 0, Ui.dp(15), 0);
+            c.addView(inner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(70)));
+            inner.addView(Ui.avatar(m, 48));
 
             LinearLayout col = Ui.col();
             LinearLayout line = Ui.row();
             line.setGravity(Gravity.CENTER_VERTICAL);
-            TextView nameView = Ui.text(m.name, Ui.FS_ROW, Ui.TEXT, true);
-            nameView.setSingleLine(true);
-            nameView.setEllipsize(TextUtils.TruncateAt.END);
-            nameView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            line.addView(nameView);
+            line.addView(Ui.text(m.name, 15f, Ui.INK, true));
             TextView chip = Ui.smallPill(m.role, Ui.roleBg(m.role), Ui.roleFg(m.role));
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
             chip.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(19));
             clp.leftMargin = Ui.dp(7);
-            chip.setMinWidth(Ui.dp(38));  // 长名不把角色 chip 挤成负数宽
             line.addView(chip, clp);
+            line.addView(Ui.spacer());
             col.addView(line);
 
-            TextView sub = Ui.text(m.sub(), Ui.FS_META, Ui.TEXT_MUTED, false);
+            TextView sub = Ui.text(m.sub(), 11f, Ui.INK2, false);
             sub.setSingleLine(true);
             sub.setEllipsize(TextUtils.TruncateAt.END);
             sub.setPadding(0, Ui.dp(2), 0, 0);
@@ -161,7 +155,7 @@ public final class MemberPages {
                 }
                 check.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
                 inner.addView(check);
-                Ui.tapRow(c, v -> toggleSel(m));
+                Ui.tap(c, v -> toggleSel(m));
                 c.setOnLongClickListener(v -> {
                     toggleSel(m);
                     return true;
@@ -169,8 +163,8 @@ public final class MemberPages {
                 return c;
             }
 
-            inner.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
-            Ui.tapRow(c, v -> {
+            inner.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(c, v -> {
                 if (openRow != null && openRow.isOpen()) {
                     openRow.close();
                     openRow = null;
@@ -303,17 +297,18 @@ public final class MemberPages {
 
         @Override
         protected void build() {
-            LinearLayout hero = Ui.col();  // 方向 B：hero 去卡
+            LinearLayout hero = Ui.card(Ui.CARD, 16f, 0);
             LinearLayout heroRow = Ui.row();
-            hero.addView(heroRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(96)));
-            heroRow.addView(Ui.avatar(m, 72));
+            heroRow.setPadding(Ui.dp(15), 0, Ui.dp(15), 0);
+            hero.addView(heroRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(80)));
+            heroRow.addView(Ui.avatar(m, 48));
 
             LinearLayout col = Ui.col();
-            col.addView(Ui.text(m.name, Ui.FS_HERO, Ui.TEXT, true));
+            col.addView(Ui.text(m.name, 16f, Ui.INK, true));
             String age = m.age();
             // 农历生日：主显示农历原文（闰月带「闰」），公历生日保持原格式
             String birthText = m.isLunarBirth() ? "农历 " + m.lunarText() : m.birth;
-            TextView meta = Ui.text(birthText + (age.isEmpty() ? "" : " · " + age), Ui.FS_META, Ui.TEXT_MUTED, false);
+            TextView meta = Ui.text(birthText + (age.isEmpty() ? "" : " · " + age), 11f, Ui.INK2, false);
             meta.setSingleLine(true);
             meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
             meta.setPadding(0, Ui.dp(4), 0, 0);
@@ -331,32 +326,26 @@ public final class MemberPages {
 
             add(hero, 0);
 
-            LinearLayout info = Ui.col();  // 方向 B：信息区去卡
-            info.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+            LinearLayout info = Ui.card(Ui.CARD, 16f, 0);
+            info.setPadding(Ui.dp(15), Ui.dp(9), Ui.dp(15), Ui.dp(9));
             info.addView(infoRow("出生日期", birthDetail(m), null, null));
-            info.addView(Ui.divider());
             info.addView(infoRow("身份证号", Data.idGroups(m.id), m.id, "已复制身份证号"));
             for (int i = 0; i < m.phones.size(); i++) {
                 String label = i == 0 ? "手机号" : "手机号 " + (i + 1);
-                info.addView(Ui.divider());
                 info.addView(infoRow(label, Data.phoneGroups(m.phones.get(i)), m.phones.get(i), "已复制手机号"));
             }
-            if (m.note != null && !m.note.trim().isEmpty()) {
-                info.addView(Ui.divider());
-                info.addView(infoRow("备注", m.note.trim(), null, null));
-            }
-            add(info, 16);
+            add(info, 13);
 
             List<Data.Doc> certs = Data.certDocsOf(m.name);
-            LinearLayout files = Ui.col();  // 方向 B：关联证件去卡
-            files.setPadding(0, Ui.dp(13), 0, Ui.dp(11));
+            LinearLayout files = Ui.card(Ui.CARD, 16f, 0);
+            files.setPadding(Ui.dp(15), Ui.dp(13), Ui.dp(15), Ui.dp(11));
             files.addView(Ui.text(certs.isEmpty() ? "关联证件" : "关联证件 · " + certs.size() + " 份", 13f, Ui.INK, false));
             int shown = Math.min(3, certs.size());
             for (int i = 0; i < shown; i++) {
                 final Data.Doc d = certs.get(i);
                 LinearLayout row = Ui.row();
                 row.setGravity(Gravity.CENTER_VERTICAL);
-                row.setMinimumHeight(Ui.dp(Ui.ROW_H_ONE));
+                row.setMinimumHeight(Ui.dp(62));
                 row.addView(ArchivePages.thumbTile(act, d, 40, 8));
                 LinearLayout ccol = Ui.col();
                 TextView nm = Ui.text(d.name, 13f, Ui.INK, true);
@@ -397,13 +386,14 @@ public final class MemberPages {
             }
             add(files, 13);
 
-            TextView edit = Ui.actionText("编辑资料", false);
+            TextView edit = Ui.pill("编辑资料", true);
+            edit.setGravity(Gravity.CENTER);
             Ui.tap(edit, v -> {
                 act.push(new MemberEdit(act, m, () -> {
                     reload();
                 }));
             });
-            add(edit, 8, Ui.dp(Ui.HIT));
+            add(edit, 8, Ui.dp(44));
 
             TextView out = Ui.ghost("移出家庭");
             out.setTextColor(Ui.DANGER);
@@ -420,16 +410,16 @@ public final class MemberPages {
                     Overlay.toast(act, m.name + " 已移出家庭");
                 });
             });
-            add(out, 11, Ui.dp(Ui.HIT));
+            add(out, 11, Ui.dp(44));
         }
 
         private LinearLayout infoRow(String label, String shown, final String raw, final String toast) {
             LinearLayout row = Ui.row();
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(Ui.ROW_H_ONE)));
-            row.addView(Ui.text(label, Ui.FS_ROW, Ui.TEXT, false));
+            row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(33)));
+            row.addView(Ui.text(label, 13f, Ui.INK2, false));
             row.addView(Ui.spacer());
-            row.addView(Ui.text(shown, Ui.FS_BODY, Ui.TEXT_2, false));
+            row.addView(Ui.text(shown, 13f, Ui.INK, false));
             if (raw == null) {
                 return row;
             }
@@ -594,8 +584,7 @@ public final class MemberPages {
         private TextView birthValue;
         private BirthPick pick = new BirthPick();
         private EditText idInput;
-        private int roleIdx = 2;
-        private LinearLayout roleTabs;
+        private Segment roleSegment;
         private LinearLayout phoneBox;
         private TextView birthAheadValue;
         private int aheadIdx;
@@ -611,26 +600,19 @@ public final class MemberPages {
             this.after = after;
         }
 
-        /** 角色：方向 B 文字 tab（替换白胶囊）。 */
-        private void renderRoleTabs(final String[] roles) {
-            roleTabs.removeAllViews();
-            roleTabs.addView(Ui.textTabs(roles, roleIdx, index -> {
-                roleIdx = index;
-                renderRoleTabs(roles);
-            }));
-        }
-
         @Override
         protected void build() {
             setRightAction(() -> {
                 save();
             });
 
-            // 方向 B：表单去卡，字段改下划线
+            LinearLayout card = Ui.card();
             nameInput = new EditText(Ui.ctx());
-            add(Ui.field("姓名", m == null ? "" : m.name, "成员姓名", nameInput), 4);
-            add(Ui.section("角色", null), 0);
-            LinearLayout card = Ui.col();
+            card.addView(Ui.fieldRow("姓名", m == null ? "" : m.name, "成员姓名", nameInput));
+            card.addView(Ui.divider());
+            TextView roleLabel = Ui.text("角色", 12.5f, Ui.INK2, false);
+            roleLabel.setPadding(0, Ui.dp(12), 0, Ui.dp(8));
+            card.addView(roleLabel);
             String[] roles = {"户主", "配偶", "子女", "长辈"};
             int idx = 2;
             if (m != null) {
@@ -640,47 +622,48 @@ public final class MemberPages {
                     }
                 }
             }
-            roleIdx = idx;
-            roleTabs = Ui.col();
-            renderRoleTabs(roles);
-            add(roleTabs, 4);
+            roleSegment = new Segment(Ui.ctx(), roles, idx);
+            card.addView(roleSegment);
+            card.addView(Ui.divider());
             pick = BirthPick.of(m);
             LinearLayout birthRow = Ui.row();
             birthRow.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
             birthRow.setContentDescription("出生日期");
-            birthRow.addView(Ui.text("出生日期", Ui.FS_ROW, Ui.TEXT, false),
-                    new LinearLayout.LayoutParams(Ui.dp(96), ViewGroup.LayoutParams.WRAP_CONTENT));
-            birthValue = Ui.text(pick.display(), Ui.FS_BODY, pick.empty() ? Ui.TEXT_MUTED : Ui.TEXT_2, false);
+            birthRow.addView(Ui.text("出生日期", 12.5f, Ui.INK2, false),
+                    new LinearLayout.LayoutParams(Ui.dp(86), ViewGroup.LayoutParams.WRAP_CONTENT));
+            birthValue = Ui.text(pick.display(), 13.5f, pick.empty() ? Ui.INK3 : Ui.INK, true);
             birthValue.setSingleLine(true);
             birthValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
             birthValue.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             birthRow.addView(birthValue, Ui.weight(0, 1f));
-            birthRow.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
-            Ui.tapRow(birthRow, v -> openBirthSheet());
-            add(birthRow, 0);
+            birthRow.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(birthRow, v -> openBirthSheet());
+            card.addView(birthRow);
+            card.addView(Ui.divider());
             aheadIdx = m == null ? -1 : m.birthAheadIdx;
             LinearLayout aheadRow = Ui.row();
             aheadRow.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
             aheadRow.setContentDescription("生日提前提醒");
-            aheadRow.addView(Ui.text("生日提前提醒", Ui.FS_ROW, Ui.TEXT, false),
-                    new LinearLayout.LayoutParams(Ui.dp(96), ViewGroup.LayoutParams.WRAP_CONTENT));
-            birthAheadValue = Ui.text(Data.aheadText(aheadIdx), Ui.FS_BODY, Ui.TEXT_2, false);
+            aheadRow.addView(Ui.text("生日提前提醒", 12.5f, Ui.INK2, false),
+                    new LinearLayout.LayoutParams(Ui.dp(86), ViewGroup.LayoutParams.WRAP_CONTENT));
+            birthAheadValue = Ui.text(Data.aheadText(aheadIdx), 13.5f, Ui.INK, true);
             birthAheadValue.setSingleLine(true);
             birthAheadValue.setEllipsize(android.text.TextUtils.TruncateAt.END);
             birthAheadValue.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             aheadRow.addView(birthAheadValue, Ui.weight(0, 1f));
-            aheadRow.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
-            Ui.tapRow(aheadRow, v -> pickBirthAhead());
-            add(aheadRow, 0);
-            add(Ui.divider(), 8);
+            aheadRow.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(aheadRow, v -> pickBirthAhead());
+            card.addView(aheadRow);
+            card.addView(Ui.divider());
             idInput = new EditText(Ui.ctx());
-            add(Ui.field("身份证号", m == null ? "" : m.id, "18 位身份证号", idInput), 8);
-            TextView hint = Ui.text("仅家人可见 · 只存本机", Ui.FS_META, Ui.TEXT_MUTED, false);
+            card.addView(Ui.fieldRow("身份证号", m == null ? "" : m.id, "18 位身份证号", idInput));
+            TextView hint = Ui.text("仅家人可见 · 只存本机", 10.5f, Ui.INK3, false);
             hint.setPadding(0, Ui.dp(6), 0, Ui.dp(8));
-            add(hint, 0);
+            card.addView(hint);
+            add(card, 4);
 
-            add(Ui.section("手机号", null), 0);
-            LinearLayout phoneCard = Ui.col();  // 方向 B：去卡
+            add(Ui.section("手机号", null), 8);
+            LinearLayout phoneCard = Ui.card();
             phoneBox = Ui.col();
             phoneCard.addView(phoneBox);
             if (m != null) {
@@ -1015,7 +998,7 @@ public final class MemberPages {
                 }
             }
             if (m == null) {
-                Data.Member nm = new Data.Member(name, roles[roleIdx], birth,
+                Data.Member nm = new Data.Member(name, roles[roleSegment.selected()], birth,
                         idInput.getText().toString().trim());
                 nm.phones.addAll(phones);
                 pick.applyTo(nm);
@@ -1026,7 +1009,7 @@ public final class MemberPages {
             } else {
                 String oldName = m.name;
                 m.name = name;
-                m.role = roles[roleIdx];
+                m.role = roles[roleSegment.selected()];
                 m.birth = birth;
                 pick.applyTo(m);
                 m.birthAheadIdx = aheadIdx;

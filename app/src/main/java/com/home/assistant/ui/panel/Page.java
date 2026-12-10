@@ -56,7 +56,7 @@ public abstract class Page extends FrameLayout {
         scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         scroll.setClipToPadding(false);
         body = Ui.col();
-        body.setPadding(Ui.dp(Ui.PAGE_PAD), Ui.dp(8), Ui.dp(Ui.PAGE_PAD), Ui.dp(32));
+        body.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(20), Ui.dp(30));
         scroll.addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         shell.addView(scroll, slp);
@@ -116,18 +116,18 @@ public abstract class Page extends FrameLayout {
         h.addView(v);
     }
 
-    /** 方向 B 页头：总高 76；返回热区 48（视觉 24）；标题顶层 28 / 二级页 22；右侧文字动作热区 48。 */
     private View header(String title, TextView right) {
         LinearLayout h = Ui.row();
-        h.setPadding(Ui.dp(Ui.PAGE_PAD), Ui.dp(8), Ui.dp(12), Ui.dp(12));
-        h.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(76)));
+        h.setPadding(Ui.dp(14), Ui.dp(6), Ui.dp(14), Ui.dp(6));
+        h.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(52)));
 
         back = new FrameLayout(getContext());
-        back.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(Ui.HIT), Ui.dp(Ui.HIT)));  // 热区 48，无底色
+        back.setBackground(Ui.bg(Ui.CARD, 16));
+        back.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(32), Ui.dp(32)));
         back.setVisibility(View.GONE);
         back.setContentDescription("返回");
-        IconView chev = Ui.icon("back", 24, Ui.INK);
-        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(Ui.dp(24), Ui.dp(24), Gravity.CENTER);
+        IconView chev = Ui.icon("back", 18, Ui.INK);
+        FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(Ui.dp(18), Ui.dp(18), Gravity.CENTER);
         back.addView(chev, ilp);
         back.setOnClickListener(v -> {
             if (!onBackPressed()) {
@@ -137,9 +137,10 @@ public abstract class Page extends FrameLayout {
         Motion.press(back);
         h.addView(back);
 
-        TextView t = Ui.title(title, Ui.FS_TAB_TITLE);
+        TextView t = Ui.title(title, 17f);
         t.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = Ui.dp(6);
         h.addView(t, tlp);
         titleView = t;
 
@@ -158,11 +159,8 @@ public abstract class Page extends FrameLayout {
         boolean pop = act.canPop();
         if (back != null) {
             back.setVisibility(pop ? View.VISIBLE : View.GONE);
-        }
-        if (titleView != null) {
-            titleView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, pop ? Ui.FS_PAGE_TITLE : Ui.FS_TAB_TITLE);
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) titleView.getLayoutParams();
-            lp.leftMargin = Ui.dp(pop ? 4 : 0);
+            lp.leftMargin = Ui.dp(pop ? 9 : 6);
             titleView.setLayoutParams(lp);
         }
         build();
@@ -219,14 +217,7 @@ public abstract class Page extends FrameLayout {
     }
 
     protected void add(View v, float topGapDp) {
-        // 保住调用方自带的高度：分割线/固定行高这类 WRAP_CONTENT 会被「内容不足一屏 + fillViewport」
-        // 二次测量成 EXACTLY(视口高) 的第一个子 View 吃掉全部剩余高度，后面兄弟被压成 0 高（批1 P0）。
-        int h = ViewGroup.LayoutParams.WRAP_CONTENT;
-        ViewGroup.LayoutParams cur = v.getLayoutParams();
-        if (cur != null && cur.height > 0) {
-            h = cur.height;
-        }
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.topMargin = Ui.dp(topGapDp);
         body.addView(v, lp);
     }
@@ -243,7 +234,7 @@ public abstract class Page extends FrameLayout {
     }
 
     protected void navInset() {
-        body.setPadding(Ui.dp(Ui.PAGE_PAD), Ui.dp(8), Ui.dp(Ui.PAGE_PAD), Ui.dp(108));
+        body.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(20), Ui.dp(118));
     }
 
     protected void focusGroup(final View group) {

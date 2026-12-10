@@ -36,27 +36,6 @@ public final class Motion {
         });
     }
 
-    /** 大行/大卡按压：scale 0.985 + 1.5% tint（按下 100ms / 抬起 160ms ease-out，不震动）。 */
-    public static void pressLarge(final View v) {
-        v.setClickable(true);
-        v.setOnTouchListener((view, e) -> {
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    view.animate().scaleX(0.985f).scaleY(0.985f).setDuration(100).setInterpolator(EASE).start();
-                    view.animate().alpha(0.985f).setDuration(100).start();
-                    break;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(160).setInterpolator(EASE).start();
-                    view.animate().alpha(1f).setDuration(160).start();
-                    break;
-                default:
-                    break;
-            }
-            return false;
-        });
-    }
-
     public static void pushStack(final View in, final View under, int width) {
         in.setTranslationX(width);
         in.animate().translationX(0f).setDuration(280).setInterpolator(EASE).start();

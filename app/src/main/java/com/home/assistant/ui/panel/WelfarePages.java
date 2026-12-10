@@ -75,49 +75,61 @@ public final class WelfarePages {
 
     public static class WelfareList extends Page {
         public WelfareList(HomeActivity a) {
-            super(a, "公司福利", "＋ 新增", null);
+            super(a, "公司福利", null, null);
         }
 
         @Override
         protected void build() {
-            // 方向 B：用页面级页头（二级页 22）承载标题与「＋ 新增」，不再自绘 17f 标题造成双标题
-            setRightAction(() -> {
+            LinearLayout head = Ui.row();
+            head.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
+            TextView title = Ui.title("公司福利", 17f);
+            title.setGravity(Gravity.CENTER_VERTICAL);
+            head.addView(title, Ui.weight(0, 1f));
+            TextView add = Ui.headerAction("＋ 新增");
+            Ui.tap(add, v -> {
                 if (Data.WELFARE.size() >= 20) {
                     Overlay.toast(act, "最多 20 张福利卡");
                     return;
                 }
                 act.push(new WelfareEdit(act, null, this::reload));
             });
+            head.addView(add);
+            add(head, 0);
 
             if (!Data.WELFARE.isEmpty()) {
-                TextView sub = Ui.text(Data.WELFARE.size() + " 张卡 · 点链接直接打开，卡号密码点一下复制", Ui.FS_META, Ui.TEXT_MUTED, false);
+                TextView sub = Ui.text(Data.WELFARE.size() + " 张卡 · 点链接直接打开，卡号密码点一下复制", 11f, Ui.INK3, false);
                 add(sub, 2);
             }
 
             if (Data.WELFARE.isEmpty()) {
-                // 方向 B 空态：无卡，图标 24 + 13/600 标题 + 11 说明
-                add(Ui.empty("wallet", "还没有福利卡", "点右上「新增」录入公司发的福利卡", null, null), 8);
+                LinearLayout empty = Ui.card(Ui.CARD, 14, 14);
+                TextView t = Ui.text("还没有福利卡", 12f, Ui.INK3, false);
+                t.setGravity(Gravity.CENTER);
+                empty.addView(t);
+                TextView tip = Ui.text("点右上「新增」录入公司发的福利卡", 10.5f, Ui.INK3, false);
+                tip.setGravity(Gravity.CENTER);
+                tip.setPadding(0, Ui.dp(6), 0, 0);
+                empty.addView(tip);
+                add(empty, 8);
                 return;
             }
 
             for (int i = 0; i < Data.WELFARE.size(); i++) {
-                if (i > 0) {
-                    add(Ui.divider(), 0);
-                }
-                add(card(Data.WELFARE.get(i)), i == 0 ? 4 : 0);
+                add(card(Data.WELFARE.get(i)), i == 0 ? 4 : 12);
             }
 
-            TextView footer = Ui.text("福利卡信息只存在本机；导出备份会一起带走", Ui.FS_META, Ui.TEXT_MUTED, false);
+            TextView footer = Ui.text("福利卡信息只存在本机；导出备份会一起带走", 10.5f, Ui.INK3, false);
             footer.setGravity(Gravity.CENTER);
             add(footer, 16);
         }
 
         private View card(final Data.WelfareCard w) {
-            LinearLayout card = Ui.col();  // 方向 B：福利列表去卡
-            LinearLayout top = Ui.rowBox();
-            top.addView(Ui.text(w.name, Ui.FS_ROW, Ui.TEXT, true), Ui.weight(0, 1f));
-            top.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
-            Ui.tapRow(top, v -> act.push(new WelfareEdit(act, w, this::reload)));
+            LinearLayout card = Ui.card(Ui.CARD, 16, 16);
+            LinearLayout top = Ui.row();
+            top.setPadding(0, Ui.dp(4), 0, Ui.dp(4));
+            top.addView(Ui.title(w.name, 15.5f), Ui.weight(0, 1f));
+            top.addView(Ui.icon("chev", 15, Ui.INK3));
+            Ui.tap(top, v -> act.push(new WelfareEdit(act, w, this::reload)));
             card.addView(top);
 
             if (w.link != null && !w.link.isEmpty()) {
@@ -138,11 +150,11 @@ public final class WelfarePages {
         private View row(String label, String value, boolean link, Runnable onTap, String copyToast) {
             LinearLayout row = Ui.row();
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setMinimumHeight(Ui.dp(Ui.ROW_H_ONE));
-            TextView l = Ui.text(label, Ui.FS_META, Ui.TEXT_MUTED, false);
+            row.setPadding(0, Ui.dp(9), 0, Ui.dp(9));
+            TextView l = Ui.text(label, 10.5f, Ui.INK3, false);
             LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(Ui.dp(70), ViewGroup.LayoutParams.WRAP_CONTENT);
             row.addView(l, llp);
-            TextView v = Ui.text(value, Ui.FS_BODY, link ? Ui.ACCENT_TEXT : Ui.TEXT_2, false);
+            TextView v = Ui.text(value, link ? 12f : 13f, link ? Ui.BRAND : Ui.INK, false);
             v.setSingleLine(true);
             v.setEllipsize(android.text.TextUtils.TruncateAt.END);
             row.addView(v, Ui.weight(0, 1f));
@@ -206,7 +218,7 @@ public final class WelfarePages {
             TextView hint = Ui.text("公司发的福利卡，卡号和密码只存在本机", 10.5f, Ui.INK3, false);
             add(hint, 2);
 
-            LinearLayout card = Ui.col();  // 方向 B：编辑表单去卡
+            LinearLayout card = Ui.card();
             card.addView(fieldRow("卡名称", editing == null ? "" : editing.name, "例如：京东 E 卡", nameInput = field()));
             card.addView(Ui.divider());
             card.addView(fieldRow("使用链接", editing == null ? "" : editing.link, "https://…", linkInput = field()));

@@ -50,7 +50,7 @@ public final class SyncPages {
         @Override
         protected void build() {
             add(Ui.section("服务器", null), 2);
-            LinearLayout card = Ui.col();  // 方向 B：去卡
+            LinearLayout card = Ui.card();
             card.addView(fieldRow("服务器地址", SyncPrefs.server(act), "http://192.168.1.10:8080", serverInput = input()));
             card.addView(Ui.divider());
             card.addView(fieldRow("账号", SyncPrefs.username(act), "admin", userInput = input()));
@@ -73,7 +73,7 @@ public final class SyncPages {
                     doLogin();
                 }
             });
-            add(loginBtn, 12, Ui.dp(Ui.HIT));
+            add(loginBtn, 12, Ui.dp(44));
 
             TextView syncBtn = Ui.ghost("立即同步");
             syncBtn.setGravity(Gravity.CENTER);
@@ -93,7 +93,7 @@ public final class SyncPages {
                     });
                 });
             });
-            add(syncBtn, 8, Ui.dp(Ui.HIT));
+            add(syncBtn, 8, Ui.dp(44));
 
             long last = SyncPrefs.lastSyncAt(act);
             TextView lastTxt = Ui.text(last == 0 ? "还没有同步过" : "上次同步 " + new SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(new Date(last)),
@@ -102,7 +102,7 @@ public final class SyncPages {
             add(lastTxt, 6);
 
             add(Ui.section("参与同步的类别", null), 16);
-            LinearLayout cats = Ui.col();  // 方向 B：类别区去卡
+            LinearLayout cats = Ui.card();
             for (int i = 0; i < CAT_LABELS.length; i++) {
                 final String key = CAT_LABELS[i][0];
                 final String label = CAT_LABELS[i][1];

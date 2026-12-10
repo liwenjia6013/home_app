@@ -84,7 +84,7 @@ public final class Overlay {
         clp.rightMargin = Ui.dp(24);
         layer.addView(card, clp);
 
-        card.addView(Ui.text(title, Ui.FS_HERO, Ui.TEXT, true));
+        card.addView(Ui.title(title, 17f));
         TextView s = Ui.body(sub);
         s.setPadding(0, Ui.dp(10), 0, Ui.dp(20));
         card.addView(s);
@@ -92,14 +92,14 @@ public final class Overlay {
         LinearLayout actions = Ui.row();
         TextView cancel = Ui.ghost("取消");
         cancel.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams ok1 = new LinearLayout.LayoutParams(0, Ui.dp(Ui.HIT), 1f);
+        LinearLayout.LayoutParams ok1 = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
         ok1.rightMargin = Ui.dp(10);
         actions.addView(cancel, ok1);
         final TextView ok = Ui.pill(okLabel, true);
         if (danger) {
             ok.setBackground(Ui.bg(Ui.DANGER, 12));
         }
-        LinearLayout.LayoutParams ok2 = new LinearLayout.LayoutParams(0, Ui.dp(Ui.HIT), 1f);
+        LinearLayout.LayoutParams ok2 = new LinearLayout.LayoutParams(0, Ui.dp(42), 1f);
         actions.addView(ok, ok2);
         card.addView(actions);
 

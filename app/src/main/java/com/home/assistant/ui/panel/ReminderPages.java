@@ -73,6 +73,7 @@ public final class ReminderPages {
         private TextView dayCount;
         private LinearLayout dayList;
         private LinearLayout upList;
+        private Segment upcomingSeg;
         private int upcomingMode = 0;
 
         public Reminders(HomeActivity a) {
@@ -102,14 +103,13 @@ public final class ReminderPages {
         }
 
         private LinearLayout dayCard() {
-            LinearLayout card = Ui.col();  // 方向 B：去卡
+            LinearLayout card = Ui.cardTight(Ui.CARD_TIGHT);
             LinearLayout head = Ui.row();
-            head.setPadding(0, Ui.dp(32), 0, Ui.dp(8));
-            head.setMinimumHeight(Ui.dp(32));
-            dayTitle = Ui.text("今天", Ui.FS_META, Ui.TEXT_MUTED, true);
+            head.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(40)));
+            dayTitle = Ui.text("今天", 13f, Ui.INK2, true);
             head.addView(dayTitle);
             head.addView(Ui.spacer());
-            dayCount = Ui.text("", Ui.FS_META, Ui.TEXT_MUTED, false);
+            dayCount = Ui.text("", 11f, Ui.INK3, false);
             head.addView(dayCount);
             card.addView(head);
             dayList = Ui.col();
@@ -118,21 +118,22 @@ public final class ReminderPages {
         }
 
         private LinearLayout upcomingCard() {
-            LinearLayout card = Ui.col();  // 方向 B：去卡
+            LinearLayout card = Ui.cardTight(Ui.CARD_TIGHT);
             LinearLayout head = Ui.row();
-            head.setPadding(0, Ui.dp(32), 0, Ui.dp(8));
-            head.setMinimumHeight(Ui.dp(32));
-            head.addView(Ui.text("未来提醒", Ui.FS_META, Ui.TEXT_MUTED, true));
+            head.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(40)));
+            head.addView(Ui.text("未来提醒", 13f, Ui.INK2, true));
             head.addView(Ui.spacer());
-            head.addView(Ui.textTabs(new String[]{"未来 7 天", "全部"}, upcomingMode, idx -> {
+            upcomingSeg = new Segment(Ui.ctx(), new String[]{"未来 7 天", "全部"}, upcomingMode);
+            head.addView(upcomingSeg, new LinearLayout.LayoutParams(Ui.dp(150), Ui.dp(40)));
+            card.addView(head);
+            upList = Ui.col();
+            card.addView(upList);
+            upcomingSeg.onSelect(idx -> {
                 upcomingMode = idx;
                 Data.set("upcomingMode", idx);
                 Store.save(act);
                 renderUpcoming();
-            }), new LinearLayout.LayoutParams(Ui.dp(150), ViewGroup.LayoutParams.WRAP_CONTENT));
-            card.addView(head);
-            upList = Ui.col();
-            card.addView(upList);
+            });
             return card;
         }
 
@@ -219,47 +220,50 @@ public final class ReminderPages {
         }
 
         private LinearLayout reminderRow(final Data.Reminder r) {
-            // 方向 B 行：高 72、时间 13 ACCENT_TEXT、标题 15/600、meta 11 TEXT_MUTED、chev 15
-            LinearLayout row = Ui.rowBox();
-            TextView time = Ui.text(r.time == null || r.time.isEmpty() ? "--:--" : r.time, Ui.FS_BODY, Ui.ACCENT_TEXT, true);
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(56));
+            TextView time = Ui.text(r.time == null || r.time.isEmpty() ? "--:--" : r.time, 12f, Ui.INK, true);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(Ui.dp(48), ViewGroup.LayoutParams.WRAP_CONTENT);
             row.addView(time, tlp);
             LinearLayout col = Ui.col();
-            TextView t = Ui.text(reminderTitle(r), Ui.FS_ROW, Ui.TEXT, true);
+            TextView t = Ui.text(reminderTitle(r), 13f, Ui.INK, true);
             t.setSingleLine(true);
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(t);
-            TextView meta = Ui.text(reminderMeta(r), Ui.FS_META, Ui.TEXT_MUTED, false);
+            TextView meta = Ui.text(reminderMeta(r), 10.5f, Ui.INK3, false);
             meta.setSingleLine(true);
             meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            meta.setPadding(0, Ui.dp(4), 0, 0);
+            meta.setPadding(0, Ui.dp(3), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Ui.dp(12);
             row.addView(col, lp);
-            row.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
-            Ui.tapRow(row, v -> act.push(new ReminderEdit(act, r, this::reload)));
+            row.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(row, v -> act.push(new ReminderEdit(act, r, this::reload)));
             return row;
         }
 
         private LinearLayout birthdayRow(final Data.Member m, String label) {
-            LinearLayout row = Ui.rowBox();
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(56));
             row.addView(Ui.smallPill("生日", Ui.TINT_WARM, Ui.BRAND));
             LinearLayout col = Ui.col();
-            TextView t = Ui.text(label, Ui.FS_ROW, Ui.TEXT, true);
+            TextView t = Ui.text(label, 13f, Ui.INK, true);
             t.setSingleLine(true);
             t.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(t);
-            TextView meta = Ui.text(birthdayMeta(m), Ui.FS_META, Ui.TEXT_MUTED, false);
+            TextView meta = Ui.text(birthdayMeta(m), 10.5f, Ui.INK3, false);
             meta.setSingleLine(true);
             meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
-            meta.setPadding(0, Ui.dp(4), 0, 0);
+            meta.setPadding(0, Ui.dp(3), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Ui.dp(8);
             row.addView(col, lp);
-            row.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
-            Ui.tapRow(row, v -> act.push(new MemberPages.MemberDetail(act, m)));
+            row.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(row, v -> act.push(new MemberPages.MemberDetail(act, m)));
             return row;
         }
 
@@ -281,7 +285,7 @@ public final class ReminderPages {
             dayTitle.setText(dateTitle(year, month, selectedDay));
             dayCount.setText(rows.isEmpty() ? "" : rows.size() + " 条");
             if (rows.isEmpty()) {
-                TextView empty = Ui.text("这一天没有提醒", Ui.FS_BODY, Ui.TEXT_MUTED, false);
+                TextView empty = Ui.text("这一天没有提醒", 12f, Ui.INK3, false);
                 empty.setGravity(Gravity.CENTER);
                 dayList.addView(empty, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(96)));
                 return;
@@ -321,7 +325,7 @@ public final class ReminderPages {
                 totalAll += rows.size();
             }
             if (totalAll == 0) {
-                TextView empty = Ui.text("接下来 7 天没有提醒", Ui.FS_BODY, Ui.TEXT_MUTED, false);
+                TextView empty = Ui.text("接下来 7 天没有提醒", 12f, Ui.INK3, false);
                 empty.setGravity(Gravity.CENTER);
                 upList.addView(empty, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(96)));
                 return;
@@ -432,45 +436,31 @@ public final class ReminderPages {
         }
 
         private void buildHead() {
-            // 方向 B：大标题 28 + 文字动作「新增」（热区 48），不再用固定 58 高胶囊头
             LinearLayout head = Ui.row();
-            head.setPadding(0, Ui.dp(4), 0, 0);
-            LinearLayout col = Ui.col();
-            col.addView(Ui.pageTitle("提醒"));
-            TextView sub = Ui.text(monthWeekText(), Ui.FS_BODY, Ui.TEXT_2, false);
-            sub.setPadding(0, Ui.dp(4), 0, 0);
-            col.addView(sub);
-            head.addView(col, Ui.weight(0, 1f));
+            // S13：页头显式固定 58（8 上 / 10 下 + 40 高控件），A/B 两态同一个 head，切换不跳
+            head.setPadding(0, Ui.dp(8), 0, Ui.dp(10));
+            head.addView(Ui.title("提醒", 24f), Ui.weight(0, 1f));
 
-            TextView add = Ui.actionText("＋ 新增", false);
+            TextView add = Ui.headerAction("＋ 新增提醒");
             Ui.tap(add, v -> act.push(new ReminderEdit(act, null, this::reload)));
             head.addView(add);
-            add(head, 8);
-        }
-
-        /** 副题：当前月 + 第几周（按当月 1 日星期位算）。 */
-        private String monthWeekText() {
-            Calendar c = Calendar.getInstance();
-            c.set(Data.year(), Data.month() - 1, 1);
-            int firstDow = c.get(Calendar.DAY_OF_WEEK);
-            int week = (Data.day() + firstDow - 2) / 7 + 1;
-            return Data.month() + "月 · 第" + week + "周";
+            add(head, 0, Ui.dp(58));
         }
 
         /** S7：通知被关闭时把后果和重新开启的入口直接摆在提醒页顶部，不靠用户自己在设置里找。 */
         private LinearLayout notifyCard() {
-            LinearLayout warn = Ui.row();  // 方向 B：去卡，直接铺在暖白底上
+            LinearLayout warn = Ui.card();
             LinearLayout wrow = Ui.row();
             wrow.addView(Ui.iconTile("bell", 34, Ui.TINT_WARM, Ui.BRAND));
             LinearLayout wcol = Ui.col();
-            wcol.addView(Ui.text("通知已关闭，提醒不会弹出", Ui.FS_ROW, Ui.TEXT, true));
-            TextView wsub = Ui.text("点这里重新开启（也可以去 设置 › 提醒通知）", Ui.FS_META, Ui.TEXT_MUTED, false);
+            wcol.addView(Ui.text("通知已关闭，提醒不会弹出", 13f, Ui.INK, true));
+            TextView wsub = Ui.text("点这里重新开启（也可以去 设置 › 提醒通知）", 10.5f, Ui.INK3, false);
             wsub.setPadding(0, Ui.dp(4), 0, 0);
             wcol.addView(wsub);
             LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             wlp.leftMargin = Ui.dp(12);
             wrow.addView(wcol, wlp);
-            wrow.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
+            wrow.addView(Ui.icon("chev", 14, Ui.INK3));
             warn.addView(wrow);
             Ui.tap(warn, v -> Notify.ask(act));
             return warn;
@@ -481,7 +471,7 @@ public final class ReminderPages {
          * 12 月是 5 行（282 高），6 行月份 322 高、整页滚动（标准 6 的注明）。
          */
         private LinearLayout calendarCard() {
-            LinearLayout cal = Ui.col();  // 方向 B：月历去卡，直接铺在暖白底上
+            LinearLayout cal = Ui.cardTight(Ui.CARD_TIGHT);
 
             LinearLayout calHead = Ui.row();
             monthLabel = Ui.text(year + "年" + month + "月", 13f, Ui.INK2, true);
@@ -504,7 +494,7 @@ public final class ReminderPages {
             wlp.topMargin = Ui.dp(6);
             String[] names = {"日", "一", "二", "三", "四", "五", "六"};
             for (String n : names) {
-                TextView w = Ui.text(n, Ui.FS_META, Ui.TEXT_MUTED, false);
+                TextView w = Ui.text(n, 10.5f, Ui.INK3, false);
                 w.setGravity(Gravity.CENTER);
                 week.addView(w, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
             }
@@ -591,7 +581,7 @@ public final class ReminderPages {
                         // S19：非本月日期 ink-3、不可点、不参与打点
                         int other = day < 1 ? prevDays + day : day - days;
                         int otherMonth = day < 1 ? (month == 1 ? 12 : month - 1) : (month == 12 ? 1 : month + 1);
-                        TextView num = Ui.text(String.valueOf(other), 12f, Ui.TEXT_MUTED, false);
+                        TextView num = Ui.text(String.valueOf(other), 12.5f, Ui.INK3, false);
                         num.setGravity(Gravity.CENTER);
                         cell.addView(num, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
@@ -614,8 +604,8 @@ public final class ReminderPages {
                             ring.setBackground(Ui.strokeBg(0x00000000, 15, Ui.BRAND, 1));
                             cell.addView(ring, new FrameLayout.LayoutParams(Ui.dp(30), Ui.dp(30), Gravity.CENTER));
                         }
-                        TextView num = Ui.text(String.valueOf(day), 12f,
-                                isSelected ? 0xFFFFFFFF : Ui.TEXT, isSelected);
+                        TextView num = Ui.text(String.valueOf(day), 12.5f,
+                                isSelected ? 0xFFFFFFFF : Ui.INK, isSelected);
                         num.setGravity(Gravity.CENTER);
                         cell.addView(num, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER));
@@ -634,7 +624,7 @@ public final class ReminderPages {
                         final int dayIndex = day;
                         cell.setOnClickListener(v -> selectDay(dayIndex));
                     }
-                    weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(Ui.HIT), 1f));
+                    weekRow.addView(cell, new LinearLayout.LayoutParams(0, Ui.dp(40), 1f));
                 }
                 grid.addView(weekRow);
             }
@@ -698,10 +688,8 @@ public final class ReminderPages {
         private LinearLayout customBox;
         private LinearLayout titleBlock;
         private TextView errorText;
-        private int repeatIdx = 0;
-        private LinearLayout repeatTabs;
-        private int aheadSel = 0;
-        private LinearLayout aheadTabs;
+        private Segment segment;
+        private Segment aheadSegment;
         private EditText repeatNInput;
         private Segment unitSegment;
         private LinearLayout customRow;
@@ -737,12 +725,12 @@ public final class ReminderPages {
             }
 
             // 卡片 1：提醒事项 + 备注（提醒事项字段块整体描红是 D 屏错误态）
-            LinearLayout card = Ui.col();  // 方向 B：表单去卡
+            LinearLayout card = Ui.cardTight(Ui.CARD_EDIT);
             titleBlock = Ui.col();
-            titleBlock.addView(Ui.text("提醒事项", Ui.FS_META, Ui.TEXT_MUTED, false));
+            titleBlock.addView(Ui.text("提醒事项", 10.5f, Ui.INK3, false));
             titleInput = inputField(editing == null ? "" : plainTitle(editing.title));
             titleInput.setHint("例如：续宽带年费");
-            titleInput.setHintTextColor(Ui.TEXT_MUTED);
+            titleInput.setHintTextColor(Ui.INK3);
             titleBlock.addView(titleInput);
             card.addView(titleBlock);
             errorText = Ui.text("提醒事项不能为空", 11f, Ui.DANGER, false);
@@ -750,14 +738,14 @@ public final class ReminderPages {
             errorText.setVisibility(View.GONE);
             card.addView(errorText);
             card.addView(Ui.divider());
-            TextView noteLabel = Ui.text("备注", Ui.FS_META, Ui.TEXT_MUTED, false);
+            TextView noteLabel = Ui.text("备注", 10.5f, Ui.INK3, false);
             noteLabel.setPadding(0, Ui.dp(10), 0, 0);
             card.addView(noteLabel);
             noteInput = new EditText(Ui.ctx());
             noteInput.setHint("宽带账号、客服电话这类要一起想起来的信息");
-            noteInput.setHintTextColor(Ui.TEXT_MUTED);
-            noteInput.setTextColor(Ui.TEXT);
-            noteInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, Ui.FS_BODY);
+            noteInput.setHintTextColor(Ui.INK3);
+            noteInput.setTextColor(Ui.INK);
+            noteInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             noteInput.setBackground(null);
             noteInput.setLineSpacing(Ui.dp(5), 1f);
             noteInput.setPadding(0, Ui.dp(8), 0, Ui.dp(6));
@@ -770,12 +758,13 @@ public final class ReminderPages {
             add(card, 4);
 
             // 卡片 2：日期 + 时间
-            LinearLayout time = Ui.col();  // 方向 B：去卡
-            LinearLayout timeRow = Ui.rowBoxOne();
-            timeRow.addView(Ui.text("日期", Ui.FS_ROW, Ui.TEXT, false), Ui.weight(0, 1f));
-            dateLabel = Ui.text(year + "年" + month + "月" + day + "日", Ui.FS_BODY, Ui.TEXT_2, false);
+            LinearLayout time = Ui.cardTight(Ui.CARD_EDIT);
+            LinearLayout timeRow = Ui.row();
+            timeRow.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+            timeRow.addView(Ui.text("日期", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
+            dateLabel = Ui.text(year + "年" + month + "月" + day + "日", 13.5f, Ui.INK, true);
             timeRow.addView(dateLabel);
-            timeRow.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
+            timeRow.addView(Ui.icon("chev", 14, Ui.INK3));
             Ui.tap(timeRow, v -> {
                 new DatePickerDialog(act, (picker, y, m, d) -> {
                     year = y;
@@ -786,12 +775,13 @@ public final class ReminderPages {
             });
             time.addView(timeRow);
             time.addView(Ui.divider());
-            LinearLayout clockRow = Ui.rowBoxOne();  // 方向 B：与日期行一致 64 真行
-            clockRow.addView(Ui.text("时间", Ui.FS_ROW, Ui.TEXT, false), Ui.weight(0, 1f));
-            clockLabel = Ui.text(two(hour) + ":" + two(minute), Ui.FS_BODY, Ui.TEXT_2, false);
+            LinearLayout clockRow = Ui.row();
+            clockRow.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+            clockRow.addView(Ui.text("时间", 12.5f, Ui.INK3, false), Ui.weight(0, 1f));
+            clockLabel = Ui.text(two(hour) + ":" + two(minute), 13.5f, Ui.INK, true);
             clockRow.addView(clockLabel);
-            clockRow.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
-            Ui.tapRow(clockRow, v -> {
+            clockRow.addView(Ui.icon("chev", 14, Ui.INK3));
+            Ui.tap(clockRow, v -> {
                 new TimePickerDialog(act, (picker, h, m) -> {
                     hour = h;
                     minute = m;
@@ -802,28 +792,38 @@ public final class ReminderPages {
             add(time, Ui.GAP_EDIT);
 
             // 卡片 3：重复规则（4 段：不重复 / 每天 / 每周 / 自定义；自定义展开「每 N 天/周/月/年」）
-            add(Ui.section("重复规则", null), 0);
-            repeatIdx = editing == null ? 0 : editing.repeatIndex;
-            repeatTabs = Ui.col();
-            renderRepeatTabs();
-            add(repeatTabs, 0);
+            LinearLayout repeat = Ui.cardTight(Ui.CARD_EDIT);
+            repeat.addView(Ui.text("重复规则", 10.5f, Ui.INK3, false));
+            segment = new Segment(Ui.ctx(), new String[]{"不重复", "每天", "每周", "自定义"},
+                    editing == null ? 0 : editing.repeatIndex);
+            LinearLayout.LayoutParams segLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            segLp.topMargin = Ui.dp(10);
+            repeat.addView(segment, segLp);
             customBox = Ui.col();
-            add(customBox, 0);
-            renderCustom(repeatIdx == 3);
+            repeat.addView(customBox);
+            add(repeat, Ui.GAP_EDIT);
+            segment.onSelect(index -> renderCustom(index == 3));
+            renderCustom(segment.selected() == 3);
 
             // 卡片 4：提前提醒（4 段：不提前 / 提前 1 天 / 提前 3 天 / 提前 7 天）
-            add(Ui.section("提前提醒", null), 0);
+            LinearLayout ahead = Ui.cardTight(Ui.CARD_EDIT);
+            ahead.addView(Ui.text("提前提醒", 10.5f, Ui.INK3, false));
             int aheadIdx = editing == null ? -1 : editing.aheadIdx;
-            aheadSel = Data.aheadIndex(aheadIdx);
-            aheadTabs = Ui.col();
-            renderAheadTabs();
-            add(aheadTabs, 0);
-            TextView aheadHint = Ui.text("「不提前」＝当天到点提醒", Ui.FS_META, Ui.TEXT_MUTED, false);
+            aheadSegment = new Segment(Ui.ctx(), Data.AHEAD_LABELS, Data.aheadIndex(aheadIdx));
+            LinearLayout.LayoutParams aheadLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            aheadLp.topMargin = Ui.dp(10);
+            ahead.addView(aheadSegment, aheadLp);
+            TextView aheadHint = Ui.text("「不提前」＝当天到点提醒", 10.5f, Ui.INK3, false);
             aheadHint.setPadding(0, Ui.dp(6), 0, 0);
-            add(aheadHint, 0);
+            ahead.addView(aheadHint);
+            add(ahead, Ui.GAP_EDIT);
 
             if (editing != null) {
-                TextView del = Ui.actionText("删除这条提醒", true);  // 方向 B：文字动作，危险色
+                TextView del = Ui.ghost("删除这条提醒");
+                del.setTextColor(Ui.DANGER);
+                del.setGravity(Gravity.CENTER);
                 Ui.tap(del, v -> {
                     Overlay.confirm(act, "删除「" + plainTitle(editing.title) + "」？", "删掉后不会再提醒。", "删除", true, () -> {
                         Data.REMINDERS.remove(editing);
@@ -897,23 +897,6 @@ public final class ReminderPages {
             e.setPadding(0, Ui.dp(8), 0, Ui.dp(6));
             e.setSingleLine(true);
             return e;
-        }
-
-        private void renderRepeatTabs() {
-            repeatTabs.removeAllViews();
-            repeatTabs.addView(Ui.textTabs(new String[]{"不重复", "每天", "每周", "自定义"}, repeatIdx, index -> {
-                repeatIdx = index;
-                renderRepeatTabs();
-                renderCustom(index == 3);
-            }));
-        }
-
-        private void renderAheadTabs() {
-            aheadTabs.removeAllViews();
-            aheadTabs.addView(Ui.textTabs(Data.AHEAD_LABELS, aheadSel, index -> {
-                aheadSel = index;
-                renderAheadTabs();
-            }));
         }
 
         private void renderCustom(boolean show) {
@@ -1026,7 +1009,7 @@ public final class ReminderPages {
                 return;
             }
             clearTitleError();
-            int repeatIndex = repeatIdx;
+            int repeatIndex = segment.selected();
             int repeatN = 1;
             int repeatUnit = Data.UNIT_YEAR;
             if (repeatIndex == Data.REPEAT_CUSTOM) {
@@ -1044,7 +1027,7 @@ public final class ReminderPages {
                 repeatN = n;
                 repeatUnit = unitSegment == null ? Data.UNIT_YEAR : unitSegment.selected();
             }
-            int aheadIdx = aheadSel < 0 || aheadSel >= Data.AHEAD_DAYS.length ? -1 : Data.AHEAD_DAYS[aheadSel];
+            int aheadIdx = aheadSegment == null ? -1 : Data.AHEAD_DAYS[aheadSegment.selected()];
             String when = when(year, month, day, hour, minute);
             String date = year + "年" + month + "月" + day + "日";
             String clock = two(hour) + ":" + two(minute);

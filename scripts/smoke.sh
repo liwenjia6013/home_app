@@ -262,15 +262,15 @@ PY
 echo "== 一级 Tab + 全新安装空状态（交付包不含演示数据）"
 expect "家庭档案"
 # 房产信息卡直接放在档案页首屏（原二级页取消），下面三张入口卡进合同/证件/备忘
-expect "点开填写小区与户型"; expect "还没填写家庭住址，点开补充"
-expect "合同文件"; expect "公司福利"
-expect "证件资料"; expect "家庭备忘"
+expect "点开填写小区与户型"; expect "家庭住址"; expect "还没填写，点开补充"
+expect "合同文件"; expect "还没有合同，点这里上传"
+expect "证件资料"; expect "还没有证件，点这里上传"
 expect "公司福利"; expect "福利卡号和密码，点一下复制"
 expect "家庭备忘"; expect "还没有备忘，点这里写一条"
 # 页头标题已定为「提醒」；本轮起账单/空态卡/家人生日卡都删，日历下方是「当日提醒」「未来提醒」
-tap_text "提醒"; expect "回到今天"; expect "今天"; expect "未来提醒"; expect "＋ 新增"
+tap_text "提醒"; expect "回到今天"; expect "今天"; expect "未来提醒"; expect "＋ 新增提醒"
 expect "这一天没有提醒"; expect "接下来 7 天没有提醒"
-tap_text "成员"; expect "家庭成员"; expect "还没有添加家庭成员"
+tap_text "成员"; expect "家庭成员"; expect "0 位成员"; expect "还没有添加家庭成员"
 tap_text "设置"; expect "账号与安全"
 # 设置页减两项：「缴费记录」「个人与系统」都删了，0 命中
 if grep -qE "缴费记录|个人与系统" "$XML"; then
@@ -308,14 +308,14 @@ tap_text "档案"
 # 房产卡点整卡进 PropertyInfo 编辑页（无「房产信息」二级页）；合同/证件页各自进出
 tap_text "点开填写小区与户型"; expect "小区名称"; expect "房号"; expect "户型"; expect "家庭住址"; expect "保存"
 tap_text "返回"; expect "家庭档案"
-tap_text "合同文件"; expect "还没有合同"; expect "点右上角「上传」添加合同文件"
+tap_text "合同文件"; expect "还没有合同"; expect "还没有合同，点右上角上传"
 tap_text "上传"; sleep 1
 expect "添加档案 · 单份不超过 20 MB"; expect "从文件选择"; expect "从相册选择"
 "$ADB" shell input keyevent KEYCODE_BACK; sleep 1
 mark_dirty
 expect "合同文件"
 tap_text "返回"; expect "家庭档案"
-tap_text "证件资料"; expect "还没有证件"; expect "点右上角「上传」添加证件图片或 PDF"
+tap_text "证件资料"; expect "还没有证件"; expect "还没有证件，点右上角上传"
 tap_text "返回"; expect "家庭档案"
 tap_text "公司福利"; expect "还没有福利卡"; expect "点右上「新增」录入公司发的福利卡"; expect "＋ 新增"
 tap_text "返回"; expect "家庭档案"
@@ -325,7 +325,7 @@ tap_text "家庭备忘"; tap_text "新建"
 expect "加粗"; expect "斜体"; expect "列表"; expect "标题"
 tap_text "返回"; expect "家庭备忘"
 # 0 条笔记时搜索框/分段/计数行全隐藏，只剩空态卡
-expect "还没有笔记"; expect "点右上角「新建」写第一条"
+expect "还没有笔记，新建第一条"
 tap_text "返回"; expect "家庭档案"
 
 echo "== 成员出生日期：改成点选选择器（不再手输，选不出非法组合）"
@@ -368,7 +368,7 @@ tap_text "下一月"; expect "$NEXT_YM"
 tap_text "回到今天"; expect "$YM"
 tap_text "提醒"
 echo "== 新增提醒编辑页（C/D 屏）"
-tap_text "＋ 新增"
+tap_text "＋ 新增提醒"
 expect "重复规则"; expect "提前提醒"; expect "保存提醒"
 expect "不重复"; expect "每天"; expect "每周"; expect "自定义"
 expect "不提前"; expect "提前 1 天"; expect "提前 3 天"; expect "提前 7 天"

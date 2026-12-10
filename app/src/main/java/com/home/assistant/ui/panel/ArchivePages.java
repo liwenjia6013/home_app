@@ -171,66 +171,118 @@ public final class ArchivePages {
         protected void build() {
             navInset();
 
-            // 方向 B：大标题 28，内容去卡，靠留白 + 1px 分割线分层
-            add(Ui.pageTitle("家庭档案"), 8);
+            // 页头：只留标题（右上头像快捷入口已删），按提醒页写法 padding 8/10 + 固定高 58
+            LinearLayout head = Ui.row();
+            head.setPadding(0, Ui.dp(8), 0, Ui.dp(10));
+            head.addView(Ui.title("家庭档案", 24f), Ui.weight(0, 1f));
+            add(head, 0, Ui.dp(58));
 
             // 数据读不出来时先示警，不能让用户以为档案真的空了（不自动覆盖损坏文件）
             if (Data.CORRUPT) {
                 add(warnCard("本机数据无法读取，可从云端备份恢复", "去数据与备份",
-                        () -> act.push(new SettingPages.Backup(act))), 20);
+                        () -> act.push(new SettingPages.Backup(act))), 14);
             }
 
-            add(heroBlock(), 20);
-            add(Ui.divider(), 8);
-            add(entryRow("合同文件", contractsSub(), () -> act.push(new Contracts(act))));
-            add(Ui.divider());
-            add(entryRow("证件资料", certsSub(), () -> act.push(new Certs(act))));
-            add(Ui.divider());
-            add(entryRow("公司福利", welfareSub(), () -> act.push(new WelfarePages.WelfareList(act))));
-            add(Ui.divider());
-            add(entryRow("家庭备忘", memoSubText(), () -> act.push(new NotePages.Notes(act))));
+            // 房产信息卡直接放在档案页首屏（原 PropertyHome 二级页取消）；下面四张入口卡进合同/证件/福利/备忘
+            add(houseCard(), 12);
+            add(entryCard("folder", Ui.TINT_SAND, "合同文件", contractsSub(), v -> act.push(new Contracts(act))), 16, Ui.dp(92));
+            add(entryCard("shield", Ui.TINT_SAND, "证件资料", certsSub(), v -> act.push(new Certs(act))), 12, Ui.dp(92));
+            add(entryCard("wallet", Ui.TINT_CLAY, "公司福利", welfareSub(), v -> act.push(new WelfarePages.WelfareList(act))), 12, Ui.dp(92));
+            add(entryCard("pin", Ui.TINT_CLAY, "家庭备忘", memoSubText(), v -> act.push(new NotePages.Notes(act))), 12, Ui.dp(92));
 
             String saveErr = Store.saveError();
             if (!saveErr.isEmpty()) {
-                add(warnCard(saveErr, "去数据与备份", () -> act.push(new SettingPages.Backup(act))), 20);
+                add(warnCard(saveErr, "去数据与备份", () -> act.push(new SettingPages.Backup(act))), 10);
             }
         }
 
-        /** 房产 hero：户名 20 + 地址 13 + 属性 11，无卡（整块点进房产信息）。 */
-        private View heroBlock() {
-            LinearLayout box = Ui.col();
-            box.setPadding(0, Ui.dp(4), 0, 0);
+        /** 房产卡：房产块（点进 PropertyInfo）+ 分割线 + 家庭住址行（点行编辑、右侧图标复制）。 */
+        private LinearLayout houseCard() {
+            LinearLayout card = Ui.card();
+            LinearLayout r = Ui.row();
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            // 方案 A：图与分割线之间补 12dp 下留白，避免图压在分割线上
+            r.setPadding(0, 0, 0, Ui.dp(12));
+            r.addView(Ui.rounded(R.drawable.property, 84, 60, 12));
+            LinearLayout col = Ui.col();
             boolean noHouse = Data.PROPERTY.name.isEmpty() && Data.PROPERTY.room.isEmpty();
             boolean noDetail = noHouse && Data.PROPERTY.area.isEmpty() && Data.PROPERTY.layout.isEmpty();
-            TextView name = Ui.text(noHouse ? "点开填写小区与户型" : Data.PROPERTY.house(), Ui.FS_HERO, Ui.TEXT, true);
-            name.setSingleLine(true);
-            name.setEllipsize(TextUtils.TruncateAt.END);
-            box.addView(name);
-            boolean hasAddr = Data.PROPERTY.address != null && !Data.PROPERTY.address.isEmpty();
-            TextView addr = Ui.text(hasAddr ? Data.PROPERTY.address : "还没填写家庭住址，点开补充",
-                    Ui.FS_BODY, hasAddr ? Ui.TEXT_2 : Ui.TEXT_MUTED, false);
+            TextView houseTitle = Ui.title(noHouse ? "点开填写小区与户型" : Data.PROPERTY.house(), 15.5f);
+            houseTitle.setSingleLine(true);
+            houseTitle.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(houseTitle);
+            TextView meta = Ui.text(noDetail ? "小区 · 面积 · 户型待补充" : Data.PROPERTY.meta(), 11.5f, Ui.INK2, false);
+            meta.setPadding(0, Ui.dp(5), 0, 0);
+            col.addView(meta);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(12);
+            r.addView(col, lp);
+            LinearLayout.LayoutParams chevLp = new LinearLayout.LayoutParams(Ui.dp(15), Ui.dp(15));
+            chevLp.leftMargin = Ui.dp(12);
+            r.addView(Ui.icon("chev", 15, Ui.INK3), chevLp);
+            card.addView(r);
+            card.addView(Ui.divider());
+            card.addView(addressRow());
+            Ui.tap(card, v -> act.push(new PropertyInfo(act, this::reload)));
+            return card;
+        }
+        /** 家庭住址行：点整行进编辑，右侧 44×44 图标复制；空态引导文案、图标置灰。 */
+        private LinearLayout addressRow() {
+            boolean hasAddr = !Data.PROPERTY.address.isEmpty();
+            LinearLayout row = Ui.row();
+            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            LinearLayout col = Ui.col();
+            col.addView(Ui.text("家庭住址", 10.5f, Ui.INK3, false));
+            TextView addr = Ui.text(hasAddr ? Data.PROPERTY.address : "还没填写，点开补充",
+                    13f, hasAddr ? Ui.INK : Ui.INK3, false);
             addr.setSingleLine(true);
             addr.setEllipsize(TextUtils.TruncateAt.END);
-            addr.setPadding(0, Ui.dp(6), 0, 0);
-            box.addView(addr);
-            if (!noDetail) {
-                TextView meta = Ui.text(Data.PROPERTY.meta(), Ui.FS_META, Ui.TEXT_MUTED, false);
-                meta.setPadding(0, Ui.dp(5), 0, 0);
-                box.addView(meta);
-            }
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            box.setLayoutParams(lp);
-            Ui.tapRow(box, v -> act.push(new PropertyInfo(act, this::reload)));
-            return box;
+            addr.setPadding(0, Ui.dp(4), 0, 0);
+            col.addView(addr);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            row.addView(col, lp);
+            FrameLayout copyBox = new FrameLayout(Ui.ctx());
+            copyBox.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44)));
+            View copy = Ui.icon("copy", 17, hasAddr ? Ui.INK3 : 0xFFD9CFC0);
+            copyBox.addView(copy, new FrameLayout.LayoutParams(Ui.dp(17), Ui.dp(17), Gravity.CENTER));
+            Ui.tap(copyBox, v -> {
+                if (!hasAddr) {
+                    Overlay.toast(act, "还没有填写住址");
+                    return;
+                }
+                Overlay.copy(act, Data.PROPERTY.address, "已复制家庭住址");
+            });
+            row.addView(copyBox);
+            Ui.tap(row, v -> act.push(new PropertyInfo(act, this::reload)));
+            return row;
         }
 
-        /** 入口行：72 高、标题 15/600 + 副行 13、右侧 chev，无卡。 */
-        private View entryRow(String title, String sub, final Runnable l) {
-            LinearLayout r = Ui.listRow(title, sub, null, true);
-            Ui.tapRow(r, v -> l.run());
-            return r;
+        /** 入口卡：350×96、图标块 44、标题 15.5/700、副行 11.5/ink-2 单行省略、chev。 */
+        private View entryCard(String icon, int tintBg, String title, String sub, View.OnClickListener l) {
+            LinearLayout card = Ui.card(Ui.CARD, 16, 16);
+            LinearLayout row = Ui.row();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.addView(Ui.iconTile(icon, 44, tintBg, Ui.INK));
+            LinearLayout col = Ui.col();
+            col.addView(Ui.title(title, 15.5f));
+            TextView s = Ui.text(sub, 11.5f, Ui.INK2, false);
+            s.setSingleLine(true);
+            s.setEllipsize(TextUtils.TruncateAt.END);
+            s.setPadding(0, Ui.dp(3), 0, 0);
+            col.addView(s);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.leftMargin = Ui.dp(12);
+            row.addView(col, lp);
+            row.addView(Ui.icon("chev", 15, Ui.INK3));
+            card.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT));
+            Ui.tap(card, l);
+            return card;
         }
 
+
+
+        /** 合同入口副行：N 份 · 最近 MM-DD（最近=该组 date 的 max）。 */
         private String contractsSub() {
             return docGroupSub(Data.CONTRACTS, "还没有合同，点这里上传");
         }
@@ -479,7 +531,7 @@ public final class ArchivePages {
                 initUpload();
                 setRightLabel("上传");
             }
-            TextView sub = Ui.text(Data.CONTRACTS.isEmpty() ? "" : "共 " + docGroupSub(Data.CONTRACTS, ""), Ui.FS_META, Ui.TEXT_MUTED, false);
+            TextView sub = Ui.text(Data.CONTRACTS.isEmpty() ? "还没有合同" : "共 " + docGroupSub(Data.CONTRACTS, ""), 11f, Ui.INK3, false);
             if (multi) {
                 sub.setVisibility(View.GONE);
             }
@@ -489,7 +541,7 @@ public final class ArchivePages {
             add(selBar, 0);
             renderSelBar();
 
-            LinearLayout group = Ui.col();  // 方向 B：去卡，整行 + 分割线
+            LinearLayout group = Ui.card();
             scroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
                 if (openRow != null && openRow.isOpen()) {
                     openRow.close();
@@ -500,7 +552,7 @@ public final class ArchivePages {
                 final Data.Doc d = Data.CONTRACTS.get(i);
                 LinearLayout row = docRow(d, multi && sel.contains(d));
                 if (multi) {
-                    Ui.tapRow(row, v -> toggleSel(d));
+                    Ui.tap(row, v -> toggleSel(d));
                     row.setOnLongClickListener(v -> {
                         toggleSel(d);
                         return true;
@@ -533,7 +585,7 @@ public final class ArchivePages {
                 }
             }
             if (Data.CONTRACTS.isEmpty()) {
-                group.addView(Ui.empty("file", "还没有合同", "点右上角「上传」添加合同文件", null, null));
+                group.addView(Ui.text("还没有合同，点右上角上传", 12f, Ui.INK3, false));
             }
             add(group, 8);
         }
@@ -551,20 +603,19 @@ public final class ArchivePages {
         }
 
         private LinearLayout docRow(final Data.Doc d, boolean selected) {
-            // 方向 B：去卡整行、固定高 72；选中态用浅暖底
             LinearLayout row = Ui.row();
-            row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(Ui.ROW_H)));
-            if (selected) {
-                row.setBackgroundColor(Ui.TINT_WARM);
-            }
-            row.addView(thumbTile(act, d, 48, 10));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setMinimumHeight(Ui.dp(62));
+            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            // 非选中态给不透明白底（同卡片色+圆角），盖住 SwipeRow 的红底，未滑动时不透出
+            row.setBackground(Ui.bg(selected ? Ui.TINT_WARM : Ui.CARD, 16));
+            row.addView(thumbTile(act, d, 40, 8));
             LinearLayout col = Ui.col();
-            TextView nm = Ui.text(d.name, Ui.FS_ROW, Ui.TEXT, true);
+            TextView nm = Ui.text(d.name, 13.5f, Ui.INK, true);
             nm.setSingleLine(true);
             nm.setEllipsize(TextUtils.TruncateAt.END);
             col.addView(nm);
-            String metaText = d.hasFile() ? Data.sizeText(d.size) + " · " + d.date : d.note;
-            TextView meta = Ui.text(metaText, Ui.FS_META, Ui.TEXT_MUTED, false);
+            TextView meta = Ui.text(d.note, 10.5f, Ui.INK3, false);
             meta.setPadding(0, Ui.dp(4), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
@@ -573,8 +624,8 @@ public final class ArchivePages {
             if (multi) {
                 row.addView(check(d));
             } else {
-                row.addView(Ui.icon("chev", 15, Ui.TEXT_MUTED));
-                Ui.tapRow(row, v -> {
+                row.addView(Ui.icon("chev", 14, Ui.INK3));
+                Ui.tap(row, v -> {
                     if (openRow != null && openRow.isOpen()) {
                         openRow.close();
                         openRow = null;
@@ -701,7 +752,7 @@ public final class ArchivePages {
                 initUpload();
                 setRightLabel("上传");
             }
-            TextView sub = Ui.text(Data.CERTS.isEmpty() ? "" : "共 " + docGroupSub(Data.CERTS, ""), Ui.FS_META, Ui.TEXT_MUTED, false);
+            TextView sub = Ui.text(Data.CERTS.isEmpty() ? "还没有证件" : "共 " + docGroupSub(Data.CERTS, ""), 11f, Ui.INK3, false);
             if (multi) {
                 sub.setVisibility(View.GONE);
             }
@@ -711,7 +762,7 @@ public final class ArchivePages {
             add(selBar, 0);
             renderSelBar();
 
-            LinearLayout group = Ui.col();  // 方向 B：证件宫格去卡（不再白卡套白卡）
+            LinearLayout group = Ui.card();
             group.addView(certGrid());
             add(group, 8);
         }
@@ -731,8 +782,7 @@ public final class ArchivePages {
         private LinearLayout certGrid() {
             LinearLayout wrap = Ui.col();
             if (Data.CERTS.isEmpty()) {
-                wrap.addView(Ui.empty("shield", "还没有证件", "点右上角「上传」添加证件图片或 PDF", null, null));
-            // 空态不放动作按钮：上传入口在页头，避免出现点了没反应的死按钮
+                wrap.addView(Ui.text("还没有证件，点右上角上传", 12f, Ui.INK3, false));
                 return wrap;
             }
             for (int i = 0; i < Data.CERTS.size(); i += 2) {
@@ -740,16 +790,6 @@ public final class ArchivePages {
                 LinearLayout c1 = certCard(a);
                 LinearLayout c2 = i + 1 < Data.CERTS.size() ? certCard(Data.CERTS.get(i + 1)) : null;
                 LinearLayout pair = Ui.pair(c1, c2);
-                // 同行两 tile 强制等高（内容不同会差 3dp 左右，观感不齐）
-                int tileH = Ui.dp(132);
-                LinearLayout.LayoutParams p1 = (LinearLayout.LayoutParams) c1.getLayoutParams();
-                p1.height = tileH;
-                c1.setLayoutParams(p1);
-                if (c2 != null) {
-                    LinearLayout.LayoutParams p2lp = (LinearLayout.LayoutParams) c2.getLayoutParams();
-                    p2lp.height = tileH;
-                    c2.setLayoutParams(p2lp);
-                }
                 if (i > 0) {
                     pair.setPadding(0, Ui.dp(12), 0, 0);
                 }
@@ -760,11 +800,9 @@ public final class ArchivePages {
 
         private LinearLayout certCard(final Data.Doc d) {
             // 按 C 屏定高：缩略图 x16 y16、名称 y72、大小 y94、下距约 8 → 卡片 116
-            // 方向 B：外层卡去掉（不再白卡套白卡）；tile 保留白面（缩略图需要底色）
-            LinearLayout c = Ui.col();
-            c.setPadding(Ui.dp(12), Ui.dp(12), Ui.dp(12), Ui.dp(10));
-            c.setBackground(Ui.bg(multi && sel.contains(d) ? Ui.TINT_WARM : Ui.SURFACE, 12));
-            c.setMinimumHeight(Ui.dp(104));  // 宫格单元定高，两列对齐（pair 传 WRAP_CONTENT，靠 minHeight）
+            LinearLayout c = Ui.card(multi && sel.contains(d) ? Ui.TINT_WARM : Ui.CARD, 16, 0);
+            c.setPadding(Ui.dp(16), Ui.dp(16), Ui.dp(16), Ui.dp(8));
+            c.setMinimumHeight(Ui.dp(116));
             FrameLayout top = new FrameLayout(Ui.ctx());
             top.addView(thumbTile(act, d, 48, 10));
             if (multi) {
@@ -772,12 +810,12 @@ public final class ArchivePages {
                 top.addView(check(d), clp);
             }
             c.addView(top);
-            TextView t = Ui.text(d.name, Ui.FS_BODY, Ui.TEXT, true);
-            t.setMaxLines(2);
+            TextView t = Ui.text(d.name, 13f, Ui.INK, true);
+            t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
             t.setPadding(0, Ui.dp(8), 0, 0);
-            c.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(44)));
-            TextView s = Ui.text(d.hasFile() ? Data.sizeText(d.size) + " · " + d.date : d.note, Ui.FS_META, Ui.TEXT_MUTED, false);
+            c.addView(t);
+            TextView s = Ui.text(d.hasFile() ? Data.sizeText(d.size) + " · " + d.date : d.note, 10.5f, Ui.INK3, false);
             s.setPadding(0, Ui.dp(4), 0, 0);
             c.addView(s);
             if (multi) {
@@ -950,7 +988,7 @@ public final class ArchivePages {
             add(preview, 4);
 
             add(Ui.section("档案信息", null), 8);
-            LinearLayout info = Ui.col();  // 方向 B：档案信息去卡
+            LinearLayout info = Ui.card();
             info.addView(Ui.kvRow("文件名称", doc.name));
             info.addView(Ui.divider());
             info.addView(Ui.kvRow("文件大小", Data.sizeText(doc.size)));
