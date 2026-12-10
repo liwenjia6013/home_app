@@ -31,7 +31,6 @@ import com.home.assistant.ui.activity.HomeActivity;
 import com.home.assistant.ui.view.IconView;
 import com.home.assistant.ui.view.Overlay;
 import com.home.assistant.ui.view.RichText;
-import com.home.assistant.ui.view.Segment;
 import com.home.assistant.ui.view.Toggle;
 import com.home.assistant.ui.view.Ui;
 
@@ -50,7 +49,6 @@ public final class NotePages {
         private LinearLayout list;
         private TextView count;
         private EditText search;
-        private Segment seg;
         private LinearLayout countWrap;
         private LinearLayout segWrap;
         private View searchWrap;
@@ -83,19 +81,15 @@ public final class NotePages {
             }
 
             searchWrap = searchBox();
-            add(searchWrap, 2);
+            add(searchWrap, 8);
+            add(Ui.divider(), 0);
 
             segWrap = Ui.col();
-            seg = new Segment(Ui.ctx(), new String[]{"全部", "有附件"}, filter);
-            seg.onSelect(index -> {
-                filter = index;
-                renderList();
-            });
-            segWrap.addView(seg);
-            add(segWrap, 12);
+            buildTabs();
+            add(segWrap, 4);
 
             countWrap = Ui.col();
-            count = Ui.text("", 11f, Ui.INK3, false);
+            count = Ui.text("", Ui.FS_META, Ui.TEXT_MUTED, false);
             countWrap.addView(count);
             add(countWrap, 12);
 
@@ -118,12 +112,24 @@ public final class NotePages {
             }
         }
 
+        /** 文字 tab（全部 / 有附件），切换时重建以更新选中下划线。 */
+        private void buildTabs() {
+            if (segWrap == null) {
+                return;
+            }
+            segWrap.removeAllViews();
+            segWrap.addView(Ui.textTabs(new String[]{"全部", "有附件"}, filter, index -> {
+                filter = index;
+                buildTabs();
+                renderList();
+            }));
+        }
+
         private View searchBox() {
             FrameLayout wrap = new FrameLayout(Ui.ctx());
             wrap.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(40)));
-            wrap.setBackground(Ui.bg(Ui.CHIP, 20));
 
-            IconView mag = Ui.icon("search", 16, Ui.INK3);
+            IconView mag = Ui.icon("search", 18, Ui.TEXT_MUTED);
             FrameLayout.LayoutParams mlp = new FrameLayout.LayoutParams(Ui.dp(16), Ui.dp(16), Gravity.START | Gravity.CENTER_VERTICAL);
             mlp.leftMargin = Ui.dp(16);
             wrap.addView(mag, mlp);
@@ -132,15 +138,15 @@ public final class NotePages {
             search = e;
             e.setText(query);
             e.setHint("搜索标题或内容");
-            e.setHintTextColor(Ui.INK3);
-            e.setTextColor(Ui.INK);
-            e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            e.setHintTextColor(Ui.TEXT_MUTED);
+            e.setTextColor(Ui.TEXT);
+            e.setTextSize(TypedValue.COMPLEX_UNIT_SP, Ui.FS_BODY);
             e.setBackground(null);
             e.setSingleLine(true);
             e.setInputType(InputType.TYPE_CLASS_TEXT);
-            e.setPadding(Ui.dp(40), 0, Ui.dp(36), 0);
+            e.setPadding(Ui.dp(30), 0, Ui.dp(36), 0);
 
-            final TextView clearBtn = Ui.text("×", 16f, Ui.INK3, true);
+            final TextView clearBtn = Ui.text("×", 16f, Ui.TEXT_MUTED, true);
             clearBtn.setGravity(Gravity.CENTER);
             FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(Ui.dp(24), Ui.dp(24), Gravity.END | Gravity.CENTER_VERTICAL);
             clp.rightMargin = Ui.dp(10);
@@ -200,24 +206,50 @@ public final class NotePages {
             java.util.List<Data.Note> shown = filtered();
             list.removeAllViews();
             boolean searching = !query.trim().isEmpty();
+            boolean filtering = filter == 1;
             if (count != null) {
-                count.setText(searching ? "找到 " + shown.size() + " 条" : Data.NOTES.size() + " 条笔记");
+                // 计数跟筛选/搜索走：不能全量 3 条却显示「有附件」为空
+                String text;
+                if (searching) {
+                    text = "找到 " + shown.size() + " 条";
+                } else if (filtering) {
+                    text = "有附件 " + shown.size() + " 条";
+                } else {
+                    text = Data.NOTES.size() + " 条笔记";
+                }
+                count.setText(text);
                 count.setVisibility(searching && shown.isEmpty() ? View.GONE : View.VISIBLE);
             }
-            int idx = 0;
-            for (Data.Note n : shown) {
-                list.addView(wrapCard(n), cardParams(idx));
-                idx++;
+            // 方向 B：整行列表 + 1px 分割线，无卡距
+            for (int i = 0; i < shown.size(); i++) {
+                if (i > 0) {
+                    list.addView(Ui.divider());
+                }
+                list.addView(wrapCard(shown.get(i)), rowParams());
             }
             if (shown.isEmpty()) {
-                LinearLayout empty = Ui.card();
-                empty.addView(Ui.text(searching ? "没有匹配的备忘" : "还没有笔记，新建第一条", 13f, Ui.INK3, false));
-                TextView tip = Ui.text(searching ? "换个关键词试试" : "", 10.5f, Ui.INK3, false);
-                tip.setGravity(Gravity.CENTER);
-                tip.setPadding(0, Ui.dp(6), 0, 0);
-                empty.addView(tip);
-                list.addView(empty, cardParams(0));
+                // 方向 B 空态：无卡，图标 24 + 标题 13/600 + 说明 11 + 可选文字动作
+                View empty;
+                if (searching) {
+                    empty = Ui.empty("search", "没有匹配的备忘", "换个关键词试试", null, null);
+                } else if (filtering) {
+                    empty = Ui.empty("file", "没有带附件的备忘", "当前只在「有附件」筛选下查找",
+                            "看全部笔记", v -> {
+                                filter = 0;
+                                buildTabs();
+                                renderList();
+                            });
+                } else {
+                    empty = Ui.empty("pin", "还没有笔记", "点右上角「新建」写第一条",
+                            "新建笔记", v -> act.pushUp(new NoteEdit(act, null, this::reload)));
+                }
+                list.addView(empty, rowParams());
             }
+        }
+
+        /** 列表行参数：无卡距（方向 B 靠分割线分层）。 */
+        private LinearLayout.LayoutParams rowParams() {
+            return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
 
         private View wrapCard(final Data.Note n) {
@@ -251,43 +283,39 @@ public final class NotePages {
         }
 
         private View noteCard(final Data.Note n, boolean selected) {
-            LinearLayout c = Ui.card(selected ? Ui.TINT_WARM : Ui.CARD, 16, 16);
+            // 方向 B：去卡，整行 72+；标题 15/600、摘要 13、meta 11（附件改为文字，不再用底色 chip）
+            LinearLayout c = Ui.colCapped(Ui.ROW_H, 132);  // 内容自适应：常规 88、极端长标题最多 132（规格 v1.4）
+            c.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+            if (selected) {
+                c.setBackgroundColor(Ui.TINT_WARM);
+            }
             LinearLayout top = Ui.row();
-            TextView title = Ui.title(Data.noteTitle(n), 15f);
+            TextView title = Ui.text(Data.noteTitle(n), Ui.FS_ROW, Ui.TEXT, true);
+            title.setMaxLines(2);
+            title.setEllipsize(TextUtils.TruncateAt.END);
             top.addView(title, Ui.weight(0, 1f));
             if (multi) {
                 top.addView(check(n));
             }
             c.addView(top);
 
-            TextView body = Ui.text(RichText.rich(n.body.replace("\n", " ")), 12f, Ui.INK2, false);
+            TextView body = Ui.text(RichText.rich(n.body.replace("\n", " ")), Ui.FS_BODY, Ui.TEXT_2, false);
             body.setMaxLines(2);
             body.setEllipsize(TextUtils.TruncateAt.END);
             body.setLineSpacing(Ui.dp(4), 1f);
-            body.setPadding(0, Ui.dp(9), 0, 0);
+            body.setPadding(0, Ui.dp(5), 0, 0);
             c.addView(body);
 
-            if (!n.attachments.isEmpty()) {
-                LinearLayout chipRow = Ui.row();
-                chipRow.setPadding(0, Ui.dp(10), 0, 0);
-                chipRow.addView(Ui.iconTile("file", 40, Ui.TINT_SAND, Ui.INK2));
-                TextView chip = Ui.text("附件 " + n.attachments.size() + " 份", 10.5f, Ui.INK2, false);
-                chip.setBackground(Ui.bg(Ui.CHIP, 8));
-                chip.setPadding(Ui.dp(9), Ui.dp(5), Ui.dp(9), Ui.dp(5));
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                clp.leftMargin = Ui.dp(8);
-                chipRow.addView(chip, clp);
-                c.addView(chipRow);
-            }
-
-            TextView meta = Ui.text(Data.noteTimeText(n) + " · " + n.author, 10.5f, Ui.INK3, false);
-            meta.setPadding(0, Ui.dp(10), 0, 0);
+            String metaText = Data.noteTimeText(n) + " · " + n.author
+                    + (n.attachments.isEmpty() ? "" : " · 附件 " + n.attachments.size());
+            TextView meta = Ui.text(metaText, Ui.FS_META, Ui.TEXT_MUTED, false);
+            meta.setPadding(0, Ui.dp(6), 0, 0);
             c.addView(meta);
 
             if (multi) {
-                Ui.tap(c, v -> toggleSel(n));
+                Ui.tapRow(c, v -> toggleSel(n));
             } else {
-                Ui.tap(c, v -> {
+                Ui.tapRow(c, v -> {
                     if (openRow != null && openRow.isOpen()) {
                         openRow.close();
                         openRow = null;
@@ -425,14 +453,6 @@ public final class NotePages {
             });
             bar.addView(delBtn, dlp);
             selBar.addView(bar);
-        }
-
-        private LinearLayout.LayoutParams cardParams(int index) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (index > 0) {
-                lp.topMargin = Ui.dp(12);
-            }
-            return lp;
         }
     }
 

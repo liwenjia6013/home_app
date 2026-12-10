@@ -29,8 +29,8 @@ public class SwipeRow extends FrameLayout {
 
     public SwipeRow(Context c, View content, OnDelete del) {
         super(c);
-        // 容器不透明白底：按压 scale 缩小后露出的缝是白色，不透页面背景、也不透红底
-        setBackgroundColor(Ui.CARD);
+        // 方向 B：容器底色取页面底（不再铺白卡）；红底静止时 INVISIBLE，所以按压/圆角都不会透红
+        setBackgroundColor(Ui.BG);
         this.content = content;
         this.onDelete = del;
         maxSlide = Ui.dp(88);
