@@ -6,9 +6,10 @@ from fastapi.staticfiles import StaticFiles
 from . import auth, config, crud, files, sync
 from .database import Base, SessionLocal, engine
 from .migration import (drop_redundant_client_id_indexes, migrate_client_id_unique,
-                        migrate_none_identities, migrate_notes_title_unique,
-                        migrate_seq_columns, migration_warnings,
-                        purge_expired_tombstones, setup_migration_logging)
+                        migrate_members_medical, migrate_none_identities,
+                        migrate_notes_title_unique, migrate_seq_columns,
+                        migration_warnings, purge_expired_tombstones,
+                        setup_migration_logging)
 from .models import User
 from .security import hash_password
 
@@ -31,6 +32,7 @@ def init_db():
     migrate_notes_title_unique(engine)  # 去 notes.title 唯一约束（幂等、迁移前备份）
     Base.metadata.create_all(engine)
     migrate_seq_columns(engine)  # 补 seq 游标列 + 存量记录 backfill
+    migrate_members_medical(engine)  # members 加 medical 列（幂等、迁移前备份）
     migrate_none_identities(engine)  # P1-3：存量 "None" 身份修复（幂等）
     migrate_client_id_unique(engine)  # P2-5：client_id 唯一部分索引（幂等）
     drop_redundant_client_id_indexes(engine)  # B4：删与唯一索引重复的普通索引（可回滚）

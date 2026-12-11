@@ -28,6 +28,9 @@ public final class SyncMapping {
             o.put("birthAheadIdx", m.birthAheadIdx);
             o.put("id", m.id == null ? "" : m.id);
             o.put("note", m.note == null ? "" : m.note);
+            if (m.medical != null) {
+                o.put("medical", m.medical);  // null 省略；"" 显式清空必须带出去
+            }
             o.put("phones", new JSONArray(m.phones == null ? new ArrayList<String>() : m.phones));
             o.put("clientId", SyncTombstones.memberClientId(m));
             if (m.cloudId != null) {
@@ -161,6 +164,15 @@ public final class SyncMapping {
     /* ---------------- pull 反序列化 ---------------- */
 
     public static Data.Member jsonToMember(JSONObject o) {
+        return jsonToMember(o, null);
+    }
+
+    /**
+     * 反序列化成员。base = 本机同身份记录（合并用）：
+     * 远端 medical 为 null/缺失时保留本机 medical（null 视为「未提供」，不代表清空）；
+     * 远端显式 "" 才清空本机；其它字段仍按整条记录覆盖（updatedAt 新者胜的口径不变）。
+     */
+    public static Data.Member jsonToMember(JSONObject o, Data.Member base) {
         Data.Member m = new Data.Member(o.optString("name", ""), o.optString("role", ""),
                 o.optString("birth", ""), o.optString("id", ""));
         m.birthCal = o.optString("birthCal", "");
@@ -168,6 +180,14 @@ public final class SyncMapping {
         m.birthLeap = o.optString("birthLeap", "");
         m.birthAheadIdx = o.optInt("birthAheadIdx", -1);
         m.note = o.optString("note", "");
+        // 三态：缺失或 JSON null → null；"" → ""；有值 → 原值。
+        // 注意 org.json 的 has() 对 JSON null 返回 true、optString 会得到字面量 "null"，必须先判 isNull。
+        if (!o.has("medical") || o.isNull("medical")) {
+            // 远端「未提供」：保留本机已有病史（不能把本机内容清掉）
+            m.medical = base == null ? null : base.medical;
+        } else {
+            m.medical = o.optString("medical", null);  // 含显式 ""（已清空）
+        }
         JSONArray phones = o.optJSONArray("phones");
         if (phones != null) {
             for (int i = 0; i < phones.length(); i++) {
@@ -175,7 +195,7 @@ public final class SyncMapping {
             }
         }
         m.updatedAtMs = o.optLong("updatedAt", 0);
-        m.cloudId = o.optString("cloudId", null);
+        m.cloudId = o.has("cloudId") && !o.isNull("cloudId") ? o.optString("cloudId", null) : null;
         return m;
     }
 
@@ -189,7 +209,7 @@ public final class SyncMapping {
             n.hasBlocks = true;
         }
         n.updatedAtMs = o.optLong("updatedAt", 0);
-        n.cloudId = o.optString("cloudId", null);
+        n.cloudId = o.has("cloudId") && !o.isNull("cloudId") ? o.optString("cloudId", null) : null;
         // uid 从线上 clientId 回填（缺失时 ensureNoteUid 再按 cloudId → UUID 补）
         n.uid = o.optString("clientId", "");
         Data.ensureNoteUid(n);
@@ -201,7 +221,7 @@ public final class SyncMapping {
                 o.optString("due", ""), o.optInt("day", 1), o.optString("method", ""));
         b.paid = o.optBoolean("paid", false);
         b.updatedAtMs = o.optLong("updatedAt", 0);
-        b.cloudId = o.optString("cloudId", null);
+        b.cloudId = o.has("cloudId") && !o.isNull("cloudId") ? o.optString("cloudId", null) : null;
         return b;
     }
 
@@ -216,7 +236,7 @@ public final class SyncMapping {
         r.time = o.optString("time", "");
         r.tail = o.optString("tail", "");
         r.member = o.optString("member", "");
-        r.cloudId = o.optString("cloudId", null);
+        r.cloudId = o.has("cloudId") && !o.isNull("cloudId") ? o.optString("cloudId", null) : null;
         r.updatedAtMs = o.optLong("updatedAt", 0);
         // uid 是设备本地身份，云端不承载（catalog.py 不写也不回显）。这里只做「抄」，不生成：
         // 生成收敛在本地新建 / 老数据首次迁移 / 确实是新 cloudId 首次落地三处，见 FriendUid.resolve。
@@ -240,7 +260,7 @@ public final class SyncMapping {
             }
         }
         d.updatedAtMs = o.optLong("updatedAt", 0);
-        d.cloudId = o.optString("cloudId", null);
+        d.cloudId = o.has("cloudId") && !o.isNull("cloudId") ? o.optString("cloudId", null) : null;
         return d;
     }
 
@@ -248,7 +268,7 @@ public final class SyncMapping {
         Data.WelfareCard w = new Data.WelfareCard(o.optString("name", ""), o.optString("link", ""),
                 o.optString("cardNo", ""), o.optString("password", ""));
         w.updatedAtMs = o.optLong("updatedAt", 0);
-        w.cloudId = o.optString("cloudId", null);
+        w.cloudId = o.has("cloudId") && !o.isNull("cloudId") ? o.optString("cloudId", null) : null;
         return w;
     }
 

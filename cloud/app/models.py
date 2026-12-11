@@ -51,6 +51,7 @@ class Member(TimestampMixin, Base):
     id_no = Column(String, nullable=True)  # 身份证号（family.json 的 id）
     note = Column(String, nullable=True)
     phones = Column(JSON, nullable=True)  # string[]
+    medical = Column(Text, nullable=True)  # 医疗病史 JSON 字符串（v/blood/.../note，全空存 ""）
 
 
 class Note(TimestampMixin, Base):

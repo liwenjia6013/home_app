@@ -400,7 +400,9 @@ public final class SyncEngine {
                 if (local == null) {
                     Data.MEMBERS.add(SyncMapping.jsonToMember(rec));
                 } else if (remoteAt >= local.updatedAtMs) {
-                    Data.MEMBERS.set(Data.MEMBERS.indexOf(local), SyncMapping.jsonToMember(rec));
+                    // 传入本机记录做字段级保护：远端 medical 为 null/缺失时保留本机病史
+                    int at = Data.MEMBERS.indexOf(local);
+                    Data.MEMBERS.set(at, SyncMapping.jsonToMember(rec, local));
                 } else if (!cloudId.isEmpty() && local.cloudId == null) {
                     local.cloudId = cloudId;
                 }

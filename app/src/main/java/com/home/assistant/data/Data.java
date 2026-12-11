@@ -55,6 +55,140 @@ public final class Data {
         public long updatedAtMs = 0;
         /** 云端 UUID（同步回填）；null = 尚未同步。改名后身份不变，靠它跨端匹配。 */
         public String cloudId = null;
+        /** 医疗病史三态：null = 老数据没有该字段；"" = 用户显式清空；非空 = JSON（键 v/blood/allergies/
+         *  conditions/medications/surgeries/family/note）。null 与 "" 在展示上都算「无内容」，
+         *  但序列化语义不同——"" 必须落盘/同步，否则另一端无法区分「没这个字段」和「已清空」。 */
+        public String medical = null;
+
+        /** 病史是否无内容（null 与 "" 都算空，展示/摘要一致）。 */
+        public boolean medicalEmpty() {
+            return medical == null || medical.trim().isEmpty() || "{}".equals(medical.trim());
+        }
+
+        /** 病史串非空但 JSON 解析失败（损坏数据）。 */
+        public boolean medicalBroken() {
+            if (medical == null || medical.trim().isEmpty()) {
+                return false;
+            }
+            try {
+                new org.json.JSONObject(medical);
+                return false;
+            } catch (Exception e) {
+                return true;
+            }
+        }
+
+        /** 是否「显式清空」（区别于老数据的 null）。 */
+        public boolean medicalCleared() {
+            return medical != null && medical.trim().isEmpty();
+        }
+
+        /** 取病史里某个字段的原文（键不存在返回 ""）。 */
+        public String medicalField(String key) {
+            if (medicalEmpty()) {
+                return "";
+            }
+            try {
+                org.json.JSONObject o = new org.json.JSONObject(medical);
+                return o.optString(key, "");
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        /** 血型归一：A/B/AB/O 原样；unknown/未知/不详/Rh− 等旧值 → "unknown"；空 → ""。 */
+        public static String normalizeBlood(String raw) {
+            String b = raw == null ? "" : raw.trim();
+            if (b.isEmpty()) {
+                return "";
+            }
+            if ("A".equals(b) || "B".equals(b) || "AB".equals(b) || "O".equals(b)) {
+                return b;
+            }
+            if ("unknown".equalsIgnoreCase(b)) {
+                return "unknown";
+            }
+            return "unknown";  // 旧值「不详」/「Rh−」/其它一律按未知处理，不崩不丢
+        }
+
+        /** 摘要用的血型文案：A/B/AB/O → "X 型"；unknown → "血型未知"；空 → "血型未填"。 */
+        public static String bloodLabel(String raw) {
+            String b = normalizeBlood(raw);
+            if (b.isEmpty()) {
+                return "血型未填";
+            }
+            if ("unknown".equals(b)) {
+                return "血型未知";
+            }
+            return b + " 型";
+        }
+
+        /** 摘要：血型 + 过敏 N 项 + 长期用药 N 项；N 按换行拆非空行，无换行有内容算 1。 */
+        public String medicalSummary() {
+            if (medicalEmpty()) {
+                return "";
+            }
+            String blood = normalizeBlood(medicalField("blood"));
+            int allergy = countLines(medicalField("allergies"));
+            int med = countLines(medicalField("medications"));
+            StringBuilder sb = new StringBuilder();
+            sb.append(bloodLabel(blood));  // 「O 型」/「血型未知」/「血型未填」
+            if (allergy > 0) {
+                if (sb.length() > 0) {
+                    sb.append(" · ");
+                }
+                sb.append("过敏 ").append(allergy).append(" 项");
+            }
+            if (med > 0) {
+                if (sb.length() > 0) {
+                    sb.append(" · ");
+                }
+                sb.append("长期用药 ").append(med).append(" 项");
+            }
+            return sb.toString();
+        }
+
+        private static int countLines(String text) {
+            if (text == null || text.trim().isEmpty()) {
+                return 0;
+            }
+            String[] lines = text.split("\n");
+            int n = 0;
+            for (String line : lines) {
+                if (!line.trim().isEmpty()) {
+                    n++;
+                }
+            }
+            return n;
+        }
+
+        /** 由各字段组装 medical JSON；全空返回 ""（不写空对象）。 */
+        public static String buildMedical(String blood, String allergies, String conditions,
+                                          String medications, String surgeries, String family, String note) {
+            boolean allEmpty = blank(blood) && blank(allergies) && blank(conditions)
+                    && blank(medications) && blank(surgeries) && blank(family) && blank(note);
+            if (allEmpty) {
+                return "";
+            }
+            try {
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("v", 1);
+                o.put("blood", normalizeBlood(blood));  // A/B/AB/O/unknown/""
+                o.put("allergies", allergies == null ? "" : allergies.trim());
+                o.put("conditions", conditions == null ? "" : conditions.trim());
+                o.put("medications", medications == null ? "" : medications.trim());
+                o.put("surgeries", surgeries == null ? "" : surgeries.trim());
+                o.put("family", family == null ? "" : family.trim());
+                o.put("note", note == null ? "" : note.trim());
+                return o.toString();
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        private static boolean blank(String s) {
+            return s == null || s.trim().isEmpty();
+        }
 
         public Member(String name, String role, String birth, String id, String... phones) {
             this.name = name;

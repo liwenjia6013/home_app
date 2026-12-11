@@ -206,6 +206,11 @@ public final class Store {
         Notify.reschedule(context);
     }
 
+    /** 读 cloudId：缺失或 JSON null 都算「未同步」（org.json 的 has 对 null 为 true、optString 会给字面量 "null"）。 */
+    private static String cloudIdOf(JSONObject o) {
+        return o.has("cloudId") && !o.isNull("cloudId") ? o.optString("cloudId", null) : null;
+    }
+
     private static void quarantine(File f) {
         if (f == null || !f.isFile()) {
             return;
@@ -768,6 +773,10 @@ public final class Store {
             if (m.cloudId != null) {
                 o.put("cloudId", m.cloudId);
             }
+            // 病史三态：null 不写键；"" 写空串（显式清空，要对端看到）；非空写 JSON
+            if (m.medical != null) {
+                o.put("medical", m.medical);
+            }
             out.put(o);
         }
         return out;
@@ -881,7 +890,7 @@ public final class Store {
                     o.optString("cardNo", "").trim(),
                     o.optString("password", ""));
             w.updatedAtMs = o.optLong("updatedAtMs", 0);
-            w.cloudId = o.optString("cloudId", null);
+            w.cloudId = cloudIdOf(o);
             Data.WELFARE.add(w);
         }
     }
@@ -910,7 +919,7 @@ public final class Store {
             }
             Data.WelfareCard base = idx < 0 ? null : Data.WELFARE.get(idx);
             w.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
-            w.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
+            w.cloudId = base != null && base.cloudId != null ? base.cloudId : cloudIdOf(o);
             if (idx < 0) {
                 Data.WELFARE.add(w);
             } else {
@@ -1007,7 +1016,7 @@ public final class Store {
                 d.members = new java.util.ArrayList<>(base.members);
             }
             d.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
-            d.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
+            d.cloudId = base != null && base.cloudId != null ? base.cloudId : cloudIdOf(o);
             if (base == null) {
                 into.add(d);
             } else {
@@ -1032,7 +1041,7 @@ public final class Store {
                 continue;
             }
             String title = str(o, "title", "");
-            String cloudId = o.optString("cloudId", null);
+            String cloudId = cloudIdOf(o);
             String uid = str(o, "uid", "");
             // 空标题不再跳过（Web 来源可空，显示「无标题」）；只跳过「标题/正文/块/附件全空」的废记录
             boolean empty = title.isEmpty() && str(o, "body", "").isEmpty()
@@ -1093,7 +1102,7 @@ public final class Store {
                 n.body = NoteBlocks.body(n.blocks);
             }
             n.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
-            n.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
+            n.cloudId = base != null && base.cloudId != null ? base.cloudId : cloudIdOf(o);
             Data.ensureNoteUid(n);  // uid 仍空则 cloudId → UUID（只内存，下次保存落盘）
             if (base == null) {
                 Data.NOTES.add(n);
@@ -1158,6 +1167,12 @@ public final class Store {
             m.birthCal = str(o, "birthCal", base == null ? "" : base.birthCal);
             m.birthLunar = str(o, "birthLunar", base == null ? "" : base.birthLunar);
             m.birthLeap = str(o, "birthLeap", base == null ? "" : base.birthLeap);
+            // 三态：字段缺失 → null（老数据）；有值（含 ""）→ 原值
+            if (has(o, "medical")) {
+                m.medical = str(o, "medical", "");
+            } else {
+                m.medical = base == null ? null : base.medical;
+            }
             if (has(o, "birthAheadIdx")) {
                 m.birthAheadIdx = integer(o, "birthAheadIdx", -1);
             } else if (base != null) {
@@ -1180,7 +1195,7 @@ public final class Store {
                 m.phones.addAll(base.phones);
             }
             m.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
-            m.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
+            m.cloudId = base != null && base.cloudId != null ? base.cloudId : cloudIdOf(o);
             if (base == null) {
                 Data.MEMBERS.add(m);
             } else {
@@ -1257,7 +1272,7 @@ public final class Store {
             r.member = str(o, "member", base == null ? "" : base.member);
             r.id = incomingId > 0 ? incomingId : (base == null ? 0 : base.id);
             // cloudId：本机已有值保留，不被老备份 null/缺失清空（否则下次同步当新记录重复建）
-            String incomingCloud = o.optString("cloudId", null);
+            String incomingCloud = cloudIdOf(o);
             r.cloudId = base != null && base.cloudId != null ? base.cloudId : incomingCloud;
             r.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
             // S39：身份 uid。本机已有则保留；老数据/老备份没有就补一个并落盘（不改 id/标题/SCHEMA）
@@ -1310,7 +1325,7 @@ public final class Store {
                     str(o, "method", base == null ? "" : base.method));
             b.paid = bool(o, "paid", base != null && base.paid);
             b.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
-            b.cloudId = base != null && base.cloudId != null ? base.cloudId : o.optString("cloudId", null);
+            b.cloudId = base != null && base.cloudId != null ? base.cloudId : cloudIdOf(o);
             if (base == null) {
                 Data.BILLS.add(b);
             } else {

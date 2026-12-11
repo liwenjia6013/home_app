@@ -32,11 +32,11 @@ CATEGORIES: dict[str, CategorySpec] = {
     "members": CategorySpec(
         key="members", model=models.Member,
         json_keys=["name", "role", "birth", "birthCal", "birthLunar", "birthLeap",
-                   "birthAheadIdx", "id", "note", "phones"],
+                   "birthAheadIdx", "id", "note", "phones", "medical"],
         col_of={"name": "name", "role": "role", "birth": "birth", "birthCal": "birth_cal",
                 "birthLunar": "birth_lunar", "birthLeap": "birth_leap",
                 "birthAheadIdx": "birth_ahead_idx", "id": "id_no", "note": "note",
-                "phones": "phones"},
+                "phones": "phones", "medical": "medical"},
         business_key="name",
     ),
     "notes": CategorySpec(

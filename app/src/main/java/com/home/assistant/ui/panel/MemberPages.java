@@ -336,6 +336,30 @@ public final class MemberPages {
             }
             add(info, 13);
 
+            // 医疗病史卡（规格：信息卡与关联证件之间；摘要只露血型 + 过敏/用药计数）
+            LinearLayout med = Ui.card();
+            LinearLayout mrow = Ui.row();
+            mrow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout mcol = Ui.col();
+            mcol.addView(Ui.text("医疗病史", 13f, Ui.INK, false));
+            String subText = m.medicalEmpty() ? "未填写 · 点击添加"
+                    : (m.medicalBroken() ? "格式异常 · 点击查看" : m.medicalSummary());
+            TextView msub = Ui.text(subText, 11f,
+                    m.medicalEmpty() ? Ui.INK3 : (m.medicalBroken() ? Ui.DANGER : Ui.INK2), false);
+            msub.setPadding(0, Ui.dp(4), 0, 0);
+            mcol.addView(msub);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            mrow.addView(mcol, mlp);
+            mrow.addView(Ui.icon("chev", 14, Ui.INK3));
+            med.addView(mrow);
+            TextView mpriv = Ui.text("医疗病史属于敏感信息，仅本机家人可见；开启云同步时会随成员资料同步，可在「同步设置」关闭「成员」类别。",
+                    10.5f, Ui.INK3, false);
+            mpriv.setLineSpacing(Ui.dp(3), 1f);
+            mpriv.setPadding(0, Ui.dp(8), 0, 0);
+            med.addView(mpriv);
+            Ui.tap(med, v -> act.push(new MedicalPage(act, m, this::reload)));
+            add(med, 12);
+
             List<Data.Doc> certs = Data.certDocsOf(m.name);
             LinearLayout files = Ui.card(Ui.CARD, 16f, 0);
             files.setPadding(Ui.dp(15), Ui.dp(13), Ui.dp(15), Ui.dp(11));
@@ -1030,6 +1054,271 @@ public final class MemberPages {
             }
             act.pop();
             Overlay.toast(act, "成员资料已保存");
+        }
+    }
+
+    /**
+     * 医疗病史：查看 + 编辑（v1 只从成员详情进入）。
+     * 字段：血型（6 chip）+ 过敏史 / 既往病史 / 长期用药 / 手术史 / 家族史 多行 + 备注。
+     * 存成一个 medical JSON（键 v/blood/allergies/conditions/medications/surgeries/family/note），全空存 ""。
+     */
+    public static class MedicalPage extends Page {
+        /** 血型 chip：显示文案与存储值分开（不填 chip 存 ""，未知存 unknown）。 */
+        private static final String[][] BLOOD = {
+                {"A", "A"}, {"B", "B"}, {"AB", "AB"}, {"O", "O"},
+                {"未知", "unknown"}, {"不填", ""}
+        };
+        private static final String[] LABELS = {"过敏史", "既往病史", "长期用药", "手术史", "家族史"};
+
+        private final Data.Member m;
+        private final Runnable after;
+        private boolean editing;
+        private String blood = "";
+        private final EditText[] inputs = new EditText[LABELS.length];
+        private EditText noteInput;
+
+        public MedicalPage(HomeActivity a, Data.Member m, Runnable after) {
+            super(a, "医疗病史", "编辑", null);
+            this.m = m;
+            this.after = after;
+            this.blood = Data.Member.normalizeBlood(m.medicalField("blood"));
+        }
+
+        @Override
+        protected void build() {
+            setRightLabel(editing ? "保存" : "编辑");   // 文案必须跟着状态变，否则会误点「编辑」触发保存
+            setRightAction(editing ? this::save : () -> {
+                editing = true;
+                reload();
+            });
+
+            if (editing) {
+                // 血型 chip
+                add(Ui.section("血型", null), 4);
+                LinearLayout chips = Ui.row();
+                final LinearLayout chipBox = chips;
+                final String[] cur = {blood};
+                for (final String[] b : BLOOD) {
+                    final boolean on = cur[0].equals(b[1]);
+                    final TextView chip = Ui.text(b[0], 13f, on ? 0xFFFFFFFF : Ui.INK2, false);
+                    chip.setGravity(Gravity.CENTER);
+                    chip.setPadding(Ui.dp(14), Ui.dp(7), Ui.dp(14), Ui.dp(7));
+                    chip.setMinHeight(Ui.dp(44));   // 热区 ≥44dp（视觉仍是小胶囊，靠垂直居中撑开）
+                    chip.setGravity(Gravity.CENTER);
+                    chip.setBackground(Ui.bg(on ? Ui.BRAND : 0xFFF2EBDF, 14));
+                    Ui.tap(chip, v -> {
+                        // 再点同一个 chip 取消选择（回到「不填」= ""）
+                        blood = on ? "" : b[1];
+                        reload();
+                    });
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lp.rightMargin = Ui.dp(8);
+                    chipBox.addView(chip, lp);
+                }
+                add(chips, 8);
+
+                String[] keys = {"allergies", "conditions", "medications", "surgeries", "family"};
+                for (int i = 0; i < LABELS.length; i++) {
+                    add(Ui.section(LABELS[i], null), 14);
+                    EditText e = uiInput(m.medicalField(keys[i]));
+                    inputs[i] = e;
+                    add(e, 4);
+                }
+                add(Ui.section("备注", null), 14);
+                noteInput = uiInput(m.medicalField("note"));
+                noteInput.setFilters(new android.text.InputFilter[]{limitCodePoints(1000)});  // 备注上限更宽
+                add(noteInput, 4);
+
+                TextView tip2 = Ui.text("两台手机同时修改同一成员时，按较新保存的整条记录为准。", 10.5f, Ui.INK3, false);
+                tip2.setLineSpacing(Ui.dp(3), 1f);
+                add(tip2, 14);
+            } else {
+                if (m.medicalEmpty()) {
+                    LinearLayout blank = Ui.col();
+                    blank.setPadding(0, Ui.dp(24), 0, Ui.dp(16));
+                    TextView bt = Ui.text("还没有填写医疗病史", 13f, Ui.INK2, false);
+                    bt.setGravity(Gravity.CENTER);
+                    blank.addView(bt);
+                    TextView bs = Ui.text("补充血型、过敏与用药等信息，仅本机家人可见", 11f, Ui.INK3, false);
+                    bs.setGravity(Gravity.CENTER);
+                    bs.setPadding(0, Ui.dp(6), 0, 0);
+                    blank.addView(bs);
+                    TextView go = Ui.pill("添加医疗病史", true);
+                    go.setGravity(Gravity.CENTER);
+                    Ui.tap(go, v -> {
+                        editing = true;
+                        reload();
+                    });
+                    LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(44));
+                    glp.topMargin = Ui.dp(16);
+                    glp.gravity = Gravity.CENTER_HORIZONTAL;
+                    blank.addView(go, glp);
+                    add(blank, 0);
+                } else if (brokenJson()) {
+                    // 损坏 JSON：降级把原文当备注展示，并明确提示，不白屏不丢内容
+                    LinearLayout warn = Ui.col();
+                    TextView wt = Ui.text("格式异常，已按备注显示", 11f, Ui.DANGER, false);
+                    warn.addView(wt);
+                    TextView raw = Ui.text(m.medical, 13f, Ui.INK, false);
+                    raw.setLineSpacing(Ui.dp(4), 1f);
+                    raw.setPadding(0, Ui.dp(8), 0, 0);
+                    warn.addView(raw);
+                    add(warn, 8);
+                } else {
+                    add(Ui.section("血型", null), 4);
+                    add(viewRow("血型", Data.Member.bloodLabel(m.medicalField("blood"))));
+                    String[] keys = {"allergies", "conditions", "medications", "surgeries", "family", "note"};
+                    String[] labels = {"过敏史", "既往病史", "长期用药", "手术史", "家族史", "备注"};
+                    for (int i = 0; i < labels.length; i++) {
+                        String v = m.medicalField(keys[i]);
+                        if (v.trim().isEmpty()) {
+                            continue;
+                        }
+                        add(Ui.section(labels[i], null), 12);
+                        TextView t = Ui.text(v, 13f, Ui.INK, false);
+                        t.setLineSpacing(Ui.dp(4), 1f);
+                        add(t, 4);
+                    }
+                }
+                TextView priv = Ui.text("医疗病史属于敏感信息，仅本机家人可见；开启云同步时会随成员资料同步，可在「同步设置」关闭「成员」类别。",
+                        10.5f, Ui.INK3, false);
+                priv.setLineSpacing(Ui.dp(3), 1f);
+                add(priv, 18);
+            }
+        }
+
+        /** 保存前截断到上限（按 code point，emoji 算 1）。 */
+        private static String clamp(String text, int max) {
+            if (text == null) {
+                return "";
+            }
+            if (text.codePointCount(0, text.length()) <= max) {
+                return text;
+            }
+            return text.substring(0, text.offsetByCodePoints(0, max));
+        }
+
+        /** 按 code point 计长（emoji 只算 1），超限时截断输入。 */
+        private static android.text.InputFilter limitCodePoints(final int max) {
+            return (source, start, end, dest, dstart, dend) -> {
+                String add = source.subSequence(start, end).toString();
+                String destStr = dest.toString();
+                String kept = destStr.substring(0, dstart) + destStr.substring(dend);
+                int used = kept.codePointCount(0, kept.length());
+                int avail = max - used;
+                if (avail <= 0) {
+                    return "";
+                }
+                if (add.codePointCount(0, add.length()) <= avail) {
+                    return null;
+                }
+                return add.substring(0, add.offsetByCodePoints(0, avail));
+            };
+        }
+
+        /** 病史字符串非空但 JSON 解析失败（损坏数据，需降级展示）。 */
+        private boolean brokenJson() {
+            if (m.medicalEmpty()) {
+                return false;
+            }
+            try {
+                new org.json.JSONObject(m.medical);
+                return false;
+            } catch (Exception e) {
+                return true;
+            }
+        }
+
+        private EditText uiInput(String value) {
+            EditText e = new EditText(Ui.ctx());
+            e.setText(value);
+            e.setTextColor(Ui.INK);
+            e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            e.setHint("可留空；多条按换行分开");
+            e.setHintTextColor(Ui.INK3);
+            e.setBackground(null);
+            e.setLineSpacing(Ui.dp(5), 1f);
+            e.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+            e.setMinLines(2);
+            e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+            e.setFilters(new android.text.InputFilter[]{limitCodePoints(500)});
+            return e;
+        }
+
+        private View viewRow(String label, String value) {
+            LinearLayout r = Ui.row();
+            r.setPadding(0, Ui.dp(6), 0, Ui.dp(6));
+            r.addView(Ui.text(label, 13f, Ui.INK2, false), Ui.weight(0, 1f));
+            r.addView(Ui.text(value == null || value.trim().isEmpty() ? "未填写" : value, 13f, Ui.INK, false));
+            return r;
+        }
+
+        private boolean dirty() {
+            if (!editing) {
+                return false;
+            }
+            String[] keys = {"allergies", "conditions", "medications", "surgeries", "family"};
+            for (int i = 0; i < inputs.length; i++) {
+                if (inputs[i] == null) {
+                    continue;
+                }
+                if (!inputs[i].getText().toString().trim().equals(m.medicalField(keys[i]).trim())) {
+                    return true;
+                }
+            }
+            if (noteInput != null && !noteInput.getText().toString().trim().equals(m.medicalField("note").trim())) {
+                return true;
+            }
+            return !blood.equals(m.medicalField("blood").trim());
+        }
+
+        private void save() {
+            if (!dirty()) {
+                act.pop();  // 无改动不写盘：老成员保持 null（不把「没有字段」误写成立「已清空」）
+                return;
+            }
+            StringBuilder[] vals = new StringBuilder[labelLen()];
+            String[] keys = {"allergies", "conditions", "medications", "surgeries", "family"};
+            String[] v = new String[5];
+            for (int i = 0; i < 5; i++) {
+                v[i] = inputs[i] == null ? "" : inputs[i].getText().toString();
+            }
+            // 保存时统一 clamp（老数据/导入的超长值也收口，不只是新输入）
+            for (int i = 0; i < 5; i++) {
+                v[i] = clamp(v[i], 500);
+            }
+            String note = clamp(noteInput == null ? "" : noteInput.getText().toString(), 1000);
+            String json = Data.Member.buildMedical(blood, v[0], v[1], v[2], v[3], v[4], note);
+            if (json.equals(m.medical)) {
+                act.pop();
+                return;
+            }
+            m.medical = json;
+            m.updatedAtMs = Data.nextUpdatedAt(m.updatedAtMs);
+            Store.save(act);
+            if (after != null) {
+                after.run();
+            }
+            act.pop();
+            Overlay.toast(act, "医疗病史已保存");
+        }
+
+        private int labelLen() {
+            return 5;
+        }
+
+        @Override
+        public boolean onBackPressed() {
+            if (!editing || !dirty()) {
+                return false;
+            }
+            Overlay.confirm(act, "放弃这次修改？", "还没保存的医疗病史会丢弃。", "放弃", true, () -> {
+                editing = false;
+                act.pop();
+            });
+            return true;
         }
     }
 }

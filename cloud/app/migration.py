@@ -404,3 +404,25 @@ def purge_expired_tombstones(engine, now=None, db_path=None) -> int:
     if removed:
         logger.info("90 天墓碑清理：删除 %d 行（备份 %s）", removed, backup_path)
     return removed
+
+
+def migrate_members_medical(engine, db_path=None) -> bool:
+    """为 members 表加 medical TEXT 列（幂等、迁移前备份）。
+
+    返回 True=执行了 ALTER，False=无需迁移（空库/已迁移）。
+    """
+    if db_path is None:
+        db_path = config.DB_PATH
+    insp = inspect(engine)
+    if "members" not in insp.get_table_names():
+        return False
+    cols = [c["name"] for c in insp.get_columns("members")]
+    if "medical" in cols:
+        return False  # 已迁移，幂等跳过
+
+    backup_path = _backup_db(db_path, "pre-members-medical")
+    logger.info("members 迁移前已备份 DB：%s", backup_path)
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE members ADD COLUMN medical TEXT"))
+    logger.info("members 迁移完成：加 medical 列（备份 %s）", backup_path)
+    return True

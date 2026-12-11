@@ -439,3 +439,21 @@ def test_drop_redundant_index_keeps_when_ux_missing(tmp_path, caplog):
     msgs = [r.message for r in caplog.records]
     assert any("未建成" in m and "跳过删除" in m for m in msgs), msgs
     engine.dispose()
+
+
+def test_migrate_members_medical_idempotent(tmp_path):
+    """members 加 medical 列：迁移幂等、列存在。"""
+    from app.migration import migrate_members_medical
+
+    db_file = tmp_path / "med.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE members (id VARCHAR PRIMARY KEY, updated_at INTEGER NOT NULL)"))
+
+    assert migrate_members_medical(engine, db_path=db_file) is True
+    with engine.connect() as conn:
+        cols = [r[1] for r in conn.execute(text("PRAGMA table_info(members)")).fetchall()]
+        assert "medical" in cols
+
+    assert migrate_members_medical(engine, db_path=db_file) is False  # 幂等跳过
+    engine.dispose()

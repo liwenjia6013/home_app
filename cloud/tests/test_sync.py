@@ -637,3 +637,13 @@ def test_normal_batch_still_partial_isolated(client, headers):
     r2 = client.get("/api/v1/members", headers=headers)
     assert any(m["name"] == "好" for m in r2.json()["data"])
     assert not any(m["name"] == "坏" for m in r2.json()["data"])
+
+
+def test_member_medical_roundtrip(client, headers):
+    """members 同步带 medical：push 后 pull 原样返回。"""
+    medical = '{"v":1,"blood":"O","allergies":"青霉素过敏","conditions":"","medications":"","surgeries":"","family":"","note":""}'
+    client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "张三", "updatedAt": _now(), "name": "张三", "medical": medical}]}}})
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"members": {"since": 0}}})
+    ups = r.json()["data"]["categories"]["members"]["upsert"]
+    assert any(u["medical"] == medical for u in ups)

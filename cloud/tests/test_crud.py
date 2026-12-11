@@ -260,3 +260,34 @@ def test_revive_recalculates_client_id(client, headers):
     d = r.json()["data"]
     assert d["cloudId"] == mid          # 仍同一行
     assert d["clientId"] == "新名字"     # 复活重算，不残留旧名
+
+
+def test_web_update_not_clear_medical(client, headers):
+    """Web 更新其它字段不带 medical 时，不清空已有 medical。"""
+    from app.database import SessionLocal
+    from app import models
+
+    # 直接落一条带 medical 的记录（模拟 App push）
+    db = SessionLocal()
+    try:
+        db.add(models.Member(name="张三", role="户主", medical='{"v":1,"blood":"O"}', updated_at=1))
+        db.commit()
+        mid = db.query(models.Member).filter(models.Member.name == "张三").first().id
+    finally:
+        db.close()
+
+    # Web 更新只改 name（不带 medical）
+    r = client.put(f"/api/v1/members/{mid}", headers=headers, json={"name": "张三改"})
+    assert r.status_code == 200, r.text
+    assert r.json()["data"]["medical"] == '{"v":1,"blood":"O"}'  # 未被清空
+
+
+def test_member_no_medical_reads_ok(client, headers):
+    """老数据无 medical（NULL）读取正常，返回 None 不崩。"""
+    r = client.post("/api/v1/members", headers=headers, json={"name": "李四", "role": "户主"})
+    assert r.status_code == 200
+    r = client.get("/api/v1/members", headers=headers)
+    rows = r.json()["data"]
+    assert any(m["name"] == "李四" for m in rows)
+    # 无 medical 的成员，medical 为 None（App 端 optString 读成 ""）
+    assert any(m.get("medical") in (None, "") for m in rows if m["name"] == "李四")
