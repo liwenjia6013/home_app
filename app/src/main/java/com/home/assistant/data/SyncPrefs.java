@@ -25,6 +25,10 @@ public final class SyncPrefs {
     private static final String K_AUTO = "autoSync";
     private static final String K_WIFI_ONLY = "wifiOnly";
     private static final String K_AUTO_ATTEMPT = "autoAttempt";
+    private static final String K_QUARANTINE = "quarantine";
+    private static final String K_PUSH_ERR = "pushErrors";
+    private static final String K_PUSH_ERR_COUNT = "pushErrCount";
+    private static final String K_PUSH_ERR_AT = "pushErrAt";
 
     private SyncPrefs() {
     }
@@ -64,6 +68,34 @@ public final class SyncPrefs {
 
     public static String autoState(Context c) {
         return p(c).getString("autoState", "");
+    }
+
+    /** 坏记录退避表（JSON）：连续失败到上限的记录先不再重推。 */
+    public static String quarantine(Context c) {
+        return p(c).getString(K_QUARANTINE, "");
+    }
+
+    public static void setQuarantine(Context c, String json) {
+        p(c).edit().putString(K_QUARANTINE, json == null ? "" : json).apply();
+    }
+
+    /** 上次 push 的失败详情（errors[] 原样解析后的 JSON）+ 条数 + 时间。 */
+    public static void setPushErrors(Context c, String json, int count, long at) {
+        p(c).edit().putString(K_PUSH_ERR, json == null ? "" : json)
+                .putInt(K_PUSH_ERR_COUNT, Math.max(0, count))
+                .putLong(K_PUSH_ERR_AT, at).apply();
+    }
+
+    public static String pushErrors(Context c) {
+        return p(c).getString(K_PUSH_ERR, "");
+    }
+
+    public static int pushErrorCount(Context c) {
+        return p(c).getInt(K_PUSH_ERR_COUNT, 0);
+    }
+
+    public static long pushErrorAt(Context c) {
+        return p(c).getLong(K_PUSH_ERR_AT, 0L);
     }
 
     /** 自动同步总开关（默认关）。 */

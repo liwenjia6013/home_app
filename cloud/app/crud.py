@@ -6,10 +6,11 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import models
-from .catalog import CATEGORIES, apply_fields, serialize
+from .catalog import CATEGORIES, apply_fields, find_by_business_key, serialize
 from .database import get_db
 from .deps import get_current_user
 from .seq import touch_seq
@@ -32,6 +33,19 @@ def _log(db: Session, who: str, what: str):
         db.delete(extra)
 
 
+def _require_business_key(spec, body: dict, required: bool = False):
+    """业务唯一键（name）必须是非空白字符串，否则 400（P2-B：空白名不 500、不落脏数据）。"""
+    if not spec.business_key:
+        return
+    if spec.business_key not in body:
+        if required:
+            raise HTTPException(status_code=400, detail=f"{spec.business_key} 不能为空")
+        return
+    val = body[spec.business_key]
+    if val is None or (isinstance(val, str) and val.strip() == ""):
+        raise HTTPException(status_code=400, detail=f"{spec.business_key} 不能为空")
+
+
 def build_crud(spec):
     Model = spec.model
 
@@ -43,13 +57,43 @@ def build_crud(spec):
         q = q.order_by(Model.updated_at.desc())
         return {"code": 0, "data": [serialize(spec, o) for o in q.all()]}
 
+    def _revive(db, obj, body, user):
+        """复活墓碑：保留同一行（id / client_id），按新内容覆盖，清 deleted_at，推进 seq。"""
+        apply_fields(spec, obj, body, keep_client_id=True)
+        obj.deleted_at = None
+        obj.updated_at = now_ms()
+        touch_seq(db, obj)
+        db.commit()
+        db.refresh(obj)
+        _log(db, user.username, f"新增{spec.key}:{getattr(obj, 'name', getattr(obj, 'title', obj.id))}")
+        db.commit()
+        return {"code": 0, "data": serialize(spec, obj)}
+
     def create(body: dict, db: Session = Depends(get_db), user=Depends(get_current_user)):
+        # P2-B：业务唯一键必须是非空白字符串
+        _require_business_key(spec, body, required=True)
+        # P1-1：创建前先按业务唯一键查同名——活动记录 409，墓碑复活，绝不 500
+        active, tomb = find_by_business_key(spec, db, body)
+        if active is not None:
+            raise HTTPException(status_code=409, detail=f"已存在同名{spec.key}，请勿重复创建")
+        if tomb is not None:
+            return _revive(db, tomb, body, user)
         obj = Model()
         apply_fields(spec, obj, body)
         obj.updated_at = now_ms()
         touch_seq(db, obj)  # 推进服务端游标
         db.add(obj)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # 并发竞争兜底：另一请求已插入同名，回查后复活或 409
+            db.rollback()
+            active, tomb = find_by_business_key(spec, db, body)
+            if active is not None:
+                raise HTTPException(status_code=409, detail=f"已存在同名{spec.key}，请勿重复创建")
+            if tomb is not None:
+                return _revive(db, tomb, body, user)
+            raise
         db.refresh(obj)
         _log(db, user.username, f"新增{spec.key}:{getattr(obj, 'name', getattr(obj, 'title', obj.id))}")
         db.commit()
@@ -65,12 +109,26 @@ def build_crud(spec):
         obj = db.query(Model).filter(Model.id == id).first()
         if obj is None:
             raise HTTPException(status_code=404, detail="记录不存在")
+        # P2-B：改名必须是非空白字符串
+        _require_business_key(spec, body)
+        # P1-1：改名撞名（活动或墓碑）→ 409，绝不 500
+        if spec.business_key and spec.business_key in body:
+            active, tomb = find_by_business_key(spec, db, body, exclude_id=id)
+            if active is not None or tomb is not None:
+                raise HTTPException(status_code=409, detail=f"已存在同名{spec.key}（含已删除），请换一个名字")
         # 更新时保持 client_id 不变（身份标识，业务字段改名不换身份）
         apply_fields(spec, obj, body, keep_client_id=True)
         obj.updated_at = now_ms()
         obj.deleted_at = None
         touch_seq(db, obj)  # 推进服务端游标
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            active, tomb = find_by_business_key(spec, db, body, exclude_id=id)
+            if active is not None or tomb is not None:
+                raise HTTPException(status_code=409, detail=f"已存在同名{spec.key}（含已删除），请换一个名字")
+            raise
         db.refresh(obj)
         return {"code": 0, "data": serialize(spec, obj)}
 

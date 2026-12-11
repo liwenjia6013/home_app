@@ -6,10 +6,12 @@ import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import models
-from .catalog import CATEGORIES, apply_fields, make_client_id, serialize
+from .catalog import CATEGORIES, apply_fields, find_by_business_key, serialize
 from .database import get_db
 from .deps import get_current_user
 from .seq import touch_seq
@@ -41,8 +43,12 @@ def _find(spec, db: Session, cloud_id: str, client_id: str):
     return None
 
 
-def _clamp_updated_at(updated_at: int) -> int:
-    """把客户端时间戳钳到合理范围：0 或未来超容差都按服务端时刻。"""
+def _clamp_updated_at(updated_at) -> int:
+    """把客户端时间戳钳到合理范围：0 或未来超容差都按服务端时刻。
+
+    调用方须先保证 updated_at 是数值（int/float，非 bool）；否则应先做类型校验。
+    """
+    updated_at = int(updated_at)
     if updated_at <= 0:
         return now_ms()
     if updated_at > now_ms() + _FUTURE_TOLERANCE_MS:
@@ -50,88 +56,249 @@ def _clamp_updated_at(updated_at: int) -> int:
     return updated_at
 
 
+def _is_valid_timestamp(x) -> bool:
+    """updatedAt 必须是数值且非 bool。"""
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def _record_error(errors: list, cat: str, rec, reason: str, op: str = "upsert"):
+    """把一条坏记录信息收集进响应 errors[]（带类别/身份/原因/op）。"""
+    if isinstance(rec, dict):
+        client_id = rec.get("clientId") or rec.get("client_id") or ""
+        cloud_id = rec.get("cloudId") or rec.get("cloud_id") or ""
+    else:
+        client_id = cloud_id = ""
+    errors.append({"category": cat, "clientId": client_id, "cloudId": cloud_id,
+                   "reason": reason, "op": op})
+
+
+def _handle_upsert(spec, db, cat, rec, cat_result, errors):
+    """处理单条 upsert：坏记录隔离进 errors[]，好记录照常落库；唯一键竞争降级为 conflict。"""
+    if not isinstance(rec, dict):
+        _record_error(errors, cat, rec, "记录必须为对象")
+        cat_result["upsert"].append({"status": "error", "reason": "记录必须为对象"})
+        return
+    cloud_id = rec.get("cloudId") or rec.get("cloud_id")
+    client_id = rec.get("clientId") or rec.get("client_id")
+    raw_updated_at = rec.get("updatedAt") or rec.get("updated_at") or 0
+    if not _is_valid_timestamp(raw_updated_at):
+        reason = f"updatedAt 必须是数值，收到 {type(raw_updated_at).__name__}"
+        _record_error(errors, cat, rec, reason)
+        cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+        return
+    fields = rec.get("fields", rec)
+    if not isinstance(fields, dict):
+        reason = "fields 必须为对象"
+        _record_error(errors, cat, rec, reason)
+        cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+        return
+    # 业务唯一键（members/bills/welfare 的 name）不能为空
+    if spec.business_key:
+        bv = fields.get(spec.business_key)
+        if bv is None or (isinstance(bv, str) and bv.strip() == ""):
+            reason = f"{spec.business_key} 不能为空"
+            _record_error(errors, cat, rec, reason)
+            cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+            return
+    updated_at = _clamp_updated_at(raw_updated_at)
+    obj = _find(spec, db, cloud_id, client_id)
+    # 已存在记录缺时间戳（raw<=0）时不得当最新覆盖（防 SPOOF），返回云端值
+    if obj is not None and (raw_updated_at <= 0 or obj.updated_at >= updated_at):
+        cat_result["upsert"].append({"status": "conflict", "data": serialize(spec, obj)})
+        return
+    try:
+        with db.begin_nested():  # SAVEPOINT：单条失败不影响整批
+            if obj is None:
+                obj = spec.model()
+                if cloud_id:
+                    obj.id = cloud_id
+                db.add(obj)
+                # 新建：生成 client_id（业务键派生或请求回显）
+                apply_fields(spec, obj, fields)
+                if client_id:
+                    obj.client_id = client_id
+            else:
+                # 已同步记录（按 cloudId 优先匹配到）：只更新业务字段，client_id 保持不变
+                apply_fields(spec, obj, fields, keep_client_id=True)
+            obj.updated_at = updated_at
+            obj.deleted_at = None
+            touch_seq(db, obj)  # 服务端游标推进（新增/更新都推进）
+            db.flush()
+        cat_result["upsert"].append({"status": "accepted", "cloudId": obj.id})
+    except IntegrityError:
+        _handle_unique_conflict(spec, db, cat, rec, cloud_id, client_id,
+                                raw_updated_at, cat_result, errors)
+    except Exception as e:  # noqa: BLE001 —— 单条隔离，任何坏记录都不拖垮整批
+        logger.exception("push %s 记录处理失败", cat)
+        reason = f"处理失败：{e}"
+        _record_error(errors, cat, rec, reason)
+        cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+
+
+def _handle_unique_conflict(spec, db, cat, rec, cloud_id, client_id, raw_updated_at,
+                            cat_result, errors):
+    """唯一键竞争（name 或 client_id）：回查同身份行，按更新时间 conflict / 就地更新。"""
+    obj = _find(spec, db, cloud_id, client_id)
+    if obj is None and spec.business_key:
+        fields = rec.get("fields", rec)
+        if isinstance(fields, dict):
+            active, tomb = find_by_business_key(spec, db, fields)
+            obj = active or tomb
+    if obj is None:
+        reason = "唯一键冲突，未找到同身份记录"
+        _record_error(errors, cat, rec, reason)
+        cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+        return
+    updated_at = _clamp_updated_at(raw_updated_at)
+    if raw_updated_at <= 0 or obj.updated_at >= updated_at:
+        cat_result["upsert"].append({"status": "conflict", "data": serialize(spec, obj)})
+        return
+    # 客户端更新：就地更新同一条（可能是墓碑，需复活）
+    fields = rec.get("fields", rec)
+    try:
+        with db.begin_nested():
+            apply_fields(spec, obj, fields, keep_client_id=True)
+            obj.updated_at = updated_at
+            obj.deleted_at = None
+            touch_seq(db, obj)
+            db.flush()
+        cat_result["upsert"].append({"status": "accepted", "cloudId": obj.id})
+    except Exception as e:  # noqa: BLE001
+        logger.exception("push %s 唯一键竞争更新失败", cat)
+        reason = f"处理失败：{e}"
+        _record_error(errors, cat, rec, reason)
+        cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+
+
+def _handle_deleted(spec, db, cat, rec, cat_result, errors):
+    """处理单条 deleted（软删墓碑），坏记录隔离进 errors[]（op=delete）。"""
+    if not isinstance(rec, dict):
+        _record_error(errors, cat, rec, "记录必须为对象", op="delete")
+        cat_result["deleted"].append({"status": "error", "reason": "记录必须为对象"})
+        return
+    cloud_id = rec.get("cloudId") or rec.get("cloud_id")
+    client_id = rec.get("clientId") or rec.get("client_id")
+    deleted_at = now_ms()
+    try:
+        with db.begin_nested():
+            obj = _find(spec, db, cloud_id, client_id)
+            if obj is not None:
+                obj.deleted_at = deleted_at
+                obj.updated_at = deleted_at
+                touch_seq(db, obj)  # 删除也推进游标，让对端能拉到墓碑
+        # 回显 clientId（+at），让客户端按本地清单精确清理对应墓碑
+        cat_result["deleted"].append({
+            "status": "accepted",
+            "cloudId": obj.id if obj else cloud_id,
+            "clientId": client_id or (obj.client_id if obj else ""),
+            "deletedAt": deleted_at,
+        })
+    except Exception as e:  # noqa: BLE001
+        logger.exception("push %s 删除处理失败", cat)
+        reason = f"删除处理失败：{e}"
+        _record_error(errors, cat, rec, reason, op="delete")
+        cat_result["deleted"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+
+
+def _handle_property(db, cat, rec, cat_result, errors):
+    """处理单条 property upsert，坏记录隔离进 errors[]。"""
+    if not isinstance(rec, dict):
+        _record_error(errors, cat, rec, "记录必须为对象")
+        cat_result["upsert"].append({"status": "error", "reason": "记录必须为对象"})
+        return
+    raw_in_at = rec.get("updatedAt") or rec.get("updated_at") or 0
+    if not _is_valid_timestamp(raw_in_at):
+        reason = f"updatedAt 必须是数值，收到 {type(raw_in_at).__name__}"
+        _record_error(errors, cat, rec, reason)
+        cat_result["upsert"].append({"status": "error", "reason": reason})
+        return
+    in_at = _clamp_updated_at(raw_in_at)
+    try:
+        with db.begin_nested():
+            p = db.query(models.Property).first()
+            if p is None:
+                p = models.Property()
+                db.add(p)
+            # 新建对象 p.updated_at 为 None 视为不存在，接受首次写入；
+            # 已存在且缺时间戳（raw<=0）不覆盖，返回云端值
+            if p.updated_at is not None and (raw_in_at <= 0 or p.updated_at >= in_at):
+                cat_result["upsert"].append({"status": "conflict", "data": {
+                    **{f: getattr(p, f, None) for f in ["name", "room", "area", "layout", "address"]},
+                    "updatedAt": p.updated_at}})
+                return
+            for f in ["name", "room", "area", "layout", "address"]:
+                if f in rec:
+                    setattr(p, f, rec[f])
+            p.updated_at = in_at
+            touch_seq(db, p)  # 服务端游标推进
+        cat_result["upsert"].append({"status": "accepted"})
+    except Exception as e:  # noqa: BLE001
+        logger.exception("push property 处理失败")
+        reason = f"处理失败：{e}"
+        _record_error(errors, cat, rec, reason)
+        cat_result["upsert"].append({"status": "error", "reason": reason})
+
+
 @router.post("/push")
 def push(body: dict, db: Session = Depends(get_db), user=Depends(get_current_user)):
-    """App -> 云端：上传本地变更，逐条返回 accepted/conflict。"""
-    result = {"categories": {}}
-    categories = body.get("categories", {})
+    """App -> 云端：上传本地变更，逐条返回 accepted/conflict/error。
+
+    坏记录逐条隔离进 data.errors[]，好记录照常落库，绝不因单条坏记录整批 500（P1-2）。
+    """
+    result = {"categories": {}, "errors": []}
+    errors = result["errors"]
+    categories = body.get("categories", {}) if isinstance(body, dict) else None
+    if not isinstance(categories, dict):
+        raise HTTPException(status_code=400, detail="categories 必须为对象")
     for cat, payload in categories.items():
         cat_result = {"upsert": [], "deleted": []}
         spec = CATEGORIES.get(cat)
-        upserts = payload.get("upsert", []) if isinstance(payload, dict) else []
-        deleteds = payload.get("deleted", []) if isinstance(payload, dict) else []
+
+        if not isinstance(payload, dict):
+            _record_error(errors, cat, payload, "类别载荷必须为对象")
+            result["categories"][cat] = cat_result
+            continue
+        upserts = payload.get("upsert", [])
+        deleteds = payload.get("deleted", [])
+        if not isinstance(upserts, list):
+            raise HTTPException(status_code=400, detail=f"类别 {cat} 的 upsert 必须为数组")
+        if not isinstance(deleteds, list):
+            raise HTTPException(status_code=400, detail=f"类别 {cat} 的 deleted 必须为数组")
 
         if spec is not None:
             for rec in upserts:
-                cloud_id = rec.get("cloudId") or rec.get("cloud_id")
-                client_id = rec.get("clientId") or rec.get("client_id")
-                raw_updated_at = rec.get("updatedAt") or rec.get("updated_at") or 0
-                updated_at = _clamp_updated_at(raw_updated_at)
-                fields = rec.get("fields", rec)  # fields 缺省即整条
-                obj = _find(spec, db, cloud_id, client_id)
-                # 已存在记录缺时间戳（raw<=0）时不得当最新覆盖（防 SPOOF），返回云端值
-                if obj is not None and (raw_updated_at <= 0 or obj.updated_at >= updated_at):
-                    cat_result["upsert"].append({"status": "conflict", "data": serialize(spec, obj)})
-                    continue
-                if obj is None:
-                    obj = spec.model()
-                    if cloud_id:
-                        obj.id = cloud_id
-                    db.add(obj)
-                    # 新建：生成 client_id（业务键派生或请求回显）
-                    apply_fields(spec, obj, fields)
-                    if client_id:
-                        obj.client_id = client_id
-                else:
-                    # 已同步记录（按 cloudId 优先匹配到）：只更新业务字段，client_id 保持不变
-                    apply_fields(spec, obj, fields, keep_client_id=True)
-                obj.updated_at = updated_at
-                obj.deleted_at = None
-                touch_seq(db, obj)  # 服务端游标推进（新增/更新都推进）
-                db.flush()
-                cat_result["upsert"].append({"status": "accepted", "cloudId": obj.id})
+                _handle_upsert(spec, db, cat, rec, cat_result, errors)
             for rec in deleteds:
-                cloud_id = rec.get("cloudId") or rec.get("cloud_id")
-                client_id = rec.get("clientId") or rec.get("client_id")
-                obj = _find(spec, db, cloud_id, client_id)
-                deleted_at = now_ms()
-                if obj is not None:
-                    obj.deleted_at = deleted_at
-                    obj.updated_at = deleted_at
-                    touch_seq(db, obj)  # 删除也推进游标，让对端能拉到墓碑
-                # 回显 clientId（+at），让客户端按本地清单精确清理对应墓碑
-                cat_result["deleted"].append({
-                    "status": "accepted",
-                    "cloudId": obj.id if obj else cloud_id,
-                    "clientId": client_id or (obj.client_id if obj else ""),
-                    "deletedAt": deleted_at,
-                })
-
+                _handle_deleted(spec, db, cat, rec, cat_result, errors)
         elif cat == "property":
             for rec in upserts:
-                p = db.query(models.Property).first()
-                if p is None:
-                    p = models.Property()
-                    db.add(p)
-                raw_in_at = rec.get("updatedAt") or rec.get("updated_at") or 0
-                in_at = _clamp_updated_at(raw_in_at)
-                # 新建对象 p.updated_at 为 None 视为不存在，接受首次写入；
-                # 已存在且缺时间戳（raw<=0）不覆盖，返回云端值
-                if p.updated_at is not None and (raw_in_at <= 0 or p.updated_at >= in_at):
-                    cat_result["upsert"].append({"status": "conflict", "data": {
-                        **{f: getattr(p, f, None) for f in ["name", "room", "area", "layout", "address"]},
-                        "updatedAt": p.updated_at}})
-                    continue
-                for f in ["name", "room", "area", "layout", "address"]:
-                    if f in rec:
-                        setattr(p, f, rec[f])
-                p.updated_at = in_at
-                touch_seq(db, p)  # 服务端游标推进
-                cat_result["upsert"].append({"status": "accepted"})
+                _handle_property(db, cat, rec, cat_result, errors)
+        # 未知类别（me/settings/updates 等不参与同步）：安全忽略，返回空结果
 
         result["categories"][cat] = cat_result
     db.commit()
-    return {"code": 0, "data": result}
+    return _sync_response(result)
+
+
+def _sync_response(result: dict):
+    """构造 push 响应：顶层带 errors_count / partial，删除失败返回非 2xx（P1-A/P1-B）。"""
+    errors = result.get("errors", [])
+    n = len(errors)
+    delete_failures = [e for e in errors if e.get("op") == "delete"]
+    body = {
+        "code": 0,
+        "message": "ok" if n == 0 else f"{n} 条记录未同步",
+        "data": result,
+        "errors_count": n,
+        "partial": n > 0,
+    }
+    if delete_failures:
+        # 删除必须可靠：任一 deleted 失败 → 提交已完成部分后返回非 2xx，
+        # 让 App 保留墓碑重试（App 收到 2xx 会无条件清墓碑，见 P1-B）
+        body["code"] = 1003
+        body["message"] = f"{len(delete_failures)} 条删除未同步，请重试"
+        return JSONResponse(status_code=409, content=body)
+    return body
 
 
 @router.post("/pull")

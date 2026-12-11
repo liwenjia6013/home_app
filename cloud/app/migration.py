@@ -18,6 +18,9 @@ logger = logging.getLogger("home_cloud.migration")
 # 需要 seq 游标列的业务表
 _SEQ_TABLES = ["members", "notes", "bills", "reminders", "contracts", "certs", "welfare_cards", "property"]
 
+# 有 deleted_at 墓碑语义的业务表（90 天清理 + client_id 唯一约束）
+_TOMBSTONE_TABLES = ["members", "notes", "bills", "reminders", "contracts", "certs", "welfare_cards"]
+
 
 def _backup_db(db_path, tag):
     """用 SQLite 官方 backup API 备份（含 WAL 未 checkpoint 帧，逻辑一致）。
@@ -199,3 +202,136 @@ def migrate_seq_columns(engine, db_path=None) -> int:
     if backfilled:
         logger.info("seq backfill：为 %d 条存量记录补服务端游标", backfilled)
     return backfilled
+
+
+def migrate_none_identities(engine, db_path=None) -> int:
+    """修复 P1-3 存量：client_id 为 None/""/"None"/"None:…" 的提醒与证件，补稳定身份。
+
+    返回修复条数（不改 seq，避免触发全量重同步）。
+    执行前备份 DB，并日志列出将被修改的行（P2-F）。
+    """
+    import uuid as _uuid
+
+    if db_path is None:
+        db_path = config.DB_PATH
+    # 先 SELECT 出将修改的行
+    pending = []
+    with engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT id, client_id FROM reminders "
+            "WHERE client_id IS NULL OR client_id = '' OR client_id = 'None' OR client_id LIKE 'None:%'"
+        )).fetchall()
+        for rid, cid in rows:
+            pending.append(("reminders", rid, cid))
+        for t in ("contracts", "certs"):
+            rows = conn.execute(text(
+                f"SELECT id, client_id FROM {t} "
+                "WHERE client_id IS NULL OR client_id = '' OR client_id = 'None'"
+            )).fetchall()
+            for rid, cid in rows:
+                pending.append((t, rid, cid))
+    if not pending:
+        return 0
+    backup_path = _backup_db(db_path, "pre-none-identity")
+    for t, rid, cid in pending:
+        logger.info("None 身份修复将改：%s id=%s old_client_id=%r", t, rid, cid)
+    fixed = 0
+    with engine.begin() as conn:
+        for t, rid, _cid in pending:
+            if t == "reminders":
+                conn.execute(text("UPDATE reminders SET client_id = :c WHERE id = :i"),
+                             {"c": _uuid.uuid4().hex, "i": rid})
+            else:
+                conn.execute(text(f"UPDATE {t} SET client_id = :c WHERE id = :i"),
+                             {"c": _uuid.uuid4().hex[:8], "i": rid})
+            fixed += 1
+    if fixed:
+        logger.info("P1-3 存量 None 身份修复：%d 条（备份 %s）", fixed, backup_path)
+    return fixed
+
+
+# client_id 唯一部分索引覆盖的类别：notes（无业务键）+ 三个 id_from_client 类别。
+# members/bills/welfare_cards 已由 name 业务唯一键覆盖。
+_CLIENT_ID_UNIQUE_TABLES = ["notes", "reminders", "contracts", "certs"]
+
+
+def migrate_client_id_unique(engine, db_path=None) -> int:
+    """为 client_id 加唯一部分索引（notes/reminders/contracts/certs），幂等。
+
+    返回成功创建的索引数；遇存量重复时输出具体冲突行并跳过该表（不静默，P2-E）。
+    """
+    insp = inspect(engine)
+    created = 0
+    for t in _CLIENT_ID_UNIQUE_TABLES:
+        if t not in insp.get_table_names():
+            continue
+        idx_name = f"ux_{t}_client_id"
+        with engine.connect() as conn:
+            names = [r[1] for r in conn.execute(text(f"PRAGMA index_list('{t}')")).fetchall()]
+            if idx_name in names:
+                continue  # 已迁移
+            dups = conn.execute(text(
+                f"SELECT client_id, COUNT(*) c FROM {t} "
+                "WHERE client_id IS NOT NULL AND client_id != '' "
+                "GROUP BY client_id HAVING c > 1"
+            )).fetchall()
+            if dups:
+                for cid, cnt in dups:
+                    rows = conn.execute(text(
+                        f"SELECT id, updated_at, deleted_at FROM {t} WHERE client_id = :c "
+                        "ORDER BY updated_at DESC"
+                    ), {"c": cid}).fetchall()
+                    detail = "; ".join(
+                        f"id={r[0]} updated_at={r[1]} deleted_at={r[2]}" for r in rows)
+                    logger.error(
+                        "client_id 唯一索引跳过：%s 表 client_id=%r 有 %d 行冲突（%s）",
+                        t, cid, cnt, detail)
+                continue
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(
+                    f"CREATE UNIQUE INDEX {idx_name} ON {t}(client_id) "
+                    "WHERE client_id IS NOT NULL AND client_id != ''"
+                ))
+            created += 1
+            logger.info("client_id 唯一索引已创建：%s", idx_name)
+        except Exception as e:
+            logger.error("client_id 唯一索引创建失败：%s（%s）", idx_name, e)
+    return created
+
+
+def purge_expired_tombstones(engine, now=None, db_path=None) -> int:
+    """物理删除 deleted_at 早于 90 天（TOMBSTONE_TTL_SECONDS）的墓碑行（架构 §4.5）。
+
+    执行前备份 DB 并日志列出将被删的行（P2-F）。
+    """
+    if now is None:
+        now = int(time.time() * 1000)
+    if db_path is None:
+        db_path = config.DB_PATH
+    cutoff = now - config.TOMBSTONE_TTL_SECONDS * 1000
+    insp = inspect(engine)
+    # 先 SELECT 出将被删的行
+    pending = []
+    with engine.connect() as conn:
+        for t in _TOMBSTONE_TABLES:
+            if t not in insp.get_table_names():
+                continue
+            rows = conn.execute(text(
+                f"SELECT id, deleted_at FROM {t} WHERE deleted_at IS NOT NULL AND deleted_at < :cutoff"
+            ), {"cutoff": cutoff}).fetchall()
+            for rid, dat in rows:
+                pending.append((t, rid, dat))
+    if not pending:
+        return 0
+    backup_path = _backup_db(db_path, "pre-tombstone-purge")
+    for t, rid, dat in pending:
+        logger.info("90 天墓碑清理将删：%s id=%s deleted_at=%s", t, rid, dat)
+    removed = 0
+    with engine.begin() as conn:
+        for t, rid, _dat in pending:
+            conn.execute(text(f"DELETE FROM {t} WHERE id = :i"), {"i": rid})
+            removed += 1
+    if removed:
+        logger.info("90 天墓碑清理：删除 %d 行（备份 %s）", removed, backup_path)
+    return removed

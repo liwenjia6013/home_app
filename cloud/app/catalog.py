@@ -118,6 +118,16 @@ def serialize(spec: CategorySpec, obj) -> dict:
     return out
 
 
+def _new_uid() -> str:
+    """32 位十六进制随机 uid（与 App 提醒 uid / FriendIds.newUid 口径一致）。"""
+    return uuid.uuid4().hex
+
+
+def _new_doc_id() -> str:
+    """8 位随机 Doc.id（与 App Doc.id 8 位随机口径一致）。"""
+    return uuid.uuid4().hex[:8]
+
+
 def client_id_local(client_id: Optional[str]):
     """从 client_id 取本地 id 部分（reminder 存 `本地id:title`，doc 存 `8位随机`）。"""
     if not client_id:
@@ -129,15 +139,26 @@ def client_id_local(client_id: Optional[str]):
 
 
 def make_client_id(spec: CategorySpec, fields: dict, local_id=None) -> Optional[str]:
-    """根据业务字段生成 client_id。"""
+    """根据业务字段生成 client_id。
+
+    id_from_client 类别（reminder / contracts / certs）在 id 缺失或为空时生成稳定身份，
+    绝不产出字符串 "None"（P1-3）。
+    """
     if spec.id_from_client:
         if local_id is not None:
             lid = str(local_id)
         else:
-            lid = str(fields.get("id", ""))
+            raw = fields.get("id")
+            lid = "" if (raw is None or raw == "") else str(raw)
         if spec.key == "reminders":
+            if lid == "":
+                # 留空自动：生成 32 位 hex uid（App S39 提醒身份口径），clientId 直接存 uid
+                return _new_uid()
             title = fields.get("title", "")
             return f"{lid}:{title}" if lid else None
+        if lid == "":
+            # contracts / certs 留空自动：生成 8 位随机 Doc.id
+            lid = _new_doc_id()
         return lid or None
     # 业务唯一键作 client_id（members.name / bills.name / welfare.name）
     if spec.business_key:
@@ -168,3 +189,23 @@ def apply_fields(spec: CategorySpec, obj, fields: dict, local_id=None, keep_clie
     cid = make_client_id(spec, fields, local_id)
     if cid is not None:
         obj.client_id = cid
+
+
+def find_by_business_key(spec: CategorySpec, db, fields: dict, exclude_id=None):
+    """按业务唯一键查同名记录（含墓碑）。
+
+    返回 (active, tombstone)：activity 为空则 (None, None)。
+    business_key 值取自 fields（json 键名，与 col_of 一致）；空值视为无冲突。
+    """
+    if not spec.business_key:
+        return None, None
+    val = fields.get(spec.business_key)
+    if val is None or (isinstance(val, str) and val.strip() == ""):
+        return None, None
+    col = getattr(spec.model, spec.business_key)
+    q = db.query(spec.model).filter(col == val)
+    if exclude_id is not None:
+        q = q.filter(spec.model.id != exclude_id)
+    active = q.filter(spec.model.deleted_at.is_(None)).first()
+    tomb = q.filter(spec.model.deleted_at.isnot(None)).first()
+    return active, tomb

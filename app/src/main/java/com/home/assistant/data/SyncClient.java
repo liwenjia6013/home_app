@@ -23,9 +23,17 @@ import java.util.UUID;
 public final class SyncClient {
     public static final class SyncException extends Exception {
         public final int code;   // HTTP 状态码；-1 = 网络错误
+        /** 非 2xx 时的响应体（云端 409 会把 data.errors[] 放在这里），可能为 null。 */
+        public final JSONObject body;
+
         public SyncException(String msg, int code) {
+            this(msg, code, null);
+        }
+
+        public SyncException(String msg, int code, JSONObject body) {
             super(msg);
             this.code = code;
+            this.body = body;
         }
     }
 
@@ -168,7 +176,8 @@ public final class SyncClient {
         }
         if (code >= 400) {
             String msg = resp.optString("message", resp.optString("detail", "请求失败 " + code));
-            throw new SyncException(msg, code);
+            // 409 的删除失败原因在 data.errors[].reason 里，把响应体带出去交给上层解析
+            throw new SyncException(msg, code, resp);
         }
         return resp;
     }

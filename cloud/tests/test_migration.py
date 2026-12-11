@@ -224,3 +224,122 @@ def test_restore_db_cleans_sidecar(tmp_path):
         assert conn.execute(text("SELECT id FROM notes")).scalar() == "id1"
     engine2.dispose()
     engine.dispose()
+
+
+# ---- P1-3 存量 None 身份修复 / P2-5 client_id 唯一 / P1-1 90 天墓碑清理 ----
+
+def test_migrate_none_identities_fixes_bad_client_ids(tmp_path):
+    from app.database import Base
+    from app.migration import migrate_none_identities
+    import re
+
+    db_file = tmp_path / "none.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO reminders (id, client_id, updated_at, seq, title) VALUES "
+                          "('r1', 'None:交水费', 100, 0, '交水费')"))
+        conn.execute(text("INSERT INTO reminders (id, client_id, updated_at, seq, title) VALUES "
+                          "('r2', 'None', 100, 0, 'x')"))
+        conn.execute(text("INSERT INTO reminders (id, client_id, updated_at, seq, title) VALUES "
+                          "('r3', '', 100, 0, 'y')"))
+        conn.execute(text("INSERT INTO reminders (id, client_id, updated_at, seq, title) VALUES "
+                          "('r4', '7:正常', 100, 0, '正常')"))
+        conn.execute(text("INSERT INTO contracts (id, client_id, updated_at, seq) VALUES ('c1', 'None', 100, 0)"))
+        conn.execute(text("INSERT INTO certs (id, client_id, updated_at, seq) VALUES ('e1', 'None', 100, 0)"))
+
+    fixed = migrate_none_identities(engine, db_path=str(db_file))
+    assert fixed == 5  # r1,r2,r3,c1,e1
+
+    with engine.connect() as conn:
+        cids = dict(conn.execute(text("SELECT id, client_id FROM reminders")).fetchall())
+        assert cids["r4"] == "7:正常"  # 正常身份不动
+        for rid in ("r1", "r2", "r3"):
+            assert re.fullmatch(r"[0-9a-f]{32}", cids[rid])
+        assert re.fullmatch(r"[0-9a-f]{8}",
+                            conn.execute(text("SELECT client_id FROM contracts WHERE id='c1'")).scalar())
+        assert re.fullmatch(r"[0-9a-f]{8}",
+                            conn.execute(text("SELECT client_id FROM certs WHERE id='e1'")).scalar())
+    engine.dispose()
+
+
+def test_migrate_client_id_unique_index(tmp_path):
+    from app.database import Base
+    from app.migration import migrate_client_id_unique
+
+    db_file = tmp_path / "cidx.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    Base.metadata.create_all(engine)
+    assert migrate_client_id_unique(engine) == 4  # notes/reminders/contracts/certs
+    assert migrate_client_id_unique(engine) == 0  # 幂等
+    with engine.connect() as conn:
+        for t in ("notes", "reminders", "contracts", "certs"):
+            names = [r[1] for r in conn.execute(text(f"PRAGMA index_list('{t}')")).fetchall()]
+            assert f"ux_{t}_client_id" in names, t
+    engine.dispose()
+
+
+def test_migrate_client_id_unique_skips_on_dup(tmp_path):
+    from app.database import Base
+    from app.migration import migrate_client_id_unique
+
+    db_file = tmp_path / "cdup.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO notes (id, client_id, updated_at, seq, title) VALUES ('n1', 'uid', 100, 0, 'a')"))
+        conn.execute(text("INSERT INTO notes (id, client_id, updated_at, seq, title) VALUES ('n2', 'uid', 200, 0, 'b')"))
+    # notes 有重复跳过，reminders/contracts/certs 仍建索引 → 返回 3
+    assert migrate_client_id_unique(engine) == 3
+    with engine.connect() as conn:
+        names = [r[1] for r in conn.execute(text("PRAGMA index_list('notes')")).fetchall()]
+    assert "ux_notes_client_id" not in names  # 重复未清理，不建索引
+    engine.dispose()
+
+
+def test_migrate_client_id_unique_logs_conflict_rows(tmp_path, caplog):
+    """P2-E：遇存量重复时输出具体冲突行（id/client_id），不静默。"""
+    import logging
+    from app.database import Base
+    from app.migration import migrate_client_id_unique
+
+    db_file = tmp_path / "clog.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO notes (id, client_id, updated_at, seq, title) VALUES ('n1', 'uid', 100, 0, 'a')"))
+        conn.execute(text("INSERT INTO notes (id, client_id, updated_at, seq, title) VALUES ('n2', 'uid', 200, 0, 'b')"))
+
+    with caplog.at_level(logging.ERROR):
+        migrate_client_id_unique(engine)
+    msgs = [r.message for r in caplog.records]
+    assert any("uid" in m and "n1" in m and "n2" in m for m in msgs), msgs
+    engine.dispose()
+
+
+def test_purge_expired_tombstones(tmp_path):
+    from app.database import Base
+    from app.migration import purge_expired_tombstones
+    import time
+
+    db_file = tmp_path / "purge.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    Base.metadata.create_all(engine)
+    now = int(time.time() * 1000)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO members (id, client_id, updated_at, deleted_at, seq, name) "
+                          "VALUES ('m1', '古', :now, :old, 0, '古')"),
+                     {"now": now, "old": now - 91 * 86400 * 1000})
+        conn.execute(text("INSERT INTO members (id, client_id, updated_at, deleted_at, seq, name) "
+                          "VALUES ('m2', '新', :now, :recent, 0, '新')"),
+                     {"now": now, "recent": now - 1000})
+        conn.execute(text("INSERT INTO members (id, client_id, updated_at, deleted_at, seq, name) "
+                          "VALUES ('m3', '活', :now, NULL, 0, '活')"),
+                     {"now": now})
+
+    removed = purge_expired_tombstones(engine, db_path=str(db_file))
+    assert removed == 1  # 只有 91 天前的墓碑被清
+    with engine.connect() as conn:
+        names = set(conn.execute(text("SELECT name FROM members")).scalars())
+    assert names == {"新", "活"}  # 近期墓碑与活动记录保留
+    engine.dispose()

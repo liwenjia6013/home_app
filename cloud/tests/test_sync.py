@@ -350,3 +350,175 @@ def test_pull_since_invalid_returns_400(client, headers):
     assert r.status_code == 400
     r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"members": {"since": "abc"}}})
     assert r.status_code == 400
+
+
+# ---- P1-2：push 毒丸逐条隔离 ----
+
+def test_push_bad_record_does_not_poison_batch(client, headers):
+    """一条 fields=null 坏记录不拖垮整批：好记录落库，坏记录进 errors[]。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [
+            {"clientId": "好记录", "updatedAt": t, "name": "好记录", "role": "户主"},
+            {"clientId": "坏记录", "updatedAt": t, "fields": None},
+        ]}}})
+    assert r.status_code == 200, r.text
+    data = r.json()["data"]
+    # 好记录落库、坏记录不落
+    r = client.get("/api/v1/members", headers=headers)
+    names = [m["name"] for m in r.json()["data"]]
+    assert "好记录" in names
+    assert "坏记录" not in names
+    # errors[] 带类别/身份/原因
+    errs = data.get("errors", [])
+    assert any(e["category"] == "members" and e["clientId"] == "坏记录" for e in errs)
+    # per-record status=error
+    ups = data["categories"]["members"]["upsert"]
+    assert any(u.get("status") == "error" and u.get("clientId") == "坏记录" for u in ups)
+
+
+def test_push_empty_name_twice_no_permanent_500(client, headers):
+    """空姓名重复 push 不再永久 500：逐条隔离为 error，重试同样 200。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [
+            {"clientId": "", "updatedAt": t, "name": ""},
+            {"clientId": "", "updatedAt": t, "name": ""},
+        ]}}})
+    assert r.status_code == 200, r.text
+    ups = r.json()["data"]["categories"]["members"]["upsert"]
+    assert all(u.get("status") == "error" for u in ups)
+    # 重试同样不 500
+    r2 = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "", "updatedAt": t, "name": ""}]}}})
+    assert r2.status_code == 200, r2.text
+
+
+def test_push_updated_at_non_numeric_no_500(client, headers):
+    """updatedAt 非数值 → 单条 error，不 500。"""
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "张三", "updatedAt": "abc", "name": "张三"}]}}})
+    assert r.status_code == 200, r.text
+    ups = r.json()["data"]["categories"]["members"]["upsert"]
+    assert ups[0]["status"] == "error"
+    assert "updatedAt" in ups[0]["reason"]
+
+
+def test_push_cross_category_bad_record_isolated(client, headers):
+    """跨类别：一条 notes 坏记录不连累 members。"""
+    t = _now()
+    pr = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "妈妈", "updatedAt": t, "name": "妈妈"}]},
+        "notes": {"upsert": [{"clientId": "uid-x", "updatedAt": t, "fields": None}]},
+    }})
+    assert pr.status_code == 200, pr.text
+    r = client.get("/api/v1/members", headers=headers)
+    assert any(m["name"] == "妈妈" for m in r.json()["data"])
+    assert pr.json()["data"]["categories"]["notes"]["upsert"][0]["status"] == "error"
+
+
+def test_pull_runs_after_partial_push_failure(client, headers):
+    """push 部分失败后 pull 照常返回好记录。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [
+            {"clientId": "好", "updatedAt": t, "name": "好"},
+            {"clientId": "坏", "updatedAt": t, "fields": None},
+        ]}}})
+    assert r.status_code == 200
+    r = client.post("/api/v1/sync/pull", headers=headers, json={"categories": {"members": {"since": 0}}})
+    assert r.status_code == 200
+    ups = r.json()["data"]["categories"]["members"]["upsert"]
+    assert any(u["name"] == "好" for u in ups)
+
+
+# ---- P2：入口校验 + client_id 唯一 ----
+
+def test_push_upsert_not_list_400(client, headers):
+    """upsert 传字符串 → 400 而非 500。"""
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": "abc"}}})
+    assert r.status_code == 400
+
+
+def test_push_categories_not_dict_400(client, headers):
+    """categories 非对象 → 400 而非 500。"""
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": None})
+    assert r.status_code == 400
+
+
+def test_notes_client_id_unique_index_enforced(client, headers):
+    """P2-5：notes.client_id 唯一部分索引存在，同 client_id 直插被拒。"""
+    import pytest
+    from sqlalchemy import text
+    from sqlalchemy.exc import IntegrityError
+    from app.database import SessionLocal, engine
+    from app import models
+
+    with engine.connect() as conn:
+        names = [r[1] for r in conn.execute(text("PRAGMA index_list('notes')")).fetchall()]
+    assert "ux_notes_client_id" in names
+
+    db = SessionLocal()
+    try:
+        db.add(models.Note(title="a", body="x", client_id="dup-uid", updated_at=1))
+        db.commit()
+        db.add(models.Note(title="b", body="y", client_id="dup-uid", updated_at=2))
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+    finally:
+        db.close()
+
+
+# ---- P1-A / P1-B：errors[] 契约 + 删除失败非 2xx ----
+
+def test_errors_structure_has_op_and_top_level(client, headers):
+    """P1-A：errors[] 每条含 op；顶层 errors_count / partial。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [
+            {"clientId": "好", "updatedAt": t, "name": "好"},
+            {"clientId": "坏", "updatedAt": t, "fields": None},
+        ]}}})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["errors_count"] == 1
+    assert body["partial"] is True
+    errs = body["data"]["errors"]
+    assert errs[0]["op"] == "upsert"
+    assert errs[0]["category"] == "members"
+    assert errs[0]["clientId"] == "坏"
+    assert "reason" in errs[0]
+
+
+def test_push_deleted_failure_returns_non_2xx(client, headers):
+    """P1-B：deleted 任一失败 → 409（非 2xx），已完成部分已提交，App 保留墓碑重试。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {
+            "upsert": [{"clientId": "好记录", "updatedAt": t, "name": "好记录"}],
+            "deleted": ["bad-record"],
+        }}})
+    assert r.status_code == 409, r.text
+    body = r.json()
+    # 已完成部分（好记录）已提交
+    r2 = client.get("/api/v1/members", headers=headers)
+    assert any(m["name"] == "好记录" for m in r2.json()["data"])
+    # errors 带 op=delete + 顶层 errors_count/partial
+    assert body["errors_count"] >= 1
+    assert body["partial"] is True
+    assert any(e["op"] == "delete" for e in body["data"]["errors"])
+
+
+def test_push_upsert_partial_still_200(client, headers):
+    """P1-B 对照：仅 upsert 坏记录（无 delete 失败）仍 200 + errors。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [
+            {"clientId": "好", "updatedAt": t, "name": "好"},
+            {"clientId": "坏", "updatedAt": t, "fields": None},
+        ]}}})
+    assert r.status_code == 200, r.text
+    assert r.json()["partial"] is True
+    assert r.json()["errors_count"] == 1

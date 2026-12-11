@@ -5,7 +5,9 @@ from fastapi.staticfiles import StaticFiles
 
 from . import auth, config, crud, files, sync
 from .database import Base, SessionLocal, engine
-from .migration import migrate_notes_title_unique, migrate_seq_columns
+from .migration import (migrate_client_id_unique, migrate_none_identities,
+                        migrate_notes_title_unique, migrate_seq_columns,
+                        purge_expired_tombstones)
 from .models import User
 from .security import hash_password
 
@@ -27,6 +29,9 @@ def init_db():
     migrate_notes_title_unique(engine)  # 去 notes.title 唯一约束（幂等、迁移前备份）
     Base.metadata.create_all(engine)
     migrate_seq_columns(engine)  # 补 seq 游标列 + 存量记录 backfill
+    migrate_none_identities(engine)  # P1-3：存量 "None" 身份修复（幂等）
+    migrate_client_id_unique(engine)  # P2-5：notes.client_id 唯一部分索引（幂等）
+    purge_expired_tombstones(engine)  # §4.5：90 天墓碑物理清理
     db = SessionLocal()
     try:
         existing = db.query(User).filter(User.username == config.ADMIN_USERNAME).first()

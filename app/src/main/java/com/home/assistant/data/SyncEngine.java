@@ -84,25 +84,73 @@ public final class SyncEngine {
         // 1. push
         JSONObject pushBody = new JSONObject();
         JSONObject pushCats = new JSONObject();
-        // 本轮发送的墓碑清单（类别 + clientId + at），push 成功后按本地清单清（不依赖响应回显）
+        // 本轮发送的墓碑清单（类别 + clientId + at）：只有 2xx 且 deleted 全部成功才清
         java.util.List<Object[]> sentTombstones = new java.util.ArrayList<>();
+        // 本轮推送过的记录身份：成功则清退避计数，失败则累计
+        java.util.List<String[]> pushedKeys = new java.util.ArrayList<>();
+        com.home.assistant.data.sync.SyncQuarantine quarantine =
+                com.home.assistant.data.sync.SyncQuarantine.parse(SyncPrefs.quarantine(c));
+        com.home.assistant.data.sync.SyncPushOutcome outcome =
+                new com.home.assistant.data.sync.SyncPushOutcome();
         SyncPrefs.ensureCursorVersion(c);  // 旧时间戳游标一次性作废（游标语义已改为服务端 seq）
         for (String cat : CATEGORIES) {
             if (!SyncPrefs.enabled(c, cat)) {
                 continue;
             }
-            JSONObject catPayload = buildPush(c, cat, sentTombstones);
+            JSONObject catPayload = buildPush(c, cat, sentTombstones, quarantine, pushedKeys);
             if (catPayload != null) {
                 pushCats.put(cat, catPayload);
             }
         }
         if (pushCats.length() > 0) {
-            JSONObject pushResp = SyncClient.push(server, token, new JSONObject().put("categories", pushCats));
-            applyPush(c, pushResp);
-            // 墓碑按本地清单清（云端 deleted 响应无 clientId 回显，不能依赖它匹配）
-            for (Object[] t : sentTombstones) {
-                SyncTombstones.clear(c, (String) t[0], (String) t[1], (Long) t[2]);
+            JSONObject pushResp;
+            try {
+                pushResp = SyncClient.push(server, token, new JSONObject().put("categories", pushCats));
+            } catch (SyncClient.SyncException e) {
+                // 云侧契约：delete 失败返回 409 + code:1003，原因在 data.errors[].reason。
+                // 墓碑一律保留；能解析到 body 就把失败明细落库并在页面上可见。
+                boolean hadTombstones = !sentTombstones.isEmpty();
+                com.home.assistant.data.sync.SyncPushOutcome fail =
+                        com.home.assistant.data.sync.SyncPushOutcome.fromHttpFailure(e.code,
+                                e.body == null ? null : FriendSyncAdapter.plain(e.body), hadTombstones);
+                if (fail.errorsCount > 0 || fail.hasDeleteError()) {
+                    SyncPrefs.setPushErrors(c,
+                            com.home.assistant.data.friend.FJson.write(fail.toJson()),
+                            fail.errorsCount, System.currentTimeMillis());
+                }
+                if (fail.hasDeleteError() && e.code >= 400 && e.code < 500) {
+                    String reason = fail.deleteReason();
+                    throw new SyncClient.SyncException(
+                            reason.isEmpty() ? "删除未同步，稍后重试" : "删除未同步，稍后重试 · " + reason,
+                            e.code, e.body);
+                }
+                throw e;
             }
+            outcome = com.home.assistant.data.sync.SyncPushOutcome.parse(
+                    FriendSyncAdapter.plain(pushResp));
+            applyPush(c, pushResp);
+            // 退避记账：本轮失败过的记录累加次数，成功的清掉
+            java.util.Set<String> failed = new java.util.HashSet<>(outcome.failureKeys());
+            for (String[] k : pushedKeys) {
+                String key = com.home.assistant.data.sync.SyncQuarantine.key(k[0], k[1]);
+                if (failed.contains(key)) {
+                    quarantine.recordKey(key, outcome.reasonFor(key));
+                } else {
+                    quarantine.clearKey(key);
+                }
+            }
+            SyncPrefs.setQuarantine(c, quarantine.toJson());
+            SyncPrefs.setPushErrors(c,
+                    com.home.assistant.data.friend.FJson.write(outcome.toJson()),
+                    outcome.errorsCount, System.currentTimeMillis());
+            // 墓碑：只有 2xx 且没有任何 delete 相关错误才清
+            if (outcome.canClearTombstones()) {
+                for (Object[] t : sentTombstones) {
+                    SyncTombstones.clear(c, (String) t[0], (String) t[1], (Long) t[2]);
+                }
+            }
+        } else {
+            SyncPrefs.setPushErrors(c, "", 0, System.currentTimeMillis());
         }
 
         // 2. pull
@@ -122,67 +170,69 @@ public final class SyncEngine {
         // 3. 落盘
         Store.save(c);
         SyncPrefs.setLastSyncAt(c, System.currentTimeMillis());
-        return "同步完成";
+        return outcome.message();
     }
 
     /* ---------------- push ---------------- */
 
-    private static JSONObject buildPush(Context c, String cat, java.util.List<Object[]> sentTombstones) throws Exception {
+    private static JSONObject buildPush(Context c, String cat, java.util.List<Object[]> sentTombstones,
+                                       com.home.assistant.data.sync.SyncQuarantine quarantine,
+                                       java.util.List<String[]> pushedKeys) throws Exception {
         JSONObject payload = new JSONObject();
         JSONArray upsert = new JSONArray();
         switch (cat) {
             case "members":
                 for (Data.Member m : Data.MEMBERS) {
                 if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
-                        upsert.put(SyncMapping.memberToJson(m));
+                        pushRecord(upsert, SyncMapping.memberToJson(m), cat, quarantine, pushedKeys);
                     }
                 }
                 break;
             case "notes":
                 for (Data.Note n : Data.NOTES) {
                 if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
-                        upsert.put(SyncMapping.noteToJson(n));
+                        pushRecord(upsert, SyncMapping.noteToJson(n), cat, quarantine, pushedKeys);
                     }
                 }
                 break;
             case "bills":
                 for (Data.Bill b : Data.BILLS) {
                 if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
-                        upsert.put(SyncMapping.billToJson(b));
+                        pushRecord(upsert, SyncMapping.billToJson(b), cat, quarantine, pushedKeys);
                     }
                 }
                 break;
             case "reminders":
                 for (Data.Reminder r : Data.REMINDERS) {
                 if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
-                        upsert.put(SyncMapping.reminderToJson(r));
+                        pushRecord(upsert, SyncMapping.reminderToJson(r), cat, quarantine, pushedKeys);
                     }
                 }
                 break;
             case "contracts":
                 for (Data.Doc d : Data.CONTRACTS) {
                 if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
-                        upsert.put(docWithHash(c, d));
+                        pushRecord(upsert, docWithHash(c, d), cat, quarantine, pushedKeys);
                     }
                 }
                 break;
             case "certs":
                 for (Data.Doc d : Data.CERTS) {
                 if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
-                        upsert.put(docWithHash(c, d));
+                        pushRecord(upsert, docWithHash(c, d), cat, quarantine, pushedKeys);
                     }
                 }
                 break;
             case "welfare_cards":
                 for (Data.WelfareCard w : Data.WELFARE) {
                 if (true) {  // 游标改为服务端 seq（与本地时间戳不可比）：推全部，服务端按 updated_at 去重
-                        upsert.put(SyncMapping.welfareToJson(w));
+                        pushRecord(upsert, SyncMapping.welfareToJson(w), cat, quarantine, pushedKeys);
                     }
                 }
                 break;
             case "property":
                 // 同上一律推全量（服务端按 updated_at 去重）；property 只有一条
-                upsert.put(SyncMapping.propertyToJson());
+                pushRecord(upsert, SyncMapping.propertyToJson(), cat, quarantine, pushedKeys);
                 break;
             default:
                 return null;
@@ -194,6 +244,24 @@ public final class SyncEngine {
         payload.put("upsert", upsert);
         payload.put("deleted", deleted);
         return payload;
+    }
+
+    /** 推一条记录；连续失败达上限的先跳过，避免每轮全量重推坏记录。 */
+    private static void pushRecord(JSONArray upsert, JSONObject o, String cat,
+                                   com.home.assistant.data.sync.SyncQuarantine quarantine,
+                                   java.util.List<String[]> pushedKeys) throws Exception {
+        String cid = o.optString("clientId", "");
+        if (cid.isEmpty()) {
+            cid = o.optString("id", "");
+        }
+        if (cid.isEmpty()) {
+            cid = "property";
+        }
+        if (quarantine.skip(cat, cid)) {
+            return;
+        }
+        pushedKeys.add(new String[]{cat, cid});
+        upsert.put(o);
     }
 
     private static JSONObject docWithHash(Context c, Data.Doc d) throws Exception {

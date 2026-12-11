@@ -108,6 +108,25 @@ public final class SyncPages {
             lastTxt.setGravity(Gravity.CENTER);
             add(lastTxt, 6);
 
+            // 云端 push 部分失败：必须让用户看见，并能看每条类别/身份/原因
+            int errCount = SyncPrefs.pushErrorCount(act);
+            if (errCount > 0) {
+                TextView errLine = Ui.text("上次同步部分失败 " + errCount + " 条 · 查看详情", 11f, Ui.DANGER, false);
+                errLine.setGravity(Gravity.CENTER);
+                Ui.tap(errLine, v -> showPushErrors());
+                add(errLine, 6);
+            }
+            // 连续失败的记录已暂停推送：给一个能恢复重试的出口
+            com.home.assistant.data.sync.SyncQuarantine quarantine =
+                    com.home.assistant.data.sync.SyncQuarantine.parse(SyncPrefs.quarantine(act));
+            if (quarantine.size() > 0) {
+                TextView qLine = Ui.text(quarantine.size() + " 条记录连续失败，已暂停推送 · 点此恢复重试",
+                        11f, Ui.INK3, false);
+                qLine.setGravity(Gravity.CENTER);
+                Ui.tap(qLine, v -> restoreQuarantine(quarantine.size()));
+                add(qLine, 6);
+            }
+
             // 自动同步：总开关（默认关）+ 仅 Wi-Fi 子开关（默认开）+ 行内状态
             add(Ui.section("自动同步", null), 16);
             LinearLayout auto = Ui.col();
@@ -227,6 +246,55 @@ public final class SyncPages {
             row.addView(t);
             row.setOnClickListener(v -> t.performClick());
             return row;
+        }
+
+        /** 上次 push 失败详情：类别 · 身份 · 原因，最多 10 条。 */
+        private void showPushErrors() {
+            StringBuilder sb = new StringBuilder();
+            int shown = 0;
+            try {
+                org.json.JSONObject root = new org.json.JSONObject(SyncPrefs.pushErrors(act));
+                org.json.JSONArray errors = root.optJSONArray("errors");
+                for (int i = 0; errors != null && i < errors.length(); i++) {
+                    org.json.JSONObject e = errors.optJSONObject(i);
+                    if (e == null) {
+                        continue;
+                    }
+                    if (shown >= 10) {
+                        sb.append("\n… 还有 ").append(errors.length() - 10).append(" 条");
+                        break;
+                    }
+                    String id = e.optString("clientId", "");
+                    if (id.isEmpty()) {
+                        id = e.optString("cloudId", "");
+                    }
+                    String reason = e.optString("reason", "未知原因");
+                    if (shown > 0) {
+                        sb.append('\n');
+                    }
+                    sb.append("· ").append(e.optString("category", "未知类别"))
+                            .append(id.isEmpty() ? "" : " · " + id)
+                            .append(" · ").append(reason);
+                    shown++;
+                }
+            } catch (Exception ignore) {
+            }
+            if (sb.length() == 0) {
+                sb.append("没有可展示的失败详情");
+            }
+            Overlay.confirm(act, "上次同步失败详情", sb.toString(), "知道了", false, () -> {
+            });
+        }
+
+        /** 清空退避表：下轮重新尝试这些连续失败的记录。 */
+        private void restoreQuarantine(int count) {
+            Overlay.confirm(act, "恢复重推？",
+                    "会把 " + count + " 条连续失败的记录放回同步队列，下次同步重新尝试。",
+                    "恢复", false, () -> {
+                        SyncPrefs.setQuarantine(act, "");
+                        reload();
+                        Overlay.toast(act, "已恢复，下次同步会重试这些记录");
+                    });
         }
 
         private void doLogin() {

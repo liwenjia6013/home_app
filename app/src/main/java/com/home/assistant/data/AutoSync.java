@@ -138,7 +138,14 @@ public final class AutoSync {
             if (ok) {
                 failStreak = 0;
                 toastShown = false;
-                SyncPrefs.setAutoState(c, "", 0);
+                boolean partial = msg != null
+                        && (msg.contains("部分失败") || msg.contains("删除未同步"));
+                if (partial) {
+                    // 部分失败：数据有改动但没全成功，行内要留着提示，不能当「正常」清掉
+                    SyncPrefs.setAutoState(c, msg, System.currentTimeMillis());
+                } else {
+                    SyncPrefs.setAutoState(c, "", 0);
+                }
             } else {
                 boolean auth = msg != null && msg.contains("登录已失效");
                 SyncPrefs.setAutoState(c, auth
