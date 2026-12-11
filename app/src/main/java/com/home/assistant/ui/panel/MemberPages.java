@@ -1238,8 +1238,10 @@ public final class MemberPages {
                 mv[i] = t.codePointCount(0, t.length()) <= 500 ? t
                         : t.substring(0, t.offsetByCodePoints(0, 500));
             }
-            // P1：note 不在编辑页显示但必须原样保留（老备注不能丢）
-            String medNote = m == null ? "" : m.medicalField("note");
+            // note 不在编辑页显示：只要还有任一可见字段有内容就原样保留（不误清老备注）；
+            // 用户把 6 个可见字段全清空时，note 一并清掉，让 medical 真正变成 ""（显式清空，跨端生效）
+            boolean allVisibleEmpty = Data.Member.buildMedical(medBlood, mv[0], mv[1], mv[2], mv[3], mv[4], "").isEmpty();
+            String medNote = (m == null || allVisibleEmpty) ? "" : m.medicalField("note");
             String medJson = Data.Member.buildMedical(medBlood, mv[0], mv[1], mv[2], mv[3], mv[4], medNote);
             String birth = pick.empty ? "" : pick.solarText();
             String[] roles = {"户主", "配偶", "子女", "长辈"};
