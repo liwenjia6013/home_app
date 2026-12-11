@@ -2,6 +2,7 @@
 
 冲突规则：按 updated_at 新覆盖旧；相等时云端优先（已定稿）。
 """
+import hashlib
 import logging
 from datetime import datetime, timezone
 
@@ -17,6 +18,28 @@ from .deps import get_current_user
 from .seq import touch_seq
 
 logger = logging.getLogger("home_cloud.sync")
+
+# 稳定短原因文案（A1：不向客户端暴露 SQLAlchemy 异常原文/表名列名）
+REASON_BAD_FIELD = "字段格式不合法"
+REASON_MISSING = "必填字段缺失"
+REASON_CONFLICT = "身份冲突"
+REASON_GENERIC = "处理失败"
+
+
+def _cid_hash(client_id) -> str:
+    """client_id 脱敏摘要（日志用，不落业务明文）。"""
+    if not client_id:
+        return ""
+    return hashlib.sha1(str(client_id).encode("utf-8")).hexdigest()[:8]
+
+
+def _log_failure(cat: str, op: str, rec, exc_type: str):
+    """脱敏记录失败日志：只记类别/op/clientId 摘要/异常类型，不打印原文与业务数据。"""
+    cid = ""
+    if isinstance(rec, dict):
+        cid = rec.get("clientId") or rec.get("client_id") or ""
+    logger.warning("push 记录处理失败 category=%s op=%s clientId_hash=%s exc=%s",
+                   cat, op, _cid_hash(cid), exc_type)
 
 router = APIRouter(prefix="/sync", tags=["sync"])
 
@@ -75,30 +98,30 @@ def _record_error(errors: list, cat: str, rec, reason: str, op: str = "upsert"):
 def _handle_upsert(spec, db, cat, rec, cat_result, errors):
     """处理单条 upsert：坏记录隔离进 errors[]，好记录照常落库；唯一键竞争降级为 conflict。"""
     if not isinstance(rec, dict):
-        _record_error(errors, cat, rec, "记录必须为对象")
-        cat_result["upsert"].append({"status": "error", "reason": "记录必须为对象"})
+        _record_error(errors, cat, rec, REASON_BAD_FIELD)
+        cat_result["upsert"].append({"status": "error", "reason": REASON_BAD_FIELD})
         return
     cloud_id = rec.get("cloudId") or rec.get("cloud_id")
     client_id = rec.get("clientId") or rec.get("client_id")
     raw_updated_at = rec.get("updatedAt") or rec.get("updated_at") or 0
     if not _is_valid_timestamp(raw_updated_at):
-        reason = f"updatedAt 必须是数值，收到 {type(raw_updated_at).__name__}"
-        _record_error(errors, cat, rec, reason)
-        cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+        _record_error(errors, cat, rec, REASON_BAD_FIELD)
+        cat_result["upsert"].append({"status": "error", "clientId": client_id or "",
+                                     "reason": REASON_BAD_FIELD})
         return
     fields = rec.get("fields", rec)
     if not isinstance(fields, dict):
-        reason = "fields 必须为对象"
-        _record_error(errors, cat, rec, reason)
-        cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+        _record_error(errors, cat, rec, REASON_BAD_FIELD)
+        cat_result["upsert"].append({"status": "error", "clientId": client_id or "",
+                                     "reason": REASON_BAD_FIELD})
         return
     # 业务唯一键（members/bills/welfare 的 name）不能为空
     if spec.business_key:
         bv = fields.get(spec.business_key)
         if bv is None or (isinstance(bv, str) and bv.strip() == ""):
-            reason = f"{spec.business_key} 不能为空"
-            _record_error(errors, cat, rec, reason)
-            cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+            _record_error(errors, cat, rec, REASON_MISSING)
+            cat_result["upsert"].append({"status": "error", "clientId": client_id or "",
+                                         "reason": REASON_MISSING})
             return
     updated_at = _clamp_updated_at(raw_updated_at)
     obj = _find(spec, db, cloud_id, client_id)
@@ -129,10 +152,10 @@ def _handle_upsert(spec, db, cat, rec, cat_result, errors):
         _handle_unique_conflict(spec, db, cat, rec, cloud_id, client_id,
                                 raw_updated_at, cat_result, errors)
     except Exception as e:  # noqa: BLE001 —— 单条隔离，任何坏记录都不拖垮整批
-        logger.exception("push %s 记录处理失败", cat)
-        reason = f"处理失败：{e}"
-        _record_error(errors, cat, rec, reason)
-        cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+        _log_failure(cat, "upsert", rec, type(e).__name__)
+        _record_error(errors, cat, rec, REASON_GENERIC)
+        cat_result["upsert"].append({"status": "error", "clientId": client_id or "",
+                                     "reason": REASON_GENERIC})
 
 
 def _handle_unique_conflict(spec, db, cat, rec, cloud_id, client_id, raw_updated_at,
@@ -145,9 +168,9 @@ def _handle_unique_conflict(spec, db, cat, rec, cloud_id, client_id, raw_updated
             active, tomb = find_by_business_key(spec, db, fields)
             obj = active or tomb
     if obj is None:
-        reason = "唯一键冲突，未找到同身份记录"
-        _record_error(errors, cat, rec, reason)
-        cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+        _record_error(errors, cat, rec, REASON_CONFLICT)
+        cat_result["upsert"].append({"status": "error", "clientId": client_id or "",
+                                     "reason": REASON_CONFLICT})
         return
     updated_at = _clamp_updated_at(raw_updated_at)
     if raw_updated_at <= 0 or obj.updated_at >= updated_at:
@@ -164,17 +187,17 @@ def _handle_unique_conflict(spec, db, cat, rec, cloud_id, client_id, raw_updated
             db.flush()
         cat_result["upsert"].append({"status": "accepted", "cloudId": obj.id})
     except Exception as e:  # noqa: BLE001
-        logger.exception("push %s 唯一键竞争更新失败", cat)
-        reason = f"处理失败：{e}"
-        _record_error(errors, cat, rec, reason)
-        cat_result["upsert"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+        _log_failure(cat, "upsert", rec, type(e).__name__)
+        _record_error(errors, cat, rec, REASON_GENERIC)
+        cat_result["upsert"].append({"status": "error", "clientId": client_id or "",
+                                     "reason": REASON_GENERIC})
 
 
 def _handle_deleted(spec, db, cat, rec, cat_result, errors):
     """处理单条 deleted（软删墓碑），坏记录隔离进 errors[]（op=delete）。"""
     if not isinstance(rec, dict):
-        _record_error(errors, cat, rec, "记录必须为对象", op="delete")
-        cat_result["deleted"].append({"status": "error", "reason": "记录必须为对象"})
+        _record_error(errors, cat, rec, REASON_BAD_FIELD, op="delete")
+        cat_result["deleted"].append({"status": "error", "reason": REASON_BAD_FIELD})
         return
     cloud_id = rec.get("cloudId") or rec.get("cloud_id")
     client_id = rec.get("clientId") or rec.get("client_id")
@@ -194,23 +217,22 @@ def _handle_deleted(spec, db, cat, rec, cat_result, errors):
             "deletedAt": deleted_at,
         })
     except Exception as e:  # noqa: BLE001
-        logger.exception("push %s 删除处理失败", cat)
-        reason = f"删除处理失败：{e}"
-        _record_error(errors, cat, rec, reason, op="delete")
-        cat_result["deleted"].append({"status": "error", "clientId": client_id or "", "reason": reason})
+        _log_failure(cat, "delete", rec, type(e).__name__)
+        _record_error(errors, cat, rec, REASON_GENERIC, op="delete")
+        cat_result["deleted"].append({"status": "error", "clientId": client_id or "",
+                                      "reason": REASON_GENERIC})
 
 
 def _handle_property(db, cat, rec, cat_result, errors):
     """处理单条 property upsert，坏记录隔离进 errors[]。"""
     if not isinstance(rec, dict):
-        _record_error(errors, cat, rec, "记录必须为对象")
-        cat_result["upsert"].append({"status": "error", "reason": "记录必须为对象"})
+        _record_error(errors, cat, rec, REASON_BAD_FIELD)
+        cat_result["upsert"].append({"status": "error", "reason": REASON_BAD_FIELD})
         return
     raw_in_at = rec.get("updatedAt") or rec.get("updated_at") or 0
     if not _is_valid_timestamp(raw_in_at):
-        reason = f"updatedAt 必须是数值，收到 {type(raw_in_at).__name__}"
-        _record_error(errors, cat, rec, reason)
-        cat_result["upsert"].append({"status": "error", "reason": reason})
+        _record_error(errors, cat, rec, REASON_BAD_FIELD)
+        cat_result["upsert"].append({"status": "error", "reason": REASON_BAD_FIELD})
         return
     in_at = _clamp_updated_at(raw_in_at)
     try:
@@ -233,10 +255,9 @@ def _handle_property(db, cat, rec, cat_result, errors):
             touch_seq(db, p)  # 服务端游标推进
         cat_result["upsert"].append({"status": "accepted"})
     except Exception as e:  # noqa: BLE001
-        logger.exception("push property 处理失败")
-        reason = f"处理失败：{e}"
-        _record_error(errors, cat, rec, reason)
-        cat_result["upsert"].append({"status": "error", "reason": reason})
+        _log_failure(cat, "upsert", rec, type(e).__name__)
+        _record_error(errors, cat, rec, REASON_GENERIC)
+        cat_result["upsert"].append({"status": "error", "reason": REASON_GENERIC})
 
 
 @router.post("/push")
@@ -244,26 +265,29 @@ def push(body: dict, db: Session = Depends(get_db), user=Depends(get_current_use
     """App -> 云端：上传本地变更，逐条返回 accepted/conflict/error。
 
     坏记录逐条隔离进 data.errors[]，好记录照常落库，绝不因单条坏记录整批 500（P1-2）。
+    信封级畸形（categories/upsert/deleted 类型错）在任何 DB 写之前整批 400，一条不落库。
     """
     result = {"categories": {}, "errors": []}
     errors = result["errors"]
     categories = body.get("categories", {}) if isinstance(body, dict) else None
     if not isinstance(categories, dict):
         raise HTTPException(status_code=400, detail="categories 必须为对象")
+
+    # 信封校验前置：先整体校验结构，畸形直接 400（此时尚未写任何数据）
+    for cat, payload in categories.items():
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail=f"类别 {cat} 的载荷必须为对象")
+        if not isinstance(payload.get("upsert", []), list):
+            raise HTTPException(status_code=400, detail=f"类别 {cat} 的 upsert 必须为数组")
+        if not isinstance(payload.get("deleted", []), list):
+            raise HTTPException(status_code=400, detail=f"类别 {cat} 的 deleted 必须为数组")
+
+    # 结构校验通过后才逐条写（业务级坏记录仍逐条隔离）
     for cat, payload in categories.items():
         cat_result = {"upsert": [], "deleted": []}
         spec = CATEGORIES.get(cat)
-
-        if not isinstance(payload, dict):
-            _record_error(errors, cat, payload, "类别载荷必须为对象")
-            result["categories"][cat] = cat_result
-            continue
         upserts = payload.get("upsert", [])
         deleteds = payload.get("deleted", [])
-        if not isinstance(upserts, list):
-            raise HTTPException(status_code=400, detail=f"类别 {cat} 的 upsert 必须为数组")
-        if not isinstance(deleteds, list):
-            raise HTTPException(status_code=400, detail=f"类别 {cat} 的 deleted 必须为数组")
 
         if spec is not None:
             for rec in upserts:
@@ -281,22 +305,32 @@ def push(body: dict, db: Session = Depends(get_db), user=Depends(get_current_use
 
 
 def _sync_response(result: dict):
-    """构造 push 响应：顶层带 errors_count / partial，删除失败返回非 2xx（P1-A/P1-B）。"""
+    """构造 push 响应：顶层带 errorsCount/partial，删除失败返回非 2xx（P1-A/P1-B/A2）。"""
     errors = result.get("errors", [])
     n = len(errors)
     delete_failures = [e for e in errors if e.get("op") == "delete"]
-    body = {
-        "code": 0,
-        "message": "ok" if n == 0 else f"{n} 条记录未同步",
-        "data": result,
-        "errors_count": n,
-        "partial": n > 0,
-    }
+    partial = n > 0
     if delete_failures:
-        # 删除必须可靠：任一 deleted 失败 → 提交已完成部分后返回非 2xx，
-        # 让 App 保留墓碑重试（App 收到 2xx 会无条件清墓碑，见 P1-B）
-        body["code"] = 1003
-        body["message"] = f"{len(delete_failures)} 条删除未同步，请重试"
+        code = 1003
+        message = f"{len(delete_failures)} 条删除未同步，请重试"
+        status = 409
+    elif n > 0:
+        code = 1002  # 部分成功业务码（非 0）
+        message = f"{n} 条记录未同步"
+        status = 200
+    else:
+        code = 0  # 仅全成功时为 0
+        message = "ok"
+        status = 200
+    body = {
+        "code": code,
+        "message": message,
+        "data": result,
+        "errorsCount": n,
+        "errors_count": n,  # 一版兼容别名（A2）
+        "partial": partial,
+    }
+    if status == 409:
         return JSONResponse(status_code=409, content=body)
     return body
 

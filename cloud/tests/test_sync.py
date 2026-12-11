@@ -395,13 +395,13 @@ def test_push_empty_name_twice_no_permanent_500(client, headers):
 
 
 def test_push_updated_at_non_numeric_no_500(client, headers):
-    """updatedAt 非数值 → 单条 error，不 500。"""
+    """updatedAt 非数值 → 单条 error（稳定短原因），不 500。"""
     r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
         "members": {"upsert": [{"clientId": "张三", "updatedAt": "abc", "name": "张三"}]}}})
     assert r.status_code == 200, r.text
     ups = r.json()["data"]["categories"]["members"]["upsert"]
     assert ups[0]["status"] == "error"
-    assert "updatedAt" in ups[0]["reason"]
+    assert ups[0]["reason"] == "字段格式不合法"
 
 
 def test_push_cross_category_bad_record_isolated(client, headers):
@@ -522,3 +522,118 @@ def test_push_upsert_partial_still_200(client, headers):
     assert r.status_code == 200, r.text
     assert r.json()["partial"] is True
     assert r.json()["errors_count"] == 1
+
+
+# ---- A1 / A2：reason 脱敏 + errorsCount/errors_count + code 语义 ----
+
+def test_full_success_code_zero_and_errors_count(client, headers):
+    """A2：全成功 code=0、errorsCount=0、errors_count 别名=0、partial=false。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "好", "updatedAt": t, "name": "好"}]}}})
+    assert r.status_code == 200
+    b = r.json()
+    assert b["code"] == 0
+    assert b["errorsCount"] == 0
+    assert b["errors_count"] == 0  # 兼容别名
+    assert b["partial"] is False
+
+
+def test_partial_upsert_code_nonzero_and_alias(client, headers):
+    """A2：部分成功 code=1002（非 0）、errorsCount/errors_count 一致。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [
+            {"clientId": "好", "updatedAt": t, "name": "好"},
+            {"clientId": "坏", "updatedAt": t, "fields": None},
+        ]}}})
+    assert r.status_code == 200
+    b = r.json()
+    assert b["code"] == 1002
+    assert b["partial"] is True
+    assert b["errorsCount"] == 1
+    assert b["errors_count"] == 1  # 兼容别名
+    assert b["data"]["errors"][0]["reason"] == "字段格式不合法"
+
+
+def test_empty_name_reason_missing(client, headers):
+    """A1：空姓名 reason=必填字段缺失。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "", "updatedAt": t, "name": ""}]}}})
+    assert r.status_code == 200
+    ups = r.json()["data"]["categories"]["members"]["upsert"]
+    assert ups[0]["reason"] == "必填字段缺失"
+
+
+def test_reason_does_not_leak_sqlalchemy(client, headers):
+    """A1：reason 不暴露 SQLAlchemy 异常原文/表名列名。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [
+            {"clientId": "坏", "updatedAt": t, "fields": None},
+            {"clientId": "空", "updatedAt": t, "name": ""},
+        ]}}})
+    assert r.status_code == 200
+    errs = r.json()["data"]["errors"]
+    for e in errs:
+        assert "sqlalchemy" not in e["reason"].lower()
+        assert "constraint" not in e["reason"].lower()
+        assert "members" not in e["reason"]
+
+
+# ---- C1：批次原子性 ----
+
+def test_batch_atomic_on_entry_400(client, headers):
+    """C1（信封校验前置）：后置类别的 upsert 非数组 → 400，前序类别也不落库。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "原子-好", "updatedAt": t, "name": "原子-好"}]},
+        "notes": {"upsert": "abc"},  # 非数组 → 400
+    }})
+    assert r.status_code == 400
+    # 前序 members 记录不应落库
+    r2 = client.get("/api/v1/members", headers=headers)
+    assert not any(m["name"] == "原子-好" for m in r2.json()["data"])
+
+
+def test_malformed_envelope_deleted_not_list_no_write(client, headers):
+    """信封校验前置：deleted 非数组 → 400，同批 upsert 不落库。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {
+            "upsert": [{"clientId": "删-好", "updatedAt": t, "name": "删-好"}],
+            "deleted": "not-a-list",
+        }}})
+    assert r.status_code == 400
+    r2 = client.get("/api/v1/members", headers=headers)
+    assert not any(m["name"] == "删-好" for m in r2.json()["data"])
+
+
+def test_malformed_envelope_payload_not_dict_no_write(client, headers):
+    """信封校验前置：类别载荷非对象 → 400，同批其它类别不落库。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [{"clientId": "载-好", "updatedAt": t, "name": "载-好"}]},
+        "notes": "not-a-dict",
+    }})
+    assert r.status_code == 400
+    r2 = client.get("/api/v1/members", headers=headers)
+    assert not any(m["name"] == "载-好" for m in r2.json()["data"])
+
+
+def test_normal_batch_still_partial_isolated(client, headers):
+    """信封合法 + 业务级坏记录：仍 200 + errors（逐条隔离不被改成整批回滚）。"""
+    t = _now()
+    r = client.post("/api/v1/sync/push", headers=headers, json={"categories": {
+        "members": {"upsert": [
+            {"clientId": "好", "updatedAt": t, "name": "好"},
+            {"clientId": "坏", "updatedAt": t, "fields": None},
+        ]}}})
+    assert r.status_code == 200
+    b = r.json()
+    assert b["code"] == 1002
+    assert b["errorsCount"] == 1
+    r2 = client.get("/api/v1/members", headers=headers)
+    assert any(m["name"] == "好" for m in r2.json()["data"])
+    assert not any(m["name"] == "坏" for m in r2.json()["data"])

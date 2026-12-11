@@ -3,6 +3,7 @@
 幂等、迁移前备份 DB、失败时从备份恢复。
 在应用启动时调用（notes 迁移在 create_all 前，seq 迁移在 create_all 后）。
 """
+import hashlib
 import logging
 import shutil
 import sqlite3
@@ -14,6 +15,38 @@ from sqlalchemy import inspect, text
 from . import config
 
 logger = logging.getLogger("home_cloud.migration")
+
+# 启动迁移产生的告警（供 /api/health 暴露，B1/B2）
+_MIGRATION_WARNINGS = []
+
+
+def migration_warnings() -> list:
+    """返回启动迁移告警（只读，供 health 端点）。"""
+    return list(_MIGRATION_WARNINGS)
+
+
+def _warn(issue: str, **fields):
+    _MIGRATION_WARNINGS.append({"issue": issue, **fields})
+
+
+def _cid_hash(cid) -> str:
+    """client_id 脱敏摘要（日志用，不落业务明文，B1）。"""
+    if not cid:
+        return ""
+    return hashlib.sha1(str(cid).encode("utf-8")).hexdigest()[:12]
+
+
+def setup_migration_logging():
+    """给 home_cloud.migration 配 INFO 文件 handler，迁移日志落盘（B3）。"""
+    logger.setLevel(logging.INFO)
+    if any(isinstance(h, logging.FileHandler) for h in logger.handlers):
+        return
+    log_path = config.DATA_DIR / "migration.log"
+    fh = logging.FileHandler(log_path, encoding="utf-8")
+    fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    logger.addHandler(fh)
+    logger.propagate = False  # 落盘即可，避免与 uvicorn 重复
+    logger.info("迁移日志 handler 已初始化：%s", log_path)
 
 # 需要 seq 游标列的业务表
 _SEQ_TABLES = ["members", "notes", "bills", "reminders", "contracts", "certs", "welfare_cards", "property"]
@@ -234,7 +267,7 @@ def migrate_none_identities(engine, db_path=None) -> int:
         return 0
     backup_path = _backup_db(db_path, "pre-none-identity")
     for t, rid, cid in pending:
-        logger.info("None 身份修复将改：%s id=%s old_client_id=%r", t, rid, cid)
+        logger.info("None 身份修复将改：%s id=%s old_client_id_hash=%s", t, rid, _cid_hash(cid))
     fixed = 0
     with engine.begin() as conn:
         for t, rid, _cid in pending:
@@ -258,7 +291,8 @@ _CLIENT_ID_UNIQUE_TABLES = ["notes", "reminders", "contracts", "certs"]
 def migrate_client_id_unique(engine, db_path=None) -> int:
     """为 client_id 加唯一部分索引（notes/reminders/contracts/certs），幂等。
 
-    返回成功创建的索引数；遇存量重复时输出具体冲突行并跳过该表（不静默，P2-E）。
+    返回成功创建的索引数；遇存量重复时：日志输出冲突行（用 hash 脱敏，不打印明文 client_id），
+    并登记到 _MIGRATION_WARNINGS 供 /api/health 暴露（B1）。
     """
     insp = inspect(engine)
     created = 0
@@ -276,6 +310,7 @@ def migrate_client_id_unique(engine, db_path=None) -> int:
                 "GROUP BY client_id HAVING c > 1"
             )).fetchall()
             if dups:
+                conflict_groups = len(dups)
                 for cid, cnt in dups:
                     rows = conn.execute(text(
                         f"SELECT id, updated_at, deleted_at FROM {t} WHERE client_id = :c "
@@ -284,8 +319,9 @@ def migrate_client_id_unique(engine, db_path=None) -> int:
                     detail = "; ".join(
                         f"id={r[0]} updated_at={r[1]} deleted_at={r[2]}" for r in rows)
                     logger.error(
-                        "client_id 唯一索引跳过：%s 表 client_id=%r 有 %d 行冲突（%s）",
-                        t, cid, cnt, detail)
+                        "client_id 唯一索引跳过：%s 表冲突组 %d 行 client_id_hash=%s（%s）",
+                        t, cnt, _cid_hash(cid), detail)
+                _warn("client_id 唯一索引未建", table=t, conflict_groups=conflict_groups)
                 continue
         try:
             with engine.begin() as conn:
@@ -300,10 +336,38 @@ def migrate_client_id_unique(engine, db_path=None) -> int:
     return created
 
 
+def drop_redundant_client_id_indexes(engine, db_path=None) -> int:
+    """删除与 ux_*_client_id 唯一索引重复的 ix_*_client_id 普通索引（B4）。
+
+    仅当对应 ux_*_client_id 已建成时才删 ix_*（否则会删得一个索引都不剩）；
+    可回滚（重新 CREATE INDEX 即可恢复）。返回删除的索引数。
+    """
+    insp = inspect(engine)
+    dropped = 0
+    for t in _CLIENT_ID_UNIQUE_TABLES:
+        if t not in insp.get_table_names():
+            continue
+        plain = f"ix_{t}_client_id"
+        ux = f"ux_{t}_client_id"
+        with engine.connect() as conn:
+            names = [r[1] for r in conn.execute(text(f"PRAGMA index_list('{t}')")).fetchall()]
+        if plain not in names:
+            continue  # 普通索引本来就不在，无需处理
+        if ux not in names:
+            # 唯一索引未建成：保留普通索引，避免删后无索引可查（B4 修复）
+            logger.warning("保留普通索引 %s：唯一索引 %s 未建成，跳过删除", plain, ux)
+            continue
+        with engine.begin() as conn:
+            conn.execute(text(f"DROP INDEX IF EXISTS {plain}"))
+        dropped += 1
+        logger.info("删除冗余普通索引：%s（唯一索引 %s 已覆盖非空查询）", plain, ux)
+    return dropped
+
+
 def purge_expired_tombstones(engine, now=None, db_path=None) -> int:
     """物理删除 deleted_at 早于 90 天（TOMBSTONE_TTL_SECONDS）的墓碑行（架构 §4.5）。
 
-    执行前备份 DB 并日志列出将被删的行（P2-F）。
+    执行前备份 DB 并日志列出将被删的行；备份失败时不阻断启动，跳过清理并告警（B2）。
     """
     if now is None:
         now = int(time.time() * 1000)
@@ -324,7 +388,12 @@ def purge_expired_tombstones(engine, now=None, db_path=None) -> int:
                 pending.append((t, rid, dat))
     if not pending:
         return 0
-    backup_path = _backup_db(db_path, "pre-tombstone-purge")
+    try:
+        backup_path = _backup_db(db_path, "pre-tombstone-purge")
+    except Exception as e:
+        logger.error("90 天墓碑清理备份失败，跳过清理（待清理 %d 条）：%s", len(pending), e)
+        _warn("墓碑清理备份失败，已跳过", pending=len(pending))
+        return 0
     for t, rid, dat in pending:
         logger.info("90 天墓碑清理将删：%s id=%s deleted_at=%s", t, rid, dat)
     removed = 0

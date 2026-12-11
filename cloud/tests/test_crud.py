@@ -237,3 +237,26 @@ def test_update_blank_name_400(client, headers):
     # 原名字不变
     r = client.get("/api/v1/members", headers=headers)
     assert r.json()["data"][0]["name"] == "张三"
+
+
+# ---- D1：复活重算 client_id ----
+
+def test_revive_recalculates_client_id(client, headers):
+    """D1：改名→删除→重建同名后 clientId == 新名，不残留旧名。"""
+    r = client.post("/api/v1/members", headers=headers, json={"name": "曾用名", "role": "户主"})
+    mid = r.json()["data"]["cloudId"]
+    assert r.json()["data"]["clientId"] == "曾用名"
+
+    # 改名（S39：client_id 保持旧名，身份不变）
+    r = client.put(f"/api/v1/members/{mid}", headers=headers, json={"name": "新名字"})
+    assert r.json()["data"]["clientId"] == "曾用名"
+
+    # 删除
+    client.delete(f"/api/v1/members/{mid}", headers=headers)
+
+    # 重建同名「新名字」→ 复活，client_id 重算为新名字
+    r = client.post("/api/v1/members", headers=headers, json={"name": "新名字", "role": "家属"})
+    assert r.status_code == 200, r.text
+    d = r.json()["data"]
+    assert d["cloudId"] == mid          # 仍同一行
+    assert d["clientId"] == "新名字"     # 复活重算，不残留旧名

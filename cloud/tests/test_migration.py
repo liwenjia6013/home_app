@@ -298,7 +298,7 @@ def test_migrate_client_id_unique_skips_on_dup(tmp_path):
 
 
 def test_migrate_client_id_unique_logs_conflict_rows(tmp_path, caplog):
-    """P2-E：遇存量重复时输出具体冲突行（id/client_id），不静默。"""
+    """B1：遇存量重复时输出冲突行（row id + client_id hash 脱敏），不打印明文。"""
     import logging
     from app.database import Base
     from app.migration import migrate_client_id_unique
@@ -307,13 +307,15 @@ def test_migrate_client_id_unique_logs_conflict_rows(tmp_path, caplog):
     engine = create_engine(f"sqlite:///{db_file}")
     Base.metadata.create_all(engine)
     with engine.begin() as conn:
-        conn.execute(text("INSERT INTO notes (id, client_id, updated_at, seq, title) VALUES ('n1', 'uid', 100, 0, 'a')"))
-        conn.execute(text("INSERT INTO notes (id, client_id, updated_at, seq, title) VALUES ('n2', 'uid', 200, 0, 'b')"))
+        conn.execute(text("INSERT INTO notes (id, client_id, updated_at, seq, title) VALUES ('n1', 'secret-uid', 100, 0, 'a')"))
+        conn.execute(text("INSERT INTO notes (id, client_id, updated_at, seq, title) VALUES ('n2', 'secret-uid', 200, 0, 'b')"))
 
     with caplog.at_level(logging.ERROR):
         migrate_client_id_unique(engine)
     msgs = [r.message for r in caplog.records]
-    assert any("uid" in m and "n1" in m and "n2" in m for m in msgs), msgs
+    # 冲突行用 row id 输出、client_id 用 hash 脱敏
+    assert any("n1" in m and "n2" in m and "client_id_hash" in m for m in msgs), msgs
+    assert not any("secret-uid" in m for m in msgs), msgs  # 不打印明文 client_id
     engine.dispose()
 
 
@@ -342,4 +344,98 @@ def test_purge_expired_tombstones(tmp_path):
     with engine.connect() as conn:
         names = set(conn.execute(text("SELECT name FROM members")).scalars())
     assert names == {"新", "活"}  # 近期墓碑与活动记录保留
+    engine.dispose()
+
+
+# ---- B1 / B2 / B4 ----
+
+def test_migrate_client_id_unique_warns_on_dup(tmp_path):
+    """B1：存量重复时登记 migration_warnings（表名+冲突组数），供 health 暴露。"""
+    from app.database import Base
+    from app import migration as M
+
+    M._MIGRATION_WARNINGS.clear()
+    db_file = tmp_path / "b1.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    Base.metadata.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO notes (id, client_id, updated_at, seq, title) VALUES ('n1', 'dup', 100, 0, 'a')"))
+        conn.execute(text("INSERT INTO notes (id, client_id, updated_at, seq, title) VALUES ('n2', 'dup', 200, 0, 'b')"))
+
+    M.migrate_client_id_unique(engine)
+    warnings = M.migration_warnings()
+    assert any(w.get("table") == "notes" and w.get("conflict_groups") == 1 for w in warnings), warnings
+    M._MIGRATION_WARNINGS.clear()
+    engine.dispose()
+
+
+def test_purge_backup_failure_skips(tmp_path, monkeypatch):
+    """B2：备份失败不阻断，跳过清理 + 告警 + 记录待清理条数。"""
+    import time
+    from app.database import Base
+    from app import migration as M
+
+    M._MIGRATION_WARNINGS.clear()
+    db_file = tmp_path / "purgefail.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    Base.metadata.create_all(engine)
+    now = int(time.time() * 1000)
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO members (id, client_id, updated_at, deleted_at, seq, name) "
+                          "VALUES ('m1', '古', :now, :old, 0, '古')"),
+                     {"now": now, "old": now - 91 * 86400 * 1000})
+
+    def fake_backup(db_path, tag):
+        raise RuntimeError("磁盘只读")
+    monkeypatch.setattr(M, "_backup_db", fake_backup)
+
+    removed = M.purge_expired_tombstones(engine, db_path=str(db_file))
+    assert removed == 0  # 跳过清理，不抛异常
+    warnings = M.migration_warnings()
+    assert any(w.get("issue") == "墓碑清理备份失败，已跳过" and w.get("pending") == 1 for w in warnings), warnings
+    # 墓碑仍在（未删）
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM members WHERE id='m1'")).scalar() == 1
+    M._MIGRATION_WARNINGS.clear()
+    engine.dispose()
+
+
+def test_drop_redundant_client_id_indexes(tmp_path):
+    """B4：删除四表冗余 ix_*_client_id 普通索引，保留 ux_*_client_id 唯一索引。"""
+    from app.database import Base
+    from app.migration import migrate_client_id_unique, drop_redundant_client_id_indexes
+
+    db_file = tmp_path / "b4.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    Base.metadata.create_all(engine)          # 建 ix_*_client_id 普通索引
+    migrate_client_id_unique(engine)          # 建 ux_*_client_id
+    dropped = drop_redundant_client_id_indexes(engine)
+    assert dropped == 4
+    with engine.connect() as conn:
+        for t in ("notes", "reminders", "contracts", "certs"):
+            names = [r[1] for r in conn.execute(text(f"PRAGMA index_list('{t}')")).fetchall()]
+            assert f"ix_{t}_client_id" not in names, t  # 普通索引已删
+            assert f"ux_{t}_client_id" in names, t       # 唯一索引保留
+    engine.dispose()
+
+
+def test_drop_redundant_index_keeps_when_ux_missing(tmp_path, caplog):
+    """B4 修复：ux_* 未建成时保留 ix_*，日志不称「已覆盖」。"""
+    import logging
+    from app.database import Base
+    from app.migration import drop_redundant_client_id_indexes
+
+    db_file = tmp_path / "b4keep.db"
+    engine = create_engine(f"sqlite:///{db_file}")
+    Base.metadata.create_all(engine)  # 只有 ix_*_client_id，无 ux_*
+
+    with caplog.at_level(logging.WARNING):
+        dropped = drop_redundant_client_id_indexes(engine)
+    assert dropped == 0  # 不删
+    with engine.connect() as conn:
+        for t in ("notes", "reminders", "contracts", "certs"):
+            names = [r[1] for r in conn.execute(text(f"PRAGMA index_list('{t}')")).fetchall()]
+            assert f"ix_{t}_client_id" in names, t  # 普通索引保留
+    msgs = [r.message for r in caplog.records]
+    assert any("未建成" in m and "跳过删除" in m for m in msgs), msgs
     engine.dispose()

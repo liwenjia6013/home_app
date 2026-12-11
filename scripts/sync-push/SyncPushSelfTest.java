@@ -13,19 +13,26 @@ public final class SyncPushSelfTest {
     private static int passed;
     private static int failed;
 
-    /** 云侧给的真实样本 1：upsert 部分失败（HTTP 200）。 */
-    private static final String SAMPLE_PARTIAL_200 = "{\"partial\":true,\"errors_count\":1,"
+    /** 新契约样本：camelCase errorsCount + 非零业务 code + partial（HTTP 200，upsert 部分失败）。 */
+    private static final String SAMPLE_PARTIAL_NEW = "{\"code\":1201,\"partial\":true,\"errorsCount\":1,"
             + "\"data\":{\"errors\":[{\"category\":\"members\",\"clientId\":\"坏\",\"cloudId\":\"\","
             + "\"reason\":\"fields 必须为对象\",\"op\":\"upsert\"}]}}";
 
-    /** 云侧给的真实样本 2：delete 失败（HTTP 409，code 1003，已完成部分已提交）。 */
+    /** 旧契约样本：errors_count + code 0（保留一版兼容别名）。 */
+    private static final String SAMPLE_PARTIAL_OLD = "{\"code\":0,\"partial\":true,\"errors_count\":1,"
+            + "\"data\":{\"errors\":[{\"category\":\"members\",\"clientId\":\"坏\",\"cloudId\":\"\","
+            + "\"reason\":\"fields 必须为对象\",\"op\":\"upsert\"}]}}";
+
+    /** 云侧真实样本：delete 失败（HTTP 409，code 1003，已完成部分已提交）。 */
     private static final String SAMPLE_DELETE_409 = "{\"code\":1003,"
             + "\"data\":{\"errors\":[{\"category\":\"reminders\",\"clientId\":\"uid-reminder-1\","
             + "\"cloudId\":\"\",\"reason\":\"删除写入失败\",\"op\":\"delete\"}]}}";
 
     public static void main(String[] args) {
         testFullSuccess();
-        testUpsertPartial200();
+        testPartialNewContract();
+        testPartialOldContract();
+        testCountPreference();
         testDeleteConflict409();
         testQuarantine();
         System.out.println();
@@ -35,36 +42,57 @@ public final class SyncPushSelfTest {
         }
     }
 
-    /** 分支 1：全成功（200，无 errors 字段）——「同步完成」、墓碑可清。 */
+    /** 分支 1：全成功（200，无 errors）——严格判定 code==0/无 errors/无 partial 才清墓碑。 */
     private static void testFullSuccess() {
-        Map<String, Object> resp = parse("{\"categories\":{\"members\":{\"upsert\":[{\"status\":\"accepted\"}]}}}");
-        SyncPushOutcome o = SyncPushOutcome.parse(resp);
-        check("success.not-partial", !o.partial && o.errorsCount == 0 && o.errors.isEmpty());
-        check("success.can-clear-tombstones", o.canClearTombstones());
-        check("success.message", "同步完成".equals(o.message()));
+        SyncPushOutcome withCode = SyncPushOutcome.parse(parse(
+                "{\"code\":0,\"categories\":{\"members\":{\"upsert\":[{\"status\":\"accepted\"}]}}}"));
+        check("success.code0", withCode.code == 0 && !withCode.partial && withCode.errors.isEmpty());
+        check("success.can-clear-tombstones", withCode.canClearTombstones());
+        check("success.message", "同步完成".equals(withCode.message()));
+
+        // 服务端省略 code 时按 0 处理（老服务端/网关裁剪）
+        SyncPushOutcome noCode = SyncPushOutcome.parse(parse(
+                "{\"categories\":{\"members\":{\"upsert\":[{\"status\":\"accepted\"}]}}}"));
+        check("success.no-code-defaults-0", noCode.code == 0 && noCode.canClearTombstones());
+
+        // 非零 code 但没有任何 errors/partial：不能谎报完成，也不能清墓碑
+        SyncPushOutcome oddCode = SyncPushOutcome.parse(parse("{\"code\":9,\"categories\":{}}"));
+        check("success.nonzero-code-blocks-clear", !oddCode.canClearTombstones());
+        check("success.nonzero-code-message", !"同步完成".equals(oddCode.message()));
     }
 
-    /** 分支 2：200 + 顶层 partial/errors_count + data.errors[]（op=upsert）——部分失败、删除照清。 */
-    private static void testUpsertPartial200() {
-        SyncPushOutcome o = SyncPushOutcome.parse(parse(SAMPLE_PARTIAL_200));
-        check("partial200.flag", o.partial && o.errorsCount == 1);
-        check("partial200.error-fields", o.errors.size() == 1
-                && "members".equals(o.errors.get(0).category)
-                && "坏".equals(o.errors.get(0).clientId)
-                && "fields 必须为对象".equals(o.errors.get(0).reason)
-                && !o.errors.get(0).delete);
-        check("partial200.no-delete-error", !o.hasDeleteError() && o.canClearTombstones());
-        check("partial200.message", "部分失败 1 条".equals(o.message()));
-        check("partial200.detail", o.detailText(10).contains("members · 坏 · fields 必须为对象"));
-        check("partial200.failure-key", o.failureKeys().contains("members|坏")
-                && "fields 必须为对象".equals(o.reasonFor("members|坏")));
+    /** 分支 2a：新契约（camelCase errorsCount + 非零 code + partial）——按部分失败处理，不整批失败。 */
+    private static void testPartialNewContract() {
+        SyncPushOutcome o = SyncPushOutcome.parse(parse(SAMPLE_PARTIAL_NEW));
+        check("partialNew.flag", o.partial && o.errorsCount == 1 && o.code == 1201);
+        check("partialNew.not-batch-failure", !o.hasDeleteError());
+        check("partialNew.message", "部分失败 1 条".equals(o.message()));
+        check("partialNew.strict-no-clear", !o.canClearTombstones());
+        check("partialNew.detail", o.detailText(10).contains("members · 坏 · fields 必须为对象"));
+    }
+
+    /** 分支 2b：旧契约（errors_count + code 0）仍要解析，服务端去掉旧键后才切新键。 */
+    private static void testPartialOldContract() {
+        SyncPushOutcome o = SyncPushOutcome.parse(parse(SAMPLE_PARTIAL_OLD));
+        check("partialOld.flag", o.partial && o.errorsCount == 1 && o.code == 0);
+        check("partialOld.message", "部分失败 1 条".equals(o.message()));
+        check("partialOld.strict-no-clear", !o.canClearTombstones());
+    }
+
+    /** 两个键同时出现时优先 camelCase。 */
+    private static void testCountPreference() {
+        String both = "{\"code\":0,\"partial\":true,\"errorsCount\":2,\"errors_count\":1,"
+                + "\"data\":{\"errors\":[{\"category\":\"notes\",\"clientId\":\"n1\",\"reason\":\"a\",\"op\":\"upsert\"},"
+                + "{\"category\":\"bills\",\"clientId\":\"b1\",\"reason\":\"b\",\"op\":\"upsert\"}]}}";
+        SyncPushOutcome o = SyncPushOutcome.parse(parse(both));
+        check("count.prefer-camel", o.errorsCount == 2 && o.errors.size() == 2);
     }
 
     /** 分支 3：delete 失败 409 + code 1003（data.errors[] op=delete）——墓碑保留、提示删除未同步。 */
     private static void testDeleteConflict409() {
         Map<String, Object> body = parse(SAMPLE_DELETE_409);
         SyncPushOutcome o = SyncPushOutcome.fromHttpFailure(409, body, true);
-        check("delete409.delete-error", o.hasDeleteError() && o.deleteErrors().size() == 1);
+        check("delete409.delete-error", o.hasDeleteError() && o.deleteErrors().size() == 1 && o.code == 1003);
         check("delete409.cannot-clear-tombstones", !o.canClearTombstones());
         check("delete409.reason-from-server", "删除写入失败".equals(o.deleteReason()));
         check("delete409.detail", o.detailText(10).contains("reminders · uid-reminder-1 · 删除写入失败"));

@@ -58,8 +58,12 @@ def build_crud(spec):
         return {"code": 0, "data": [serialize(spec, o) for o in q.all()]}
 
     def _revive(db, obj, body, user):
-        """复活墓碑：保留同一行（id / client_id），按新内容覆盖，清 deleted_at，推进 seq。"""
-        apply_fields(spec, obj, body, keep_client_id=True)
+        """复活墓碑：保留同一行（id），按新内容覆盖，清 deleted_at，推进 seq。
+
+        D1：按新业务键重算 client_id（keep_client_id=False），避免改名→删除→重建后
+        身份与名字错位；旧设备若仍按旧 clientId 推送，会以旧身份新建一条记录。
+        """
+        apply_fields(spec, obj, body, keep_client_id=False)
         obj.deleted_at = None
         obj.updated_at = now_ms()
         touch_seq(db, obj)

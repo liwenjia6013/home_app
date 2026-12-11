@@ -139,7 +139,7 @@ public final class AutoSync {
                 failStreak = 0;
                 toastShown = false;
                 boolean partial = msg != null
-                        && (msg.contains("部分失败") || msg.contains("删除未同步"));
+                        && (msg.contains("部分失败") || msg.contains("删除未同步") || msg.contains("同步未完成"));
                 if (partial) {
                     // 部分失败：数据有改动但没全成功，行内要留着提示，不能当「正常」清掉
                     SyncPrefs.setAutoState(c, msg, System.currentTimeMillis());
