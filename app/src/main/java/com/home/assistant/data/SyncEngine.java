@@ -56,6 +56,10 @@ public final class SyncEngine {
     public static void sync(final Context c, final Callback cb) {
         new Thread(() -> {
             try {
+                if (FriendSyncManager.active()) {
+                    post(cb, false, "好友同步进行中，等它结束再同步云端");
+                    return;
+                }
                 String server = SyncPrefs.server(c);
                 String token = SyncPrefs.token(c);
                 if (server.isEmpty() || token.isEmpty()) {
@@ -379,11 +383,14 @@ public final class SyncEngine {
                     Data.Reminder r = SyncMapping.jsonToReminder(rec);
                     // 拉取时 id 一律本机重派（源设备 id 会撞号，通知身份/idOf/deliveredAt 会互相覆盖）
                     r.id = Data.nextReminderId();
+                    // 云端不回显 uid：首次落地这条云端记录时生成一次（此后按 cloudId 命中不再变）
+                    r.uid = com.home.assistant.data.friend.FriendUid.resolve(null, r.uid);
                     Data.REMINDERS.add(r);
                 } else if (remoteAt >= local.updatedAtMs) {
                     Data.Reminder r = SyncMapping.jsonToReminder(rec);
-                    // 覆盖时保留本机 id（通知身份稳定），只更新业务字段 + cloudId
+                    // 覆盖时保留本机 id 与本机 uid（通知身份、好友同步身份都稳定）
                     r.id = local.id;
+                    r.uid = com.home.assistant.data.friend.FriendUid.resolve(local.uid, r.uid);
                     Data.REMINDERS.set(Data.REMINDERS.indexOf(local), r);
                 } else {
                     // 本机新：保留本机，但记录云端 cloudId 以便下次 push 对齐

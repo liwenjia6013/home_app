@@ -93,7 +93,11 @@ public final class SyncMapping {
             o.put("time", r.time == null ? "" : r.time);
             o.put("tail", r.tail == null ? "" : r.tail);
             o.put("member", r.member == null ? "" : r.member);
-            o.put("clientId", SyncTombstones.reminderClientId(r));
+            o.put("uid", r.uid == null ? "" : r.uid);
+            // S39：新写入云端的 clientId 用 uid；已经上过云（有 cloudId）的沿用历史 clientId，避免云端造第二条
+            o.put("clientId", (r.cloudId != null && !r.cloudId.isEmpty())
+                    ? SyncTombstones.legacyReminderClientId(r)
+                    : SyncTombstones.reminderClientId(r));
             if (r.cloudId != null) {
                 o.put("cloudId", r.cloudId);
             }
@@ -214,6 +218,14 @@ public final class SyncMapping {
         r.member = o.optString("member", "");
         r.cloudId = o.optString("cloudId", null);
         r.updatedAtMs = o.optLong("updatedAt", 0);
+        // uid 是设备本地身份，云端不承载（catalog.py 不写也不回显）。这里只做「抄」，不生成：
+        // 生成收敛在本地新建 / 老数据首次迁移 / 确实是新 cloudId 首次落地三处，见 FriendUid.resolve。
+        String uid = o.optString("uid", "");
+        if (!com.home.assistant.data.friend.FriendUid.isUid(uid)) {
+            String cid = o.optString("clientId", "");
+            uid = com.home.assistant.data.friend.FriendUid.isUid(cid) ? cid : "";
+        }
+        r.uid = uid;
         return r;
     }
 

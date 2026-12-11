@@ -266,6 +266,9 @@ public final class Data {
         public int aheadIdx = -1;
         /** 云端 UUID（同步回填落盘）；null = 尚未同步 / 未关联云端。本地 id 保持自增仅本机身份。 */
         public String cloudId = null;
+        /** 本机稳定身份（32 位 hex）：创建时生成一次、随 family.json 落盘，同步 clientId 用它；
+         *  老数据首次读到为空时补生成并落盘（不改 id / 标题 / SCHEMA）。 */
+        public String uid = "";
         /** 记录级最后修改时间（ms, UTC），0 = 无时间戳。 */
         public long updatedAtMs = 0;
 
@@ -676,6 +679,11 @@ public final class Data {
     public static final Member ME = new Member("我", "户主", "", "");
 
     public static final String BIRTH_PREFIX = "生日提醒 · ";
+
+    /** 32 位十六进制随机 uid：提醒的跨设备稳定身份（不用 id/title，避免两端首条 id=1 误合并）。 */
+    public static String newUid() {
+        return com.home.assistant.data.friend.FriendIds.newUid();
+    }
     /** 生日提醒 note 的系统生成格式；只有长这样才允许迁移时同步首段日期，用户改过的正文原样保留。 */
     private static final java.util.regex.Pattern BIRTH_NOTE =
             java.util.regex.Pattern.compile("^\\d{4}年\\d{1,2}月\\d{1,2}日 · 每年 · 本机提醒$");
@@ -773,6 +781,10 @@ public final class Data {
             REMINDERS.add(0, found);
         }
         found.title = BIRTH_PREFIX + m.name;
+        // S39 / P2-1：老数据或「刚加成员」的生日提醒可能还没 uid，这里补齐（不改 id/标题）
+        if (found.uid == null || found.uid.isEmpty()) {
+            found.uid = newUid();
+        }
         int[] nextDate = nextBirthdayOf(m);
         if (nextDate == null) {
             REMINDERS.remove(found);

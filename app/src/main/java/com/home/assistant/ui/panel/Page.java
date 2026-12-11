@@ -206,6 +206,10 @@ public abstract class Page extends FrameLayout {
         return false;
     }
 
+    /** Activity onResume 时转发给栈顶页：页面可据此重查权限/刷新状态（例如从系统设置授权后返回）。 */
+    public void onPageResume() {
+    }
+
     /** 运行时权限结果路由：默认无处理，子类按需重写（如保存到相册的存储权限）。 */
     public void onPermissionResult(int requestCode, boolean granted) {
     }

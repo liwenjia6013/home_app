@@ -371,6 +371,11 @@ public class HomeActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        // 页面级 onResume：从系统设置授权返回时要能自动重检权限/刷新状态
+        View topPage = content.getChildAt(content.getChildCount() - 1);
+        if (topPage instanceof Page) {
+            ((Page) topPage).onPageResume();
+        }
         // 自动同步：进前台触发（距上次成功 ≥30s、开关开、Wi-Fi 策略满足时才会真正跑）。
         // 必须放在 firstResume 分支之前：冷启动首帧也要能触发一次，否则杀进程重开永远不同步。
         com.home.assistant.data.AutoSync.onForeground(this);
@@ -421,6 +426,14 @@ public class HomeActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == com.home.assistant.data.FriendSyncManager.REQ_PERMISSION) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            View top = content.getChildAt(content.getChildCount() - 1);
+            if (top instanceof Page) {
+                ((Page) top).onPermissionResult(requestCode, granted);
+            }
+            return;
+        }
         if (requestCode == ArchivePages.REQ_WATERMARK_STORAGE) {
             boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
             View top = content.getChildAt(content.getChildCount() - 1);

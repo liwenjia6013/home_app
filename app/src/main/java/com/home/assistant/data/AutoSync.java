@@ -66,6 +66,11 @@ public final class AutoSync {
         return last > 0 && System.currentTimeMillis() - last < FOREGROUND_GAP_MS;
     }
 
+    /** 是否有云同步在跑（手动或自动）：好友同步用它做全局互斥。 */
+    public static boolean isBusy() {
+        return running;
+    }
+
     /** 手动同步开始：占位，避免自动同步插队并发。 */
     public static void markManualBusy() {
         running = true;
@@ -110,6 +115,11 @@ public final class AutoSync {
 
     private static void fire(final Context c, String why) {
         if (c == null || !enabled(c)) {
+            return;
+        }
+        // 好友同步与云同步共用 Store：好友同步进行中，自动同步直接让路（结束后的保存会再触发）
+        if (FriendSyncManager.active()) {
+            queued = true;
             return;
         }
         if (running) {

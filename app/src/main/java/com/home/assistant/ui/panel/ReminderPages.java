@@ -1037,6 +1037,7 @@ public final class ReminderPages {
             if (editing == null) {
                 target = new Data.Reminder("自定义提醒 · " + text, "", when, "", repeatIndex);
                 target.id = Data.nextReminderId();
+                target.uid = Data.newUid();
                 target.tail = tail;
                 Data.REMINDERS.add(0, target);
             } else {

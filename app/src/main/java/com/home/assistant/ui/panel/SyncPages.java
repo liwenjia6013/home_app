@@ -80,6 +80,10 @@ public final class SyncPages {
                     Overlay.toast(act, "请先登录");
                     return;
                 }
+                if (com.home.assistant.data.FriendSyncManager.active()) {
+                    Overlay.toast(act, "好友同步进行中，先等它结束");
+                    return;
+                }
                 syncBtn.setText("同步中…");
                 syncBtn.setEnabled(false);
                 com.home.assistant.data.AutoSync.markManualBusy();
@@ -145,6 +149,25 @@ public final class SyncPages {
                 }
             }
             add(cats, 4);
+
+            // 与好友同步（P1，不带文件）：入口放在同步设置底部，与云端同步并列
+            add(Ui.section("与好友同步", null), 16);
+            LinearLayout friend = Ui.card();
+            LinearLayout frow = Ui.row();
+            frow.setPadding(0, Ui.dp(12), 0, Ui.dp(12));
+            frow.addView(Ui.iconTile("people", 34, Ui.TINT_SAGE, Ui.BRAND));
+            LinearLayout fcol = Ui.col();
+            fcol.addView(Ui.text("与好友同步", 14f, Ui.INK, false));
+            TextView fsub = Ui.text("两台手机靠近，不经过云端", 10.5f, Ui.INK3, false);
+            fsub.setPadding(0, Ui.dp(3), 0, 0);
+            fcol.addView(fsub);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            flp.leftMargin = Ui.dp(12);
+            frow.addView(fcol, flp);
+            frow.addView(Ui.icon("chev", 14, Ui.INK3));
+            friend.addView(frow);
+            Ui.tap(friend, v -> act.push(new FriendSyncPage(act)));
+            add(friend, 6);
 
             TextView tip = Ui.text("数据同步到自建的云端服务（NAS），本机仍保留完整数据。", 10.5f, Ui.INK3, false);
             tip.setGravity(Gravity.CENTER);

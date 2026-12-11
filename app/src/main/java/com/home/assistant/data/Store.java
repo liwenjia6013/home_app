@@ -218,6 +218,7 @@ public final class Store {
     }
 
     public static void load(Context context) {
+        uidsGenerated = 0;
         File f = doc(context);
         if (f.isFile()) {
             try (FileInputStream in = new FileInputStream(f)) {
@@ -226,7 +227,7 @@ public final class Store {
                 lastSaved = root.optString("savedAtText");
                 lastSavedAtMs = root.optLong("savedAt", 0);
                 Data.CORRUPT = false;
-                boolean needSave = Data.fillBirthdays() > 0;
+                boolean needSave = Data.fillBirthdays() > 0 || uidsGenerated > 0;
                 // 存量迁移：升级后首次加载给无时间戳记录补 updatedAtMs（savedAt 兜底），迁移一次后不再兜底
                 if (!timestampsBackfilled(context)) {
                     long fallback = lastSavedAtMs > 0 ? lastSavedAtMs : System.currentTimeMillis();
@@ -788,7 +789,8 @@ public final class Store {
                     .put("date", r.date == null ? "" : r.date)
                     .put("time", r.time == null ? "" : r.time)
                     .put("tail", r.tail == null ? "" : r.tail)
-                    .put("member", r.member == null ? "" : r.member);
+                    .put("member", r.member == null ? "" : r.member)
+                    .put("uid", r.uid == null ? "" : r.uid);
             if (r.cloudId != null) {
                 o.put("cloudId", r.cloudId);
             }
@@ -1192,6 +1194,9 @@ public final class Store {
         mergeReminders(array);
     }
 
+    /** 本次读取补生成过 uid 的提醒条数：>0 表示要立即落盘（S39 老数据迁移）。 */
+    private static int uidsGenerated = 0;
+
     private static void mergeReminders(JSONArray array) throws Exception {
         for (int i = 0; array != null && i < array.length(); i++) {
             JSONObject o = array.optJSONObject(i);
@@ -1255,6 +1260,18 @@ public final class Store {
             String incomingCloud = o.optString("cloudId", null);
             r.cloudId = base != null && base.cloudId != null ? base.cloudId : incomingCloud;
             r.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
+            // S39：身份 uid。本机已有则保留；老数据/老备份没有就补一个并落盘（不改 id/标题/SCHEMA）
+            String incomingUid = str(o, "uid", "");
+            String uid = base == null
+                    ? com.home.assistant.data.friend.FriendUid.resolve(null, incomingUid)
+                    : com.home.assistant.data.friend.FriendUid.resolve(base.uid, incomingUid);
+            // 只有 resolve 真的生成了 uid 才计数：LOAD 时 Data.REMINDERS 已 clear、base 恒为 null，
+            // 若按 base==null 计数会让「文件里每条都有 uid」也触发保存，把 savedAt 刷成启动时刻。
+            if (com.home.assistant.data.friend.FriendUid.isGenerated(
+                    base == null ? null : base.uid, incomingUid)) {
+                uidsGenerated++;
+            }
+            r.uid = uid;
             if (base == null) {
                 Data.REMINDERS.add(r);
             } else {

@@ -101,9 +101,18 @@ public final class SyncTombstones {
 
     /* ---------------- client_id 计算（墓碑与同步共用同一规则） ---------------- */
 
-    /** 提醒：本地身份 = "{本地自增 id}:{标题}"（云端 UUID 走 cloudId，不参与 client_id）。 */
-    public static String reminderClientId(Data.Reminder r) {
+    /** 提醒的旧身份口径（云端历史 clientId）："{本地自增 id}:{标题}"。只在兼容云端历史记录时用。 */
+    public static String legacyReminderClientId(Data.Reminder r) {
         return r.id + ":" + (r.title == null ? "" : r.title);
+    }
+
+    /**
+     * 提醒：好友同步/云端新记录的本地身份 = 持久化 uid；没有 uid 返回空串。
+     * S39 口径：无 uid 一律按新增处理，不退回 id:title 兜底；
+     * legacy 口径只在 {@link #legacyReminderClientId} 里留给云端历史 clientId 兼容。
+     */
+    public static String reminderClientId(Data.Reminder r) {
+        return r.uid == null ? "" : r.uid;
     }
 
     /** 合同/证件/附件 Doc：本地身份 = Doc.id（8 位随机）。 */
@@ -111,9 +120,14 @@ public final class SyncTombstones {
         return d.id == null ? "" : d.id;
     }
 
-    /** 成员：本地身份 = 姓名（唯一键）。 */
+    /** 成员：本地身份 = 归一后的姓名（trim + 全角空格归一；同名即同一人，S39.1）。 */
     public static String memberClientId(Data.Member m) {
-        return m.name == null ? "" : m.name;
+        return normalizeName(m.name);
+    }
+
+    /** 姓名归一：复用纯 Java 版（同一实现，单机测试可直接测 FriendText）。 */
+    public static String normalizeName(String name) {
+        return com.home.assistant.data.friend.FriendText.normalizeName(name);
     }
 
     /** 备忘：本地身份 = 稳定 uid（为空时回退 title，兼容老墓碑）。 */
