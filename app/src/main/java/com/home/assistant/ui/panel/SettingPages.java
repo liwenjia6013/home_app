@@ -152,7 +152,7 @@ public final class SettingPages {
 
         private View menuRow(String icon, String title, String value, View.OnClickListener l) {
             LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(9), Ui.dp(18), Ui.dp(9));   // 页边距 20 本身即图标 x=20；标题 20+20+10=50
+            row.setPadding(Ui.dp(4), Ui.dp(9), Ui.dp(18), Ui.dp(9));   // 图标 x=24、标题 x=54（不再贴边）
             row.setMinimumHeight(Ui.dp(52));   // 行高保持 52
             row.addView(Ui.icon(icon, 20, Ui.INK2), new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
             TextView t = Ui.text(title, 13.5f, Ui.INK, false);
@@ -521,7 +521,7 @@ public final class SettingPages {
             add(Ui.section("清空数据", null), 6);
             LinearLayout clear = Ui.card(Ui.CARD, 16, 0);
             LinearLayout crow = Ui.row();
-            crow.setPadding(0, Ui.dp(10), Ui.dp(18), Ui.dp(10));
+            crow.setPadding(Ui.dp(4), Ui.dp(10), Ui.dp(18), Ui.dp(10));
             crow.addView(Ui.icon("trash", 20, Ui.DANGER), new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
             LinearLayout ccol = Ui.col();
             ccol.addView(Ui.text("清空数据", 13.5f, Ui.DANGER, false));
@@ -601,7 +601,7 @@ public final class SettingPages {
 
         private View actionRow(String icon, String title, String sub, Runnable tap) {
             LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(10), Ui.dp(18), Ui.dp(10));   // 左 0：图标落在页边距 x=20、标题 x=50
+            row.setPadding(Ui.dp(4), Ui.dp(10), Ui.dp(18), Ui.dp(10));   // 图标 x=24、标题 x=54
             row.setMinimumHeight(Ui.dp(52));   // 行高保持 52
             row.addView(Ui.icon(icon, 20, Ui.INK2), new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
             LinearLayout col = Ui.col();

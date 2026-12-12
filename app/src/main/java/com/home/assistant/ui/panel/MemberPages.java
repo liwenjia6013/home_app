@@ -428,10 +428,15 @@ public final class MemberPages {
                     TextView mval = Ui.text(val, 13f, Ui.INK, false);
                     mval.setGravity(Gravity.END | Gravity.TOP);
                     mval.setLineSpacing(Ui.dp(4), 1f);
+                    // 用 setMaxLines 而非 setSingleLine：折叠 1 行省略、展开无上限；底部留 2dp 防 includeFontPadding(false) 裁最后一行 descent
                     if (over && !open) {
-                        mval.setSingleLine(true);      // 超一行默认折叠 + 省略号
+                        mval.setMaxLines(1);
                         mval.setEllipsize(TextUtils.TruncateAt.END);
+                    } else {
+                        mval.setMaxLines(Integer.MAX_VALUE);
+                        mval.setEllipsize(null);
                     }
+                    mval.setPadding(0, 0, 0, Ui.dp(2));
                     mrow.addView(mval, Ui.weight(0, 1f));
                     if (over) {
                         TextView tg = Ui.text(open ? "收起" : "展开", 12f, Ui.BRAND, false);  // 独立热区 44×32
@@ -448,11 +453,10 @@ public final class MemberPages {
                             reload();
                         });
                     } else {
-                        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(Ui.dp(15), Ui.dp(15));
-                        tlp.leftMargin = Ui.dp(6);
-                        mrow.addView(Ui.icon("chev", 15, Ui.INK3), tlp);
+                        // 单条/不超一行：右侧不放箭头（不可点击，去掉）
                     }
                     mcard.addView(mrow);
+                    mcard.requestLayout();   // 展开/收起后强制重新测量，确保卡片按新内容高度长高
                     // 用户口径：病史卡整卡不响应点击，只有「展开/收起」小热区可点；进编辑页唯一入口是「编辑资料」
                     add(mcard, 12);
                 }
