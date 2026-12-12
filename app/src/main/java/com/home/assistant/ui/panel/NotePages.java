@@ -584,7 +584,7 @@ public final class NotePages {
             for (Data.NoteBlock b : note.blocks) {
                 float top = idx == 0 ? 0 : 12;
                 if ("p".equals(b.type)) {
-                    View v = Ui.body(RichText.rich(b.text));
+                    View v = Ui.bodySelectable(RichText.rich(b.text));
                     add(v, top);
                     blockViews.add(v);
                 } else if ("todo".equals(b.type)) {
@@ -1072,7 +1072,6 @@ public final class NotePages {
         /** 待插入的块类型（null=无，image/file），onResult 里据此插块。 */
         private String pendingInsert = null;
         /** 长按段落空白插图时的目标位置（>=0 时覆盖 focusedBlock 的默认位置）。 */
-        private int pendingInsertAt = -1;
         /** 编辑态删除的附件/块文件路径：延迟到保存才删（取消编辑不删）。 */
         private final java.util.Set<String> pendingDeleteFiles = new java.util.HashSet<>();
         private android.widget.PopupWindow imageBubble;
@@ -1482,26 +1481,9 @@ public final class NotePages {
                     dismissImageBubble();  // 失焦（含收键盘）时收起气泡
                 }
             });
-            // 长按段落空白处插图片；按在文字上仍是系统选字菜单
-            final float[] downXY = new float[2];
-            e.setOnTouchListener((v, ev) -> {
-                if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) {
-                    downXY[0] = ev.getX();
-                    downXY[1] = ev.getY();
-                }
-                return false;
-            });
-            e.setOnLongClickListener(v -> {
-                String text = e.getText().toString();
-                int off = text.isEmpty() ? -1 : e.getOffsetForPosition(downXY[0], downXY[1]);
-                boolean blank = text.isEmpty() || off < 0 || off >= text.length()
-                        || text.charAt(off) == '\n' || text.charAt(off) == ' ';
-                if (blank) {
-                    showImageBubble(e, downXY[0], downXY[1], idx);
-                    return true;
-                }
-                return false;
-            });
+            // 长按完全交还系统（选字/复制/粘贴/全选）：这里不再挂 setOnLongClickListener，
+            // 否则会吞掉长按事件、系统 OCR/剪贴板菜单出不来（用户反馈「不能长按粘贴」）。
+            // 插图入口保留在底部工具栏的「图片」按钮（toolbar()），长按插图属冗余入口，已移除。
             return e;
         }
 
@@ -1770,7 +1752,6 @@ public final class NotePages {
                 t.setPadding(Ui.dp(5), 0, 0, 0);
                 a.addView(t);
                 Ui.tap(a, v -> {
-                    pendingInsertAt = -1;  // 工具栏插图用 focusedBlock 落位，清掉长按残留的显式位置
                     pick(pick == 0);
                 });
                 row1.addView(a, actionLp(8));
@@ -1855,31 +1836,6 @@ public final class NotePages {
             return null;
         }
 
-        private void showImageBubble(View anchor, float x, float y, final int idx) {
-            dismissImageBubble();
-            LinearLayout b = Ui.row();
-            b.setGravity(Gravity.CENTER);
-            b.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-            b.setBackground(Ui.bg(Ui.INK, 18));
-            b.addView(Ui.icon("image", 14, 0xFFFFFFFF));
-            TextView t = Ui.text("插入图片", 12.5f, 0xFFFFFFFF, true);
-            t.setPadding(Ui.dp(5), 0, 0, 0);
-            b.addView(t);
-            Ui.tap(b, v -> {
-                dismissImageBubble();
-                pendingInsertAt = idx + 1;
-                pick(true);
-            });
-            imageBubble = new android.widget.PopupWindow(b, Ui.dp(126), Ui.dp(36), false);
-            imageBubble.setOutsideTouchable(true);
-            imageBubble.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0x00000000));
-            int[] loc = new int[2];
-            anchor.getLocationOnScreen(loc);
-            imageBubble.showAtLocation(anchor, Gravity.NO_GRAVITY,
-                    (int) (loc[0] + x - Ui.dp(63)),
-                    (int) (loc[1] + y - Ui.dp(36) - Ui.dp(12)));
-        }
-
         private void dismissImageBubble() {
             if (imageBubble != null) {
                 imageBubble.dismiss();
@@ -1924,8 +1880,7 @@ public final class NotePages {
         public boolean onResult(int requestCode, int resultCode, Intent data) {
             if (requestCode != REQ_ATTACH || resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
                 pendingInsert = null;
-                pendingInsertAt = -1;
-                return false;
+                    return false;
             }
             try {
                 Data.Doc d = FileBox.add(act, data.getData(), false);
@@ -1952,7 +1907,7 @@ public final class NotePages {
                     } else {
                         Data.NoteBlock b = new Data.NoteBlock(pendingInsert == null ? "file" : pendingInsert);
                         b.doc = d;
-                        int at = pendingInsertAt >= 0 ? pendingInsertAt : (focusedBlock >= 0 ? focusedBlock + 1 : blocks.size());
+                        int at = focusedBlock >= 0 ? focusedBlock + 1 : blocks.size();  // 插图落位：焦点块之后
                         if (at > blocks.size()) {
                             at = blocks.size();
                         }
@@ -1964,7 +1919,6 @@ public final class NotePages {
                 Overlay.toast(act, "添加失败：" + e.getMessage());
             }
             pendingInsert = null;
-            pendingInsertAt = -1;
             return true;
         }
 

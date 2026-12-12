@@ -284,7 +284,12 @@ expect "成员"; expect "备忘"; expect "账单"; expect "提醒"
 "$ADB" shell input swipe 540 2000 540 800 300 >/dev/null 2>&1
 sleep 1
 mark_dirty
-expect "合同"; expect "证件"; expect "福利卡"; expect "房产"
+expect "合同"; expect "证件"; expect "福利卡"
+# 房产在更下方、首帧/滚动时序易抖：单独再滑一次并 mark_dirty，确保它在视口内再断言
+"$ADB" shell input swipe 540 2000 540 800 300 >/dev/null 2>&1
+sleep 1
+mark_dirty
+expect "房产"
 if grep -qE "昵称|设置</node>" "$XML"; then
   : # 设置二字太泛，不做负向断言；昵称单独判
 fi

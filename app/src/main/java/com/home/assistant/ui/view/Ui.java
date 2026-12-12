@@ -110,6 +110,13 @@ public final class Ui {
         return v;
     }
 
+    /** 正文（可长按选字/复制）：只给需要复制的只读正文用，编辑区不要用。 */
+    public static TextView bodySelectable(CharSequence s) {
+        TextView v = body(s);
+        v.setTextIsSelectable(true);   // 交还系统选字/复制；容器点击与长按仍照常工作
+        return v;
+    }
+
     public static LinearLayout col() {
         LinearLayout l = new LinearLayout(ctx);
         l.setOrientation(LinearLayout.VERTICAL);
