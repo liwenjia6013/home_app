@@ -73,6 +73,13 @@ public class SwipeRow extends FrameLayout {
                 FrameLayout.LayoutParams.WRAP_CONTENT));
     }
 
+    /** 取消内容卡上的按压缩放反馈：左滑时卡片不能比红底矮（content 上可能有 Motion.press 的 0.96 缩放）。 */
+    private void resetContentScale() {
+        content.animate().cancel();
+        content.setScaleX(1f);
+        content.setScaleY(1f);
+    }
+
     private void showActions(boolean show) {
         int want = show ? View.VISIBLE : View.INVISIBLE;
         if (red.getVisibility() != want) {
@@ -126,6 +133,7 @@ public class SwipeRow extends FrameLayout {
                 float dy = ev.getY() - downY;
                 if (!horizontal && Math.abs(dx) > Ui.dp(12) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                     horizontal = true;
+                    resetContentScale();   // 左滑开始，取消按压缩放，保证卡片与红底同高
                     getParent().requestDisallowInterceptTouchEvent(true);
                     return true;
                 }
@@ -157,6 +165,7 @@ public class SwipeRow extends FrameLayout {
                     }
                     if (Math.abs(dx) > Ui.dp(12) && Math.abs(dx) > Math.abs(dy) * 1.5f) {
                         horizontal = true;
+                        resetContentScale();   // 左滑开始，取消按压缩放
                         getParent().requestDisallowInterceptTouchEvent(true);
                     } else if (Math.abs(dy) > Ui.dp(8)) {
                         getParent().requestDisallowInterceptTouchEvent(false);

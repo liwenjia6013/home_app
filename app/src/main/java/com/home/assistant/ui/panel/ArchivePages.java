@@ -185,8 +185,7 @@ public final class ArchivePages {
 
             // 房产信息卡直接放在档案页首屏（原 PropertyHome 二级页取消）；下面四张入口卡进合同/证件/福利/备忘
             add(houseCard(), 12);
-            add(entryCard("folder", Ui.TINT_SAND, "合同文件", contractsSub(), v -> act.push(new Contracts(act))), 16, Ui.dp(92));
-            add(entryCard("shield", Ui.TINT_SAND, "证件资料", certsSub(), v -> act.push(new Certs(act))), 12, Ui.dp(92));
+            add(pairEntryCards(), 16);
             add(entryCard("wallet", Ui.TINT_CLAY, "公司福利", welfareSub(), v -> act.push(new WelfarePages.WelfareList(act))), 12, Ui.dp(92));
             add(entryCard("pin", Ui.TINT_CLAY, "家庭备忘", memoSubText(), v -> act.push(new NotePages.Notes(act))), 12, Ui.dp(92));
 
@@ -255,6 +254,43 @@ public final class ArchivePages {
             row.addView(copyBox);
             Ui.tap(row, v -> act.push(new PropertyInfo(act, this::reload)));
             return row;
+        }
+
+        /** 合同/证件并排半宽卡（169×104、间距 12，内部竖排：图标块 36、标题 15、副行 10.5、右上 chev）。 */
+        private View pairEntryCards() {
+            LinearLayout row = Ui.row();
+            row.addView(halfEntryCard("folder", Ui.TINT_SAND, "合同文件", contractsSub(),
+                            v -> act.push(new Contracts(act))),
+                    new LinearLayout.LayoutParams(0, Ui.dp(120), 1f));
+            View gap = new View(Ui.ctx());
+            row.addView(gap, new LinearLayout.LayoutParams(Ui.dp(12), Ui.dp(120)));
+            row.addView(halfEntryCard("shield", Ui.TINT_SAND, "证件资料", certsSub(),
+                            v -> act.push(new Certs(act))),
+                    new LinearLayout.LayoutParams(0, Ui.dp(120), 1f));
+            return row;
+        }
+
+        /** 半宽入口卡（竖排）。 */
+        private View halfEntryCard(String icon, int tintBg, String title, String sub, View.OnClickListener l) {
+            LinearLayout card = Ui.card(Ui.CARD, 16, 16);
+            LinearLayout top = Ui.row();
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(Ui.iconTile(icon, 36, tintBg, Ui.INK));
+            top.addView(Ui.spacer());
+            top.addView(Ui.icon("chev", 14, Ui.INK3));
+            card.addView(top);
+            TextView t = Ui.title(title, 15f);
+            t.setSingleLine(true);
+            t.setEllipsize(TextUtils.TruncateAt.END);
+            t.setPadding(0, Ui.dp(8), 0, 0);
+            card.addView(t);
+            TextView s = Ui.text(sub, 10.5f, Ui.INK2, false);
+            s.setSingleLine(true);
+            s.setEllipsize(TextUtils.TruncateAt.END);
+            s.setPadding(0, Ui.dp(3), 0, 0);
+            card.addView(s);
+            Ui.tap(card, l);
+            return card;
         }
 
         /** 入口卡：350×96、图标块 44、标题 15.5/700、副行 11.5/ink-2 单行省略、chev。 */

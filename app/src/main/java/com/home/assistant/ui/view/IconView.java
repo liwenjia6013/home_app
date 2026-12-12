@@ -35,7 +35,7 @@ public class IconView extends View {
         canvas.scale(s, s);
 
         stroke.setStyle(Paint.Style.STROKE);
-        stroke.setStrokeWidth(1.55f);
+        stroke.setStrokeWidth(1.5f);
         stroke.setStrokeCap(Paint.Cap.ROUND);
         stroke.setStrokeJoin(Paint.Join.ROUND);
         stroke.setColor(tint);
@@ -333,6 +333,28 @@ public class IconView extends View {
                 path.addRoundRect(rect, 3.0f, 3.0f, Path.Direction.CW);
                 path.moveTo(3.2f, 10.4f);
                 path.lineTo(20.8f, 10.4f);
+                break;
+            case "database":
+                // 圆柱（数据库）：顶椭圆 + 两侧竖线 + 底部弧
+                rect.set(5f, 3.8f, 19f, 6.6f);
+                path.addOval(rect, Path.Direction.CW);
+                path.moveTo(5f, 5.2f);
+                path.lineTo(5f, 18.2f);
+                path.moveTo(19f, 5.2f);
+                path.lineTo(19f, 18.2f);
+                path.moveTo(5f, 18.2f);
+                path.cubicTo(8f, 20.8f, 16f, 20.8f, 19f, 18.2f);
+                break;
+            case "sync":
+                // 环形双箭头（同步）：近整圆弧 + 两端箭头
+                rect.set(4.2f, 4.2f, 19.8f, 19.8f);
+                path.addArc(rect, -50f, 280f);
+                path.moveTo(19.4f, 6.0f);
+                path.lineTo(17.4f, 3.4f);
+                path.lineTo(20.4f, 3.6f);
+                path.moveTo(4.6f, 18.0f);
+                path.lineTo(6.6f, 20.6f);
+                path.lineTo(3.6f, 20.4f);
                 break;
             case "dot":
                 path.addCircle(12f, 12f, 3.4f, Path.Direction.CW);

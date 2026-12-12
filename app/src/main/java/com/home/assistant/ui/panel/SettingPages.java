@@ -73,16 +73,16 @@ public final class SettingPages {
             stats.addView(statsRow);
             add(stats, 12);
 
-            LinearLayout menu = Ui.card();
-            menu.addView(menuRow("lock", "账号与安全", securitySub(), v -> {
+            LinearLayout menu = Ui.card(Ui.CARD, 16, 0);
+            menu.addView(menuRow("shield", "账号与安全", securitySub(), v -> {
                 act.push(new Security(act));
             }));
             menu.addView(Ui.divider());
-            menu.addView(menuRow("cloud", "数据与备份", dataBackupSub(), v -> {
+            menu.addView(menuRow("database", "数据与备份", dataBackupSub(), v -> {
                 act.push(new Backup(act));
             }));
             menu.addView(Ui.divider());
-            menu.addView(menuRow("cloud", "同步设置", syncSub(), v -> {
+            menu.addView(menuRow("sync", "同步设置", syncSub(), v -> {
                 act.push(new SyncPages.SyncSettings(act));
             }));
             menu.addView(Ui.divider());
@@ -152,12 +152,13 @@ public final class SettingPages {
 
         private View menuRow(String icon, String title, String value, View.OnClickListener l) {
             LinearLayout row = Ui.row();
-            // 行高 52 = 上下各 9 + 图标块 34：6 行菜单卡 353，退出登录不被导航压（文档 v1.2 坐标）
-            row.setPadding(0, Ui.dp(9), 0, Ui.dp(9));
-            row.addView(Ui.iconTile(icon, 34, Ui.TINT_SAND, Ui.INK2));
+            row.setPadding(0, Ui.dp(9), Ui.dp(18), Ui.dp(9));   // 页边距 20 本身即图标 x=20；标题 20+20+10=50
+            row.setMinimumHeight(Ui.dp(52));   // 行高保持 52
+            row.addView(Ui.icon(icon, 20, Ui.INK2), new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
             TextView t = Ui.text(title, 13.5f, Ui.INK, false);
-            t.setPadding(Ui.dp(12), 0, 0, 0);
-            row.addView(t, Ui.weight(0, 1f));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            tlp.leftMargin = Ui.dp(10);   // 图标止于 x=40，标题 x=50
+            row.addView(t, tlp);
             if (value != null) {
                 TextView v = Ui.text(value, 11f, Ui.INK3, false);
                 v.setPadding(0, 0, Ui.dp(6), 0);
@@ -502,7 +503,7 @@ public final class SettingPages {
         protected void build() {
             /* 1. 导出与导入 */
             add(Ui.section("导出与导入", null), 2);
-            LinearLayout io = Ui.card();
+            LinearLayout io = Ui.card(Ui.CARD, 16, 0);
             io.addView(actionRow("upload", "导出备份", "ZIP · 档案数据 + 原文件", () -> {
                 Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                         .setType(ZIP).putExtra(Intent.EXTRA_TITLE, "family-backup-" + stamp() + ".zip");
@@ -518,10 +519,10 @@ public final class SettingPages {
 
             /* 2. 清空数据（danger，最后）：删本机全部数据，保留验证方式与锁屏设置 */
             add(Ui.section("清空数据", null), 6);
-            LinearLayout clear = Ui.card();
+            LinearLayout clear = Ui.card(Ui.CARD, 16, 0);
             LinearLayout crow = Ui.row();
-            crow.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            crow.addView(Ui.iconTile("trash", 34, Ui.TINT_SAND, Ui.DANGER));
+            crow.setPadding(0, Ui.dp(10), Ui.dp(18), Ui.dp(10));
+            crow.addView(Ui.icon("trash", 20, Ui.DANGER), new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
             LinearLayout ccol = Ui.col();
             ccol.addView(Ui.text("清空数据", 13.5f, Ui.DANGER, false));
             TextView cs = Ui.text("删除本机全部数据，无法恢复", 10.5f, Ui.INK3, false);
@@ -600,15 +601,16 @@ public final class SettingPages {
 
         private View actionRow(String icon, String title, String sub, Runnable tap) {
             LinearLayout row = Ui.row();
-            row.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
-            row.addView(Ui.iconTile(icon, 34, Ui.TINT_SAND, Ui.INK2));
+            row.setPadding(0, Ui.dp(10), Ui.dp(18), Ui.dp(10));   // 左 0：图标落在页边距 x=20、标题 x=50
+            row.setMinimumHeight(Ui.dp(52));   // 行高保持 52
+            row.addView(Ui.icon(icon, 20, Ui.INK2), new LinearLayout.LayoutParams(Ui.dp(20), Ui.dp(20)));
             LinearLayout col = Ui.col();
             col.addView(Ui.text(title, 13.5f, Ui.INK, false));
             TextView s = Ui.text(sub, 10.5f, Ui.INK3, false);
             s.setPadding(0, Ui.dp(3), 0, 0);
             col.addView(s);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = Ui.dp(12);
+            lp.leftMargin = Ui.dp(10);
             row.addView(col, lp);
             row.addView(Ui.icon("chev", 14, Ui.INK3));
             Ui.tap(row, v -> tap.run());
