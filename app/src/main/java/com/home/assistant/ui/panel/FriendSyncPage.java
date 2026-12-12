@@ -304,7 +304,7 @@ public final class FriendSyncPage extends Page {
             TextView mt = Ui.text(mergeLine, 12.5f, Ui.INK, false);
             mt.setLineSpacing(Ui.dp(3), 1f);
             merge.addView(mt);
-            TextView msub = Ui.text("同名视为同一个人，合并后不可撤销；可同步完在成员页改名或删除。",
+            TextView msub = Ui.text("每组的两位会合并成一位，合并后不可撤销；名字不同不会合并。",
                     10.5f, Ui.INK3, false);
             msub.setPadding(0, Ui.dp(5), 0, 0);
             merge.addView(msub);

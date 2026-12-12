@@ -19,18 +19,19 @@ public final class FriendText {
     }
 
     /**
-     * 同名成员合并行：
-     * 1 位 → 将合并 1 位同名成员：妈妈
-     * 2–3 位 → 将合并 3 位同名成员：妈妈、张伟、小满
-     * 超过 3 位 → 将合并 5 位同名成员：妈妈、张伟、小满 等 5 位
-     * 0 位 → 空串（不显示）。
+     * 同名成员合并行（消歧版）：表达「两端各有这些名字的成员，会一一对应合并」，
+     * 而不是「把 7 个不同的人合并成一个人」。
+     * 1 组 → 将合并 1 组同名成员（两端各一位）：妈妈
+     * 2–3 组 → 将合并 3 组同名成员（两端各一位）：妈妈、张伟、小满
+     * 超过 3 组 → 将合并 5 组同名成员（两端各一位）：妈妈、张伟、小满 等 5 组
+     * 0 → 空串（不显示）。
      */
     public static String memberMergeLine(List<String> names) {
         if (names == null || names.isEmpty()) {
             return "";
         }
         int n = names.size();
-        StringBuilder sb = new StringBuilder("将合并 ").append(n).append(" 位同名成员：");
+        StringBuilder sb = new StringBuilder("将合并 ").append(n).append(" 组同名成员（两端各一位）：");
         int shown = Math.min(3, n);
         for (int i = 0; i < shown; i++) {
             if (i > 0) {
@@ -39,7 +40,7 @@ public final class FriendText {
             sb.append(names.get(i));
         }
         if (n > 3) {
-            sb.append(" 等 ").append(n).append(" 位");
+            sb.append(" 等 ").append(n).append(" 组");
         }
         return sb.toString();
     }
