@@ -39,7 +39,6 @@ public final class MemberPages {
         private final java.util.Set<Data.Member> sel = new java.util.HashSet<>();
         private LinearLayout selBar;
         private TextView selCount;
-        private com.home.assistant.ui.view.SwipeRow openRow;
 
         public Members(HomeActivity a) {
             super(a);
@@ -51,35 +50,29 @@ public final class MemberPages {
             LinearLayout head = Ui.row();
             LinearLayout left = Ui.col();
             left.addView(Ui.title("家庭成员", 24f));
-            TextView sub = Ui.text(Data.MEMBERS.size() + " 位成员", 13f, Ui.INK2, false);
+            TextView sub = Ui.text(multi ? ("已选 " + sel.size() + " 位") : (Data.MEMBERS.size() + " 位成员"), 13f, Ui.INK2, false);
             sub.setPadding(0, Ui.dp(5), 0, 0);
-            if (multi) {
-                sub.setVisibility(View.GONE);
-            }
             left.addView(sub);
             head.addView(left, Ui.weight(0, 1f));
-            TextView add = Ui.pill(multi ? "取消" : "添加", true);
-            Ui.tap(add, v -> {
-                if (multi) {
-                    exitMulti();
-                } else {
-                    act.pushUp(new MemberEdit(act, null, this::reload));
-                }
-            });
+            // 「添加」胶囊（多选态隐藏，取消在底部浮条）
+            LinearLayout add = Ui.row();
+            add.setGravity(Gravity.CENTER);
+            add.setPadding(Ui.dp(8), 0, Ui.dp(8), 0);
+            add.setBackground(Ui.bg(Ui.BRAND, 12));
+            add.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(64), Ui.dp(34)));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Ui.dp(14), Ui.dp(14));
+            ilp.rightMargin = Ui.dp(2);
+            add.addView(Ui.icon("plus", 14, 0xFFFFFFFF), ilp);
+            add.addView(Ui.text("添加", 13f, 0xFFFFFFFF, true));
+            add.setVisibility(multi ? View.GONE : View.VISIBLE);
+            Ui.tap(add, v -> act.pushUp(new MemberEdit(act, null, this::reload)));
             head.addView(add);
             add(head, 16);
 
             selBar = Ui.col();
-            add(selBar, 0);
             renderSelBar();
 
             grid = Ui.col();
-            scroll.getViewTreeObserver().addOnScrollChangedListener(() -> {
-                if (openRow != null && openRow.isOpen()) {
-                    openRow.close();
-                    openRow = null;
-                }
-            });
             add(grid, 20);
             renderGrid();
 
@@ -103,89 +96,94 @@ public final class MemberPages {
                 grid.addView(empty);
                 return;
             }
-            for (int i = 0; i < Data.MEMBERS.size(); i++) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(70));
-                if (i > 0) {
-                    lp.topMargin = Ui.dp(13);
+            // 2 列块：每块 169×128（360dp 下 154），间距 12；奇数个最后一块左对齐
+            int i = 0;
+            while (i < Data.MEMBERS.size()) {
+                LinearLayout row = Ui.row();
+                row.addView(memberBlock(Data.MEMBERS.get(i)),
+                        new LinearLayout.LayoutParams(0, Ui.dp(128), 1f));
+                View gap = new View(Ui.ctx());
+                row.addView(gap, new LinearLayout.LayoutParams(Ui.dp(12), Ui.dp(128)));
+                if (i + 1 < Data.MEMBERS.size()) {
+                    row.addView(memberBlock(Data.MEMBERS.get(i + 1)),
+                            new LinearLayout.LayoutParams(0, Ui.dp(128), 1f));
+                } else {
+                    View pad = new View(Ui.ctx());   // 奇数：右侧占位保持左对齐
+                    row.addView(pad, new LinearLayout.LayoutParams(0, Ui.dp(128), 1f));
                 }
-                grid.addView(memberRow(Data.MEMBERS.get(i)), lp);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(128));
+                if (i > 0) {
+                    lp.topMargin = Ui.dp(12);
+                }
+                grid.addView(row, lp);
+                i += 2;
             }
         }
 
-        private View memberRow(final Data.Member m) {
-            final LinearLayout c = Ui.card(multi && sel.contains(m) ? Ui.TINT_WARM : Ui.CARD, 16f, 0);
-            LinearLayout inner = Ui.row();
-            inner.setPadding(Ui.dp(11), 0, Ui.dp(15), 0);
-            c.addView(inner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(70)));
-            inner.addView(Ui.avatar(m, 48));
+        /** 成员块：头像 48 左上、角色 chip（多选态换 22 勾选圈）右上、姓名 15、副行生日·年龄 10.5。 */
+        private View memberBlock(final Data.Member m) {
+            final LinearLayout c = Ui.card(multi && sel.contains(m) ? 0xFFF7E6DA : Ui.CARD, 16, 16);
+            LinearLayout top = Ui.row();
+            top.addView(Ui.avatar(m, 48));
+            top.addView(Ui.spacer());
+            if (multi) {
+                top.addView(checkCircle(m));
+            } else {
+                TextView chip = Ui.smallPill(m.role, Ui.roleBg(m.role), Ui.roleFg(m.role));
+                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+                chip.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(18));
+                top.addView(chip, clp);
+            }
+            c.addView(top);
 
-            LinearLayout col = Ui.col();
-            LinearLayout line = Ui.row();
-            line.setGravity(Gravity.CENTER_VERTICAL);
-            line.addView(Ui.text(m.name, 15f, Ui.INK, true));
-            TextView chip = Ui.smallPill(m.role, Ui.roleBg(m.role), Ui.roleFg(m.role));
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-            chip.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, Ui.dp(19));
-            clp.leftMargin = Ui.dp(7);
-            line.addView(chip, clp);
-            line.addView(Ui.spacer());
-            col.addView(line);
+            TextView name = Ui.text(m.name, 15f, Ui.INK, true);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setPadding(0, Ui.dp(8), 0, 0);
+            c.addView(name);
 
-            TextView sub = Ui.text(m.sub(), 11f, Ui.INK2, false);
+            String age = m.age();
+            String subText;
+            if (m.birth == null || m.birth.isEmpty()) {
+                subText = m.sub();   // 无生日回退现有逻辑（备注/手机）
+            } else {
+                // 生日部分与详情 hero meta 同一口径：农历显示「农历闰二月十三」、公历显示 yyyy-MM-dd
+                String birthText = m.isLunarBirth() ? "农历 " + m.lunarText() : m.birth;
+                subText = birthText + (age.isEmpty() ? "" : " · " + age);   // m.age() 已含「岁」
+            }
+            TextView sub = Ui.text(subText, 10.5f, Ui.INK2, false);
             sub.setSingleLine(true);
             sub.setEllipsize(TextUtils.TruncateAt.END);
-            sub.setPadding(0, Ui.dp(2), 0, 0);
-            col.addView(sub);
-
-            LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            colLp.leftMargin = Ui.dp(11);
-            inner.addView(col, colLp);
+            sub.setPadding(0, Ui.dp(3), 0, 0);
+            c.addView(sub);
 
             if (multi) {
-                TextView check = Ui.text(sel.contains(m) ? "✓" : "", 12f, 0xFFFFFFFF, true);
-                check.setGravity(Gravity.CENTER);
-                if (sel.contains(m)) {
-                    check.setBackground(Ui.bg(Ui.BRAND, 11));
-                } else {
-                    check.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
-                }
-                check.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
-                inner.addView(check);
                 Ui.tap(c, v -> toggleSel(m));
+            } else {
+                Ui.tap(c, v -> act.push(new MemberDetail(act, m)));
                 c.setOnLongClickListener(v -> {
-                    toggleSel(m);
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                    enterMulti(m);
                     return true;
                 });
-                return c;
             }
+            return c;
+        }
 
-            inner.addView(Ui.icon("chev", 14, Ui.INK3));
-            Ui.tap(c, v -> {
-                if (openRow != null && openRow.isOpen()) {
-                    openRow.close();
-                    openRow = null;
-                    return;
-                }
-                act.push(new MemberDetail(act, m));
-            });
-            c.setOnLongClickListener(v -> {
-                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                enterMulti(m);
-                return true;
-            });
-
-            com.home.assistant.ui.view.SwipeRow sr = new com.home.assistant.ui.view.SwipeRow(Ui.ctx(), c, () -> confirmRemove(m));
-            sr.setOnOpen(r -> {
-                if (openRow != null && openRow != r) {
-                    openRow.close();
-                }
-                openRow = r;
-            });
-            return sr;
+        /** 22 勾选圈（成员/提醒多选通用样式）。 */
+        private TextView checkCircle(Data.Member m) {
+            TextView check = Ui.text(sel.contains(m) ? "✓" : "", 12f, 0xFFFFFFFF, true);
+            check.setGravity(Gravity.CENTER);
+            if (sel.contains(m)) {
+                check.setBackground(Ui.bg(Ui.BRAND, 11));
+            } else {
+                check.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
+            }
+            check.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+            return check;
         }
 
         private void toggleSel(Data.Member m) {
@@ -203,21 +201,18 @@ public final class MemberPages {
             sel.clear();
             sel.add(m);
             reload();
+            renderSelBar();
         }
 
         private void exitMulti() {
             multi = false;
             sel.clear();
             reload();
+            renderSelBar();
         }
 
         @Override
         public boolean onBackPressed() {
-            if (openRow != null && openRow.isOpen()) {
-                openRow.close();
-                openRow = null;
-                return true;
-            }
             if (multi) {
                 exitMulti();
                 return true;
@@ -226,15 +221,25 @@ public final class MemberPages {
         }
 
         private void renderSelBar() {
+            if (selBar == null) {
+                return;
+            }
             selBar.removeAllViews();
             if (!multi) {
+                setBottomBar(null);
                 return;
             }
             LinearLayout bar = Ui.row();
             bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-            bar.setBackground(Ui.bg(Ui.TINT_WARM, 12));
-            bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48)));
-            selCount = Ui.text("已选 " + sel.size() + " 项", 12f, Ui.INK, false);
+            bar.setBackground(Ui.bg(Ui.CARD, 16));   // r16 浮起白卡
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(350), Ui.dp(56)));
+            TextView cancel = Ui.text("取消", 12f, Ui.BRAND, true);
+            Ui.tap(cancel, v -> exitMulti());
+            bar.addView(cancel);
+            View cancelGap = new View(Ui.ctx());
+            bar.addView(cancelGap, new LinearLayout.LayoutParams(Ui.dp(26), 1));
+            selCount = Ui.text("已选 " + sel.size() + " 位", 12f, Ui.INK, false);
             bar.addView(selCount, Ui.weight(0, 1f));
             boolean all = Data.MEMBERS.size() > 0 && sel.containsAll(Data.MEMBERS);
             TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
@@ -245,46 +250,40 @@ public final class MemberPages {
                     sel.addAll(Data.MEMBERS);
                 }
                 reload();
-                renderSelBar();
             });
             bar.addView(allBtn);
-            TextView delBtn = Ui.text("移出", 12f, sel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
+            TextView delBtn = Ui.text("删除", 12f, sel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             dlp.leftMargin = Ui.dp(16);
             Ui.tap(delBtn, v -> {
                 if (sel.isEmpty()) {
                     return;
                 }
-                Overlay.confirm(act, "将选中的 " + sel.size() + " 位成员移出家庭？", "移出后他们将无法查看家庭档案，其创建的笔记与提醒会保留；生日提醒会一起删除。", "移出家庭", true, () -> {
+                Overlay.confirm(act, "删除选中的 " + sel.size() + " 位成员？", "移出后他们将无法查看家庭档案，其创建的笔记与提醒会保留；生日提醒会一起删除。", "删除", true, () -> {
                     int cnt = sel.size();
                     for (Data.Member m : sel) {
                         Data.MEMBERS.remove(m);
                         SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), m.cloudId);
                         Data.dropBirthday(m.name);
+                        Data.removeMemberFromCerts(m.name);   // 清证件关联成员
                     }
-                    Data.log(Data.ME.name, "移出成员 " + cnt + " 位");
+                    Data.log(Data.ME.name, "删除成员 " + cnt + " 位");
                     Store.save(act);
                     Notify.reschedule(act);
                     exitMulti();
-                    Overlay.toast(act, "已移出 " + cnt + " 位");
+                    Overlay.toast(act, "已删除 " + cnt + " 位");
                 });
             });
             bar.addView(delBtn, dlp);
+            selBar.setGravity(Gravity.CENTER_HORIZONTAL);
             selBar.addView(bar);
+            setBottomBar(selBar);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) selBar.getLayoutParams();
+            if (lp != null) {
+                lp.bottomMargin = Ui.dp(com.home.assistant.ui.activity.HomeActivity.NAV_HEIGHT_DP + com.home.assistant.ui.activity.HomeActivity.NAV_BOTTOM_MARGIN_DP + 12);   // Tab 页浮条在导航上方   // Tab 页浮条略高于底部导航
+            }
         }
 
-        private void confirmRemove(final Data.Member m) {
-            Overlay.confirm(act, "移出家庭？", "移出后" + m.name + "将无法查看家庭档案，其创建的笔记与提醒会保留。之后可重新邀请。", "移出家庭", true, () -> {
-                Data.MEMBERS.remove(m);
-                SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), m.cloudId);
-                Data.dropBirthday(m.name);
-                Data.log(Data.ME.name, "移出成员「" + m.name + "」");
-                Store.save(act);
-                Notify.reschedule(act);
-                reload();
-                Overlay.toast(act, m.name + " 已移出家庭");
-            });
-        }
     }
 
     public static class MemberDetail extends Page {
@@ -489,6 +488,7 @@ public final class MemberPages {
                     Data.MEMBERS.remove(m);
                     SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), m.cloudId);
                     Data.dropBirthday(m.name);
+                    Data.removeMemberFromCerts(m.name);   // 清证件关联成员
                     Data.log(Data.ME.name, "移出成员「" + m.name + "」");
                     Store.save(act);
                     act.pop();

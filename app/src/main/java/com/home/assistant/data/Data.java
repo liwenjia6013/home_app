@@ -755,6 +755,24 @@ public final class Data {
         return out;
     }
 
+    /** 成员移出/删除时同步把证件关联成员里的该名字移除（避免详情里显示不存在的成员）。 */
+    public static void removeMemberFromCerts(String name) {
+        if (name == null || name.isEmpty()) {
+            return;
+        }
+        for (Doc d : CERTS) {
+            if (d.members == null) {
+                continue;
+            }
+            java.util.Iterator<String> it = d.members.iterator();
+            while (it.hasNext()) {
+                if (name.equals(it.next())) {
+                    it.remove();
+                }
+            }
+        }
+    }
+
     /** 成员改名时同步证件关联成员里的旧名 → 新名（否则改名后关联证件全丢）。 */
     public static void renameMemberInCerts(String oldName, String newName) {
         if (oldName == null || newName == null || oldName.isEmpty() || oldName.equals(newName)) {

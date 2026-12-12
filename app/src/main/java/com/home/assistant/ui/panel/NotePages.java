@@ -73,7 +73,8 @@ public final class NotePages {
                     act.pushUp(new NoteEdit(act, null, this::reload));
                 }
             });
-            setRightLabel(multi ? "取消" : "新建");
+            setRightLabel("新建");   // 取消进浮条，右上不再放第二个取消
+            setRightVisible(!multi);
 
             if (Data.NOTES.isEmpty()) {
                 list = Ui.col();
@@ -389,7 +390,7 @@ public final class NotePages {
                 openRow.close();
                 openRow = null;
             }
-            setRightLabel("取消");
+            setRightVisible(false);
             applyMultiVisibility();
             // 收起软键盘，别让输入法遮住选择栏
             try {
@@ -410,7 +411,7 @@ public final class NotePages {
                 openRow.close();
                 openRow = null;
             }
-            setRightLabel("新建");
+            setRightVisible(true);
             applyMultiVisibility();
             renderList();
             renderSelBar();
@@ -444,6 +445,11 @@ public final class NotePages {
             bar.setBackground(Ui.bg(Ui.CARD, 16));   // r16 浮起白卡
             bar.setGravity(Gravity.CENTER_VERTICAL);
             bar.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(350), Ui.dp(56)));
+            TextView cancel = Ui.text("取消", 12f, Ui.BRAND, true);
+            Ui.tap(cancel, v -> exitMulti());
+            bar.addView(cancel);
+            LinearLayout.LayoutParams cancelGap = new LinearLayout.LayoutParams(Ui.dp(26), 1);
+            bar.addView(new View(Ui.ctx()), cancelGap);
             selCount = Ui.text("已选 " + sel.size() + " 项", 12f, Ui.INK, false);
             bar.addView(selCount, Ui.weight(0, 1f));
             java.util.List<Data.Note> visible = filtered();

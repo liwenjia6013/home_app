@@ -69,6 +69,13 @@ public abstract class Page extends FrameLayout {
         }
     }
 
+    /** 隐藏/显示右上按钮（多选态把「取消」挪进浮条后，右上不再放第二个取消）。 */
+    protected void setRightVisible(boolean visible) {
+        if (rightView != null) {
+            rightView.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+        }
+    }
+
     /** 右上按钮切换成橙色文字动作（多选态「取消」用）；传 false 恢复深色胶囊。 */
     protected void setRightAsText(boolean asText) {
         if (rightView != null) {

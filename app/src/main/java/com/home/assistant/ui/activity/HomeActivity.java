@@ -31,6 +31,9 @@ import com.home.assistant.ui.view.Ui;
 import java.util.ArrayList;
 
 public class HomeActivity extends Activity {
+    /** 底部导航：高 70 + 底距 16（Tab 页浮条避让用，与 buildNav/onCreate 的 nlp 一致）。 */
+    public static final int NAV_HEIGHT_DP = 70;
+    public static final int NAV_BOTTOM_MARGIN_DP = 16;
     private static final String[] NAV_LABEL = {"档案", "提醒", "成员", "设置"};
     private static final String[] NAV_ICON = {"folder", "bell", "people", "settings"};
     private static final int REQ_LOCK = 4000;

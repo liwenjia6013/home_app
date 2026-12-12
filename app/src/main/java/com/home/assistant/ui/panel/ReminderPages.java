@@ -75,6 +75,10 @@ public final class ReminderPages {
         private LinearLayout upList;
         private Segment upcomingSeg;
         private int upcomingMode = 0;
+        private boolean multi;
+        private final java.util.Set<Data.Reminder> sel = new java.util.HashSet<>();
+        private LinearLayout selBar;
+        private TextView selCount;
 
         public Reminders(HomeActivity a) {
             super(a);
@@ -100,6 +104,8 @@ public final class ReminderPages {
             add(upcomingCard(), Ui.GAP_LIST);
             renderDay();
             renderUpcoming();
+            selBar = Ui.col();
+            renderSelBar();
         }
 
         private LinearLayout dayCard() {
@@ -239,9 +245,163 @@ public final class ReminderPages {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Ui.dp(12);
             row.addView(col, lp);
-            row.addView(Ui.icon("chev", 14, Ui.INK3));
-            Ui.tap(row, v -> act.push(new ReminderEdit(act, r, this::reload)));
+            if (multi) {
+                row.setBackground(Ui.bg(sel.contains(r) ? 0xFFFBEBE4 : 0x00000000, 8));
+                row.addView(checkCircleRem(r));
+                Ui.tap(row, v -> toggleSelRem(r));
+            } else {
+                row.addView(Ui.icon("chev", 14, Ui.INK3));
+                Ui.tap(row, v -> act.push(new ReminderEdit(act, r, this::reload)));
+                row.setOnLongClickListener(v -> {
+                    v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                    enterMultiRem(r);
+                    return true;
+                });
+            }
             return row;
+        }
+
+        /** 提醒行 22 勾选圈。 */
+        private TextView checkCircleRem(Data.Reminder r) {
+            TextView c = Ui.text(sel.contains(r) ? "✓" : "", 12f, 0xFFFFFFFF, true);
+            c.setGravity(Gravity.CENTER);
+            c.setBackground(sel.contains(r) ? Ui.bg(Ui.BRAND, 11) : Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
+            c.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+            return c;
+        }
+
+        private void toggleSelRem(Data.Reminder r) {
+            if (sel.contains(r)) {
+                sel.remove(r);
+            } else {
+                sel.add(r);
+            }
+            renderDay();
+            renderUpcoming();
+            renderSelBar();
+        }
+
+        private void enterMultiRem(Data.Reminder r) {
+            multi = true;
+            sel.clear();
+            sel.add(r);
+            renderDay();
+            renderUpcoming();
+            renderSelBar();
+        }
+
+        private void exitMultiRem() {
+            multi = false;
+            sel.clear();
+            renderDay();
+            renderUpcoming();
+            renderSelBar();
+        }
+
+        /** 浮条：取消 / 已选 N 项 / 全选 / 删除。 */
+        private void renderSelBar() {
+            if (selBar == null) {
+                return;
+            }
+            selBar.removeAllViews();
+            if (!multi) {
+                setBottomBar(null);
+                return;
+            }
+            LinearLayout bar = Ui.row();
+            bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
+            bar.setBackground(Ui.bg(Ui.CARD, 16));
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(350), Ui.dp(56)));
+            TextView cancel = Ui.text("取消", 12f, Ui.BRAND, true);
+            Ui.tap(cancel, v -> exitMultiRem());
+            bar.addView(cancel);
+            bar.addView(new View(Ui.ctx()), new LinearLayout.LayoutParams(Ui.dp(26), 1));
+            selCount = Ui.text("已选 " + sel.size() + " 项", 12f, Ui.INK, false);
+            bar.addView(selCount, Ui.weight(0, 1f));
+            java.util.List<Data.Reminder> visible = allVisibleReminders();
+            boolean all = visible.size() > 0 && sel.containsAll(visible);
+            TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
+            Ui.tap(allBtn, v -> {
+                if (all) {
+                    sel.clear();
+                } else {
+                    sel.addAll(visible);
+                }
+                renderDay();
+                renderUpcoming();
+                renderSelBar();
+            });
+            bar.addView(allBtn);
+            TextView delBtn = Ui.text("删除", 12f, sel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.leftMargin = Ui.dp(16);
+            Ui.tap(delBtn, v -> {
+                if (sel.isEmpty()) {
+                    return;
+                }
+                Overlay.confirm(act, "删除选中的 " + sel.size() + " 条提醒？", "删除后不会再提醒，删了找不回。", "删除", true, () -> {
+                    int cnt = sel.size();
+                    for (Data.Reminder r : sel) {
+                        Data.REMINDERS.remove(r);
+                        SyncTombstones.mark(act, SyncTombstones.CAT_REMINDERS, SyncTombstones.reminderClientId(r), r.cloudId);
+                    }
+                    Data.log(Data.ME.name, "删除 " + cnt + " 条提醒");
+                    Store.save(act);
+                    Notify.reschedule(act);
+                    exitMultiRem();
+                    Overlay.toast(act, "已删除 " + cnt + " 条");
+                });
+            });
+            bar.addView(delBtn, dlp);
+            selBar.setGravity(Gravity.CENTER_HORIZONTAL);
+            selBar.addView(bar);
+            setBottomBar(selBar);
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) selBar.getLayoutParams();
+            if (lp != null) {
+                lp.bottomMargin = Ui.dp(com.home.assistant.ui.activity.HomeActivity.NAV_HEIGHT_DP + com.home.assistant.ui.activity.HomeActivity.NAV_BOTTOM_MARGIN_DP + 12);   // Tab 页浮条在导航上方
+            }
+        }
+
+        /** 全选范围跟随当前模式：今天卡（选中日）+ 未来卡（7 天窗口 / 全部）。 */
+        private java.util.List<Data.Reminder> allVisibleReminders() {
+            java.util.LinkedHashSet<Data.Reminder> out = new java.util.LinkedHashSet<>();
+            // 今天卡：选中日
+            for (Data.Reminder r : Data.REMINDERS) {
+                if (r.title.startsWith(Data.BIRTH_PREFIX)) {
+                    continue;
+                }
+                if (Data.firesOn(r, year, month, selectedDay)) {
+                    out.add(r);
+                }
+            }
+            java.time.LocalDate today = java.time.LocalDate.of(Data.year(), Data.month(), Data.day());
+            if (upcomingMode == 1) {
+                // 全部：明天起每条下一次出现
+                java.time.LocalDate tomorrow = today.plusDays(1);
+                for (Data.Reminder r : Data.REMINDERS) {
+                    if (r.title.startsWith(Data.BIRTH_PREFIX)) {
+                        continue;
+                    }
+                    if (Data.nextFireDate(r, tomorrow) != null) {
+                        out.add(r);
+                    }
+                }
+            } else {
+                // 未来 7 天：今天 +1..+7（含第 7 天）
+                for (int i = 1; i <= 7; i++) {
+                    java.time.LocalDate dt = today.plusDays(i);
+                    for (Data.Reminder r : Data.REMINDERS) {
+                        if (r.title.startsWith(Data.BIRTH_PREFIX)) {
+                            continue;
+                        }
+                        if (Data.firesOn(r, dt.getYear(), dt.getMonthValue(), dt.getDayOfMonth())) {
+                            out.add(r);
+                        }
+                    }
+                }
+            }
+            return new java.util.ArrayList<>(out);
         }
 
         private LinearLayout birthdayRow(final Data.Member m, String label) {
@@ -277,6 +437,15 @@ public final class ReminderPages {
             int bm = Integer.parseInt(m.birth.substring(5, 7));
             int bd = Integer.parseInt(m.birth.substring(8, 10));
             return "公历 " + bm + "月" + bd + "日";
+        }
+
+        @Override
+        public boolean onBackPressed() {
+            if (multi) {
+                exitMultiRem();
+                return true;
+            }
+            return false;
         }
 
         private void renderDay() {
