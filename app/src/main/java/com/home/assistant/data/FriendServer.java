@@ -23,11 +23,13 @@ public final class FriendServer {
     private static final int MAX_BODY_BYTES = 4 * 1024 * 1024;
 
     private final FriendSession.Host host;
+    private final android.content.Context ctx;
     private volatile ServerSocket serverSocket;
     private volatile boolean running;
     private Thread thread;
 
-    public FriendServer(FriendSession.Host host) {
+    public FriendServer(android.content.Context context, FriendSession.Host host) {
+        this.ctx = context == null ? null : context.getApplicationContext();
         this.host = host;
     }
 
@@ -74,8 +76,9 @@ public final class FriendServer {
 
     private void handle(Socket socket) throws Exception {
         String ip = socket.getInetAddress() == null ? "" : socket.getInetAddress().getHostAddress();
-        if (!ip.startsWith("192.168.49.")) {
-            write(socket, 403, FJson.write(FJson.obj("err", "forbidden", "message", "只接受 Wi-Fi Direct 组内设备")));
+        // 来源 allowlist：同一 Wi-Fi 子网（局域网直连）或 Wi-Fi Direct 组网段（192.168.49.*）
+        if (ctx == null || !FriendLan.isTrustedSource(ctx, ip)) {
+            write(socket, 403, FJson.write(FJson.obj("err", "forbidden", "message", "只接受同一局域网或 Wi-Fi Direct 组内设备")));
             return;
         }
         socket.setSoTimeout(15_000);

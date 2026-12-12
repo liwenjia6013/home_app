@@ -220,8 +220,20 @@ public abstract class Page extends FrameLayout {
         add(v, 0);
     }
 
+    /**
+     * 往滚动区追加一个块。
+     * 高度规则（踩过三次的坑，务必保持）：调用方自带固定高度（height > 0 且不是 MATCH_PARENT/WRAP_CONTENT）
+     * 就沿用它的高度；否则才用 WRAP_CONTENT。
+     * 原因：普通 View 在 LinearLayout 里拿到 AT_MOST 约束时，View.getDefaultSize() 会返回「可用空间」，
+     * 把固定 1dp 的分割线拉成整屏高度，后面的内容会被顶出视口（短页面 fillViewport 下还滚不动）。
+     */
     protected void add(View v, float topGapDp) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ViewGroup.LayoutParams old = v.getLayoutParams();
+        int h = ViewGroup.LayoutParams.WRAP_CONTENT;
+        if (old != null && old.height > 0) {
+            h = old.height;   // 保留调用方自带的固定高度（分割线 1dp、行高 72dp 等）
+        }
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, h);
         lp.topMargin = Ui.dp(topGapDp);
         body.addView(v, lp);
     }

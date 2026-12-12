@@ -24,6 +24,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * 传输与数据都可注入（{@link FriendSession}），模拟器不支持 P2P，协议层用单机测试覆盖。
  */
 public final class FriendSyncManager {
+    /** 局域网发现超时：找不到就降级 Wi-Fi Direct。 */
+    private static final long LAN_TIMEOUT_MS = 10_000L;
     public static final int REQ_PERMISSION = 4130;
 
     public enum State { IDLE, SCANNING, CONNECTING, CODE, PREVIEW, SYNCING, DONE, FAILED }
@@ -36,6 +38,8 @@ public final class FriendSyncManager {
     public static final class Snapshot {
         public State state = State.IDLE;
         public boolean host;
+        public boolean lan;      // 当前是否走「同一 Wi-Fi 局域网直连」
+        public String lanNote = "";   // 承载方式切换的说明（降级后保留几秒）
         public String message = "";
         public String code = "";
         public String peerName = "";
@@ -86,6 +90,7 @@ public final class FriendSyncManager {
     private FriendSyncAdapter adapter;
     private FriendCode codeObj;
     private boolean busy;
+    private boolean lanMode;
     private boolean pendingHost;
     private String hostIp = "";
     private String myAddress = "";
@@ -135,6 +140,8 @@ public final class FriendSyncManager {
             return;
         }
         activity = a;
+        // 注：好友同步页返回即取消会话，实际 UI 走不到「好友同步中再点立即同步」的反向守卫；
+        // 这里的正向守卫（云端同步进行中禁止发起好友同步）是可达且必须保留的。
         if (AutoSync.isBusy()) {
             fail("云端同步正在跑，等它结束再试好友同步");
             return;
@@ -162,10 +169,103 @@ public final class FriendSyncManager {
         busy = true;
         snap.needPermission = false;
         snap.error = "";
-        if (pendingHost) {
+        // 同局域网优先：已连 Wi-Fi 且未强制走 Wi-Fi Direct 时，先用 NSD/UDP 找对方（10s 超时再降级 P2P）
+        lanMode = FriendLan.onWifi(a) && !FriendPrefs.forceP2p(a);
+        if (lanMode) {
+            proceedLan();
+        } else if (pendingHost) {
             proceedHost();
         } else {
             proceedJoin();
+        }
+    }
+
+    private android.net.ConnectivityManager.NetworkCallback lanNetCb;
+
+    /** 监听 Wi-Fi 断连：LAN 同步中途掉网 → 中止本次同步并回滚（不落盘半份）。 */
+    private void watchLanNetwork() {
+        stopLanNetworkWatch();
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    activity.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+            if (cm == null) {
+                return;
+            }
+            lanNetCb = new android.net.ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onLost(android.net.Network network) {
+                    main.post(() -> {
+                        if (lanMode && busy && !FriendLan.onWifi(activity)) {
+                            fail("网络已断开，本次同步未完成（数据未改动）");
+                        }
+                    });
+                }
+            };
+            android.net.NetworkRequest req = new android.net.NetworkRequest.Builder()
+                    .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                    .build();
+            cm.registerNetworkCallback(req, lanNetCb);
+        } catch (Exception ignore) {
+        }
+    }
+
+    private void stopLanNetworkWatch() {
+        try {
+            if (lanNetCb != null) {
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                        activity.getSystemService(android.content.Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    cm.unregisterNetworkCallback(lanNetCb);
+                }
+            }
+        } catch (Exception ignore) {
+        }
+        lanNetCb = null;
+    }
+
+    /** 局域网分支：host 起服务并广播；join 先发现，找不到 10 秒后降级 Wi-Fi Direct。 */
+    private void proceedLan() {
+        snap.lan = true;
+        snap.lanNote = "正在同一 Wi-Fi 下寻找…";
+        watchLanNetwork();
+        if (pendingHost) {
+            snap.host = true;
+            snap.triesLeft = FriendCode.MAX_TRIES;
+            snap.peers = new ArrayList<>();
+            codeObj = FriendCode.generate(System.currentTimeMillis());
+            snap.code = codeObj.code();
+            setState(State.CODE, "同一局域网 · 等待对方加入并输入确认码…");
+            startHostServer();
+            FriendLan.registerService(activity, FriendPrefs.deviceId(activity));
+            FriendLan.startBeacon(activity);
+        } else {
+            setState(State.SCANNING, "正在同一 Wi-Fi 下寻找…");
+            final FriendLan.FoundListener cb = found -> post(() -> {
+                if (transport != null) {
+                    return;   // 已经连上第一台
+                }
+                hostIp = found.host;
+                transport = new FriendHttpTransport(hostIp, FriendP2p.PORT);
+                FriendLan.stopAll(activity);
+                setState(State.CODE, "输入对方屏幕上的 6 位确认码");
+            });
+            FriendLan.discoverNsd(activity, cb);
+            FriendLan.listenUdp(activity, cb);
+            main.postDelayed(() -> {
+                if (transport == null) {
+                    // 降级前必须清干净：停掉掉线监听并复位 lanMode，
+                    // 否则 Wi-Fi Direct 会话中普通 Wi-Fi 一波动，onLost 仍会误中止正在进行的同步。
+                    toastUser("同一 Wi-Fi 下没找到对方，改用 Wi-Fi Direct 继续…");
+                    snap.lanNote = "已从局域网切换到 Wi-Fi Direct";
+                    stopLanNetworkWatch();
+                    lanMode = false;
+                    snap.lan = false;
+                    FriendLan.stopAll(activity);
+                    // 取舍（P3-②）：join 降级后对端 host 仍停在 LAN 等待，这里不做远端通知（没有可用通道），
+                    // 用户可在 host 侧取消重试；host 的 NSD/UDP 广播保持运行，join 下次发起仍能在 LAN 找到它。
+                    proceedJoin();
+                }
+            }, LAN_TIMEOUT_MS);
         }
     }
 
@@ -292,9 +392,13 @@ public final class FriendSyncManager {
                 post(() -> {
                     snap.peers = peers == null ? new ArrayList<>() : peers;
                     if (snap.state == State.SCANNING) {
-                        snap.message = snap.peers.isEmpty()
-                                ? "暂时没发现设备，确认两台手机都点了开始"
-                                : "选择要同步的手机";
+                        if (lanMode) {
+                            snap.message = "正在同一 Wi-Fi 下寻找…";   // LAN 阶段不说 Wi-Fi Direct 的话
+                        } else {
+                            snap.message = snap.peers.isEmpty()
+                                    ? "暂时没发现设备，确认两台手机都点了开始"
+                                    : "选择要同步的手机";
+                        }
                     }
                     notifyChanged();
                 });
@@ -374,12 +478,26 @@ public final class FriendSyncManager {
                 }
             }
         });
-        server = new FriendServer(host);
+        server = new FriendServer(activity, host);
         try {
             server.start();
             setState(State.CODE, "等待对方加入并输入确认码…");
         } catch (Exception e) {
-            fail("无法在本地开服务（8787 可能被占用）：" + e.getMessage());
+            server = null;
+            if (lanMode) {
+                // 端口被占用：LAN 起不了服务就降级走 Wi-Fi Direct（而不是直接失败）
+                post(() -> {
+                    toastUser("端口被占用，改用 Wi-Fi Direct…");
+                    snap.lanNote = "已从局域网切换到 Wi-Fi Direct";
+                    stopLanNetworkWatch();
+                    lanMode = false;
+                    snap.lan = false;
+                    FriendLan.stopAll(activity);
+                    proceedHost();
+                });
+            } else {
+                fail("端口被占用（8787 被其它程序占用），请关闭后重试，或改用云端同步");
+            }
         }
     }
 
@@ -567,11 +685,20 @@ public final class FriendSyncManager {
         }
     }
 
+    /** 一句话提示：toast 不依赖页面渲染时序，降级这类「同一帧被覆盖」的提示必须用它。 */
+    private void toastUser(String message) {
+        try {
+            android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_SHORT).show();
+        } catch (Exception ignore) {
+        }
+    }
+
     private void fail(String message) {
         // 失败前可能已经 push 合并进了内存：回滚到会话开始时的快照，避免留下半份改动
         rollbackAdapter();
         teardownNetwork();
         busy = false;
+        snap.lan = false;
         snap.error = message == null ? "同步失败" : message;
         setState(State.FAILED, snap.error);
     }
@@ -587,6 +714,8 @@ public final class FriendSyncManager {
     }
 
     private void teardownNetwork() {
+        stopLanNetworkWatch();
+        lanMode = false;   // 会话结束/失败/取消都复位，避免下一次 P2P 会话被 LAN 掉线回调误判
         try {
             if (server != null) {
                 server.close();

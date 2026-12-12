@@ -44,6 +44,32 @@ public final class FriendSyncPage extends Page {
             manager.addListener(listener);
             listening = true;
         }
+        // 承载模式徽标 + 强制改用 Wi-Fi Direct（局域网优先是默认，可手动降级）
+        boolean onWifi = com.home.assistant.data.FriendLan.onWifi(act);
+        boolean forced = com.home.assistant.data.FriendPrefs.forceP2p(act);
+        String mode = (onWifi && !forced) ? "同一 Wi-Fi · 局域网直连" : "Wi-Fi Direct";
+        LinearLayout modeRow = Ui.row();
+        modeRow.setGravity(Gravity.CENTER_VERTICAL);
+        modeRow.setPadding(0, Ui.dp(10), 0, Ui.dp(10));
+        modeRow.setMinimumHeight(Ui.dp(48));
+        modeRow.addView(Ui.text("同步方式", 13f, Ui.INK2, false), Ui.weight(0, 1f));
+        modeRow.addView(Ui.text(mode, 12f, Ui.BRAND, true));
+        add(modeRow, 0);
+        LinearLayout forceRow = Ui.row();
+        forceRow.setGravity(Gravity.CENTER_VERTICAL);
+        forceRow.setPadding(0, Ui.dp(8), 0, Ui.dp(8));
+        forceRow.setMinimumHeight(Ui.dp(44));
+        forceRow.addView(Ui.text("强制改用 Wi-Fi Direct", 12.5f, Ui.INK2, false), Ui.weight(0, 1f));
+        com.home.assistant.ui.view.Toggle ft = new com.home.assistant.ui.view.Toggle(Ui.ctx(), forced);
+        ft.setOnChange(on -> {
+            com.home.assistant.data.FriendPrefs.setForceP2p(act, on);
+            reload();
+        });
+        forceRow.addView(ft);
+        forceRow.setOnClickListener(v -> ft.performClick());
+        add(forceRow, 0);
+        add(Ui.divider(), 6, Math.max(1, Ui.dp(1)));   // 显式 1dp：分割线不能被拉伸（Page.add 已兜底，双保险）
+
         FriendSyncManager.Snapshot s = manager.snapshot();
         switch (s.state) {
             case SCANNING:
@@ -163,17 +189,33 @@ public final class FriendSyncPage extends Page {
 
     private void buildScanning(FriendSyncManager.Snapshot s) {
         add(Ui.text(s.message, 12.5f, Ui.INK2, false), 4);
+        if (s.lanNote != null && !s.lanNote.isEmpty() && !s.lan) {
+            TextView note = Ui.text(s.lanNote, 11f, Ui.BRAND, false);   // 「已从局域网切换到 Wi-Fi Direct」
+            note.setPadding(0, Ui.dp(4), 0, 0);
+            add(note, 0);
+        }
         if (s.host) {
             add(Ui.text("组网成功后这里会显示 6 位确认码。", 11f, Ui.INK3, false), 10);
         } else {
             List<FriendP2p.Peer> peers = s.peers;
             if (peers == null || peers.isEmpty()) {
                 LinearLayout empty = Ui.card();
-                TextView t = Ui.text("暂时没发现设备，确认两台手机都点了开始", 13f, Ui.INK, true);
-                empty.addView(t);
-                TextView sub = Ui.text("两台手机靠近到 10 米内，Wi-Fi 保持打开。", 11f, Ui.INK3, false);
-                sub.setPadding(0, Ui.dp(5), 0, 0);
-                empty.addView(sub);
+                if (s.lan) {
+                    // LAN 阶段：显示局域网专属说明，不出现「暂时没发现设备 / 靠近 10 米」这类 Wi-Fi Direct 说法
+                    TextView lt = Ui.text("正在同一 Wi-Fi 下寻找…", 13f, Ui.INK, true);
+                    empty.addView(lt);
+                    TextView ls = Ui.text("确认两台手机连的是同一个 Wi-Fi，且都点了开始。10 秒没找到会自动改用 Wi-Fi Direct。",
+                            11f, Ui.INK3, false);
+                    ls.setPadding(0, Ui.dp(5), 0, 0);
+                    ls.setLineSpacing(Ui.dp(3), 1f);
+                    empty.addView(ls);
+                } else {
+                    TextView t = Ui.text("暂时没发现设备，确认两台手机都点了开始", 13f, Ui.INK, true);
+                    empty.addView(t);
+                    TextView sub = Ui.text("两台手机靠近到 10 米内，Wi-Fi 保持打开。", 11f, Ui.INK3, false);
+                    sub.setPadding(0, Ui.dp(5), 0, 0);
+                    empty.addView(sub);
+                }
                 add(empty, 14);
             } else {
                 add(Ui.section("附近的手机", null), 14);

@@ -25,6 +25,15 @@ public final class FriendPrefs {
     }
 
     /** 稳定设备 ID：首次生成 UUID 后固定；冲突裁决的字典序比较用它。 */
+    /** 强制改用 Wi-Fi Direct（跳过局域网优先），默认关。 */
+    public static boolean forceP2p(Context c) {
+        return p(c).getBoolean("forceP2p", false);
+    }
+
+    public static void setForceP2p(Context c, boolean on) {
+        p(c).edit().putBoolean("forceP2p", on).apply();
+    }
+
     public static String deviceId(Context c) {
         String id = p(c).getString(K_DEVICE_ID, "");
         if (id == null || id.isEmpty()) {
