@@ -69,6 +69,15 @@ public abstract class Page extends FrameLayout {
         }
     }
 
+    /** 右上按钮切换成橙色文字动作（多选态「取消」用）；传 false 恢复深色胶囊。 */
+    protected void setRightAsText(boolean asText) {
+        if (rightView != null) {
+            rightView.setBackground(asText ? null : Ui.bg(Ui.INK, 14));
+            rightView.setTextColor(asText ? Ui.BRAND : 0xFFFFFFFF);
+            rightView.setPadding(Ui.dp(4), Ui.dp(4), Ui.dp(4), Ui.dp(4));
+        }
+    }
+
     /** 耗时动作期间置灰右上按钮，防连点。 */
     protected void setRightEnabled(boolean enabled) {
         if (rightView != null) {
@@ -78,13 +87,16 @@ public abstract class Page extends FrameLayout {
     }
 
     /** 底部固定栏（编辑器工具栏等）：加在滚动区下方，随键盘上浮；幂等——重复调用先移除旧栏。 */
+    /** 底部固定栏：加在滚动区下方；传 null 表示移除（只移除旧栏、不加新栏）。 */
     protected void setBottomBar(View v) {
         if (shell != null) {
             if (bottomBar != null) {
                 shell.removeView(bottomBar);
             }
             bottomBar = v;
-            shell.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            if (v != null) {
+                shell.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
         }
     }
 

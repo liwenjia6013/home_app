@@ -100,7 +100,6 @@ public final class NotePages {
             add(countWrap, 12);
 
             selBar = Ui.col();
-            add(selBar, 0);
             renderSelBar();
 
             list = Ui.col();
@@ -166,14 +165,40 @@ public final class NotePages {
         }
 
         private void applyMultiVisibility() {
-            if (searchWrap != null) {
-                searchWrap.setVisibility(multi ? View.GONE : View.VISIBLE);
+            // 多选不隐藏搜索/分段/计数，置灰且「真禁用」（点击/聚焦/输入全无响应、不弹键盘）
+            float alpha = multi ? 0.55f : 1f;
+            disableRecursive(searchWrap, multi, alpha);
+            disableRecursive(segWrap, multi, alpha);
+            disableRecursive(countWrap, multi, alpha);
+            if (search != null) {
+                search.setFocusable(!multi);
+                search.setFocusableInTouchMode(!multi);
+                search.setClickable(!multi);
+                search.setEnabled(!multi);
+                if (multi) {
+                    search.clearFocus();
+                }
             }
-            if (segWrap != null) {
-                segWrap.setVisibility(multi ? View.GONE : View.VISIBLE);
+            // 右上「取消」橙色文字动作 / 新建恢复胶囊
+            setRightAsText(multi);
+            // 底部为固定操作条腾出滚动空间（72），普通态恢复默认 30
+            body.setPadding(Ui.dp(20), Ui.dp(6), Ui.dp(20), Ui.dp(multi ? 72 : 30));
+        }
+
+        /** 递归置灰并禁用/启用整棵子树（真禁用，不只是视觉）。 */
+        private void disableRecursive(View v, boolean off, float alpha) {
+            if (v == null) {
+                return;
             }
-            if (countWrap != null) {
-                countWrap.setVisibility(multi ? View.GONE : View.VISIBLE);
+            v.setAlpha(alpha);
+            v.setEnabled(!off);
+            v.setClickable(!off);
+            v.setFocusable(!off);
+            if (v instanceof android.view.ViewGroup) {
+                android.view.ViewGroup g = (android.view.ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    disableRecursive(g.getChildAt(i), off, alpha);
+                }
             }
         }
 
@@ -193,6 +218,15 @@ public final class NotePages {
                 }
                 out.add(n);
             }
+            // 稳定分组：置顶在前、非置顶在后，组内按 Data.NOTES 原顺序（取消置顶自然回原索引位）
+            java.util.List<Data.Note> pinned = new ArrayList<>();
+            java.util.List<Data.Note> rest = new ArrayList<>();
+            for (Data.Note n : out) {
+                (n.pinned ? pinned : rest).add(n);
+            }
+            out.clear();
+            out.addAll(pinned);
+            out.addAll(rest);
             return out;
         }
 
@@ -240,7 +274,18 @@ public final class NotePages {
                     reload();
                     Overlay.toast(act, "笔记已删除");
                 });
+            }, () -> {
+                // 置顶/取消置顶：不改 updatedAtMs、不写日志（本机偏好）
+                boolean was = n.pinned;
+                n.pinned = !was;
+                Store.save(act);
+                reload();
+                Overlay.toast(act, was ? "已取消置顶" : "已置顶");
+                if (!was) {
+                    scrollToTop();   // 刚置顶 → 滚到顶部
+                }
             });
+            row.setPinned(n.pinned);   // 置顶格文案随状态（已置顶显示「取消置顶」）
             row.setOnOpen(r -> {
                 if (openRow != null && openRow != r) {
                     openRow.close();
@@ -251,10 +296,22 @@ public final class NotePages {
         }
 
         private View noteCard(final Data.Note n, boolean selected) {
-            LinearLayout c = Ui.card(selected ? Ui.TINT_WARM : Ui.CARD, 16, 16);
+            LinearLayout c = Ui.card(selected ? 0xFFF7E6DA : Ui.CARD, 16, 16);
             LinearLayout top = Ui.row();
             TextView title = Ui.title(Data.noteTitle(n), 15f);
+            title.setSingleLine(true);
+            title.setEllipsize(TextUtils.TruncateAt.END);
             top.addView(title, Ui.weight(0, 1f));
+            if (n.pinned && !multi) {
+                TextView pinChip = Ui.text("置顶", 10f, 0xFFE07856, true);
+                pinChip.setGravity(Gravity.CENTER);
+                pinChip.setBackground(Ui.bg(0xFFFBECE5, 7));
+                pinChip.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(38), Ui.dp(18)));
+                LinearLayout.LayoutParams plp = (LinearLayout.LayoutParams) pinChip.getLayoutParams();
+                plp.rightMargin = Ui.dp(16);
+                plp.gravity = Gravity.CENTER_VERTICAL;
+                top.addView(pinChip);
+            }
             if (multi) {
                 top.addView(check(n));
             }
@@ -374,14 +431,19 @@ public final class NotePages {
         }
 
         private void renderSelBar() {
+            if (selBar == null) {
+                return;
+            }
             selBar.removeAllViews();
             if (!multi) {
+                setBottomBar(null);   // 退出多选移除底部条
                 return;
             }
             LinearLayout bar = Ui.row();
             bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-            bar.setBackground(Ui.bg(Ui.TINT_WARM, 12));
-            bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48)));
+            bar.setBackground(Ui.bg(Ui.CARD, 16));   // r16 浮起白卡
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(350), Ui.dp(56)));
             selCount = Ui.text("已选 " + sel.size() + " 项", 12f, Ui.INK, false);
             bar.addView(selCount, Ui.weight(0, 1f));
             java.util.List<Data.Note> visible = filtered();
@@ -424,7 +486,22 @@ public final class NotePages {
                 });
             });
             bar.addView(delBtn, dlp);
+            selBar.setGravity(Gravity.CENTER_HORIZONTAL);   // 内部 350 白卡水平居中
             selBar.addView(bar);
+            setBottomBar(selBar);   // 底部固定条，顶部头部不位移
+            // 距底 22dp：setBottomBar 会加 MATCH_PARENT 的 LP，这里再补 bottomMargin
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) selBar.getLayoutParams();
+            if (lp != null) {
+                lp.bottomMargin = Ui.dp(22);
+                selBar.setLayoutParams(lp);
+            }
+        }
+
+        /** 置顶后滚到列表顶部（scroll 是 Page 的滚动容器）。 */
+        private void scrollToTop() {
+            if (scroll != null) {
+                scroll.smoothScrollTo(0, 0);
+            }
         }
 
         private LinearLayout.LayoutParams cardParams(int index) {

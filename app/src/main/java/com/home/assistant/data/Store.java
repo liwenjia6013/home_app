@@ -748,6 +748,7 @@ public final class Store {
             if (n.uid != null && !n.uid.isEmpty()) {
                 o.put("uid", n.uid);
             }
+            o.put("pinned", n.pinned);   // 置顶仅本机偏好：始终落盘（false 也写，字段稳定），不进同步
             out.put(o);
         }
         return out;
@@ -1103,6 +1104,8 @@ public final class Store {
             }
             n.updatedAtMs = base != null && base.updatedAtMs > 0 ? base.updatedAtMs : o.optLong("updatedAtMs", 0);
             n.cloudId = base != null && base.cloudId != null ? base.cloudId : cloudIdOf(o);
+            // 置顶：incoming 有 pinned 键（备份导入）→ 用 incoming；无键（云/好友拉取）→ 保留本机值
+            n.pinned = o.has("pinned") ? o.optBoolean("pinned", false) : (base != null && base.pinned);
             Data.ensureNoteUid(n);  // uid 仍空则 cloudId → UUID（只内存，下次保存落盘）
             if (base == null) {
                 Data.NOTES.add(n);

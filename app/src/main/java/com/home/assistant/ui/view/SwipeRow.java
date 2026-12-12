@@ -7,20 +7,33 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-/** 左滑删除容器：底层红底「删除」，上层内容左移露出；只处理横向手势，纵向交还给滚动。 */
+/**
+ * 左滑操作容器：底层「置顶 72 + 删除 88」两格，上层内容左移露出；只处理横向手势，纵向交还滚动。
+ * 几何：容器圆角 16 并裁剪子层（红底/置顶格与内容同顶同底一整块、不外露上下边）；闭合态动作层完全不可见。
+ */
 public class SwipeRow extends FrameLayout {
     public interface OnDelete {
         void onDelete();
+    }
+
+    public interface OnPin {
+        void onPin();
     }
 
     public interface OnOpen {
         void onOpen(SwipeRow row);
     }
 
+    private static final int PIN_W = 72;
+    private static final int DEL_W = 88;
+
     private final int maxSlide;
     private final View content;
+    private final TextView pin;
     private final TextView red;
+    private boolean pinned;
     private OnDelete onDelete;
+    private OnPin onPin;
     private OnOpen onOpen;
     private boolean open;
     private float downX, downY;
@@ -28,33 +41,55 @@ public class SwipeRow extends FrameLayout {
     private float lastX;
 
     public SwipeRow(Context c, View content, OnDelete del) {
+        this(c, content, del, null);
+    }
+
+    public SwipeRow(Context c, View content, OnDelete del, OnPin pinAction) {
         super(c);
-        // 容器不透明白底：按压 scale 缩小后露出的缝是白色，不透页面背景、也不透红底
-        setBackgroundColor(Ui.CARD);
+        // 容器整体圆角 16 并裁剪：红底/置顶格不会超出内容卡的上下边（修「红底上下边漏头」）
+        setBackground(Ui.bg(Ui.CARD, 16));
+        setClipToOutline(true);
         this.content = content;
         this.onDelete = del;
-        maxSlide = Ui.dp(88);
+        this.onPin = pinAction;
+        maxSlide = Ui.dp(PIN_W + DEL_W);
+
+        pin = Ui.text("置顶", 12f, Ui.INK2, true);
+        pin.setGravity(Gravity.CENTER);
+        pin.setBackground(Ui.bg(0xFFF2EBDF, 0));
+        pin.setVisibility(View.INVISIBLE);
+        addView(pin, new FrameLayout.LayoutParams(Ui.dp(PIN_W), FrameLayout.LayoutParams.MATCH_PARENT,
+                Gravity.END | Gravity.CENTER_VERTICAL));
+        // 删除格右缘对齐容器右缘：置顶格在其左边
+        ((FrameLayout.LayoutParams) pin.getLayoutParams()).rightMargin = Ui.dp(DEL_W);
 
         red = Ui.text("删除", 13f, 0xFFFFFFFF, true);
         red.setGravity(Gravity.CENTER);
-        red.setBackground(Ui.bg(Ui.DANGER, 16));
-        red.setVisibility(View.INVISIBLE);  // 闭合态隐藏：未左滑时绝不露红
-        addView(red, new FrameLayout.LayoutParams(maxSlide, FrameLayout.LayoutParams.MATCH_PARENT,
+        red.setBackground(Ui.bg(Ui.DANGER, 0));
+        red.setVisibility(View.INVISIBLE);
+        addView(red, new FrameLayout.LayoutParams(Ui.dp(DEL_W), FrameLayout.LayoutParams.MATCH_PARENT,
                 Gravity.END | Gravity.CENTER_VERTICAL));
         addView(content, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT));
     }
 
-    /** 红底只在左滑/展开时可见；闭合态隐藏，避免页面背景或圆角透红。 */
-    private void showRed(boolean show) {
+    private void showActions(boolean show) {
         int want = show ? View.VISIBLE : View.INVISIBLE;
         if (red.getVisibility() != want) {
             red.setVisibility(want);
+            pin.setVisibility(want);
         }
     }
 
     public void setOnOpen(OnOpen o) {
         this.onOpen = o;
+    }
+
+    /** 置顶格文案随状态切换：未置顶「置顶」、已置顶「取消置顶」（4 字降 11sp 不折行）。 */
+    public void setPinned(boolean on) {
+        this.pinned = on;
+        pin.setText(on ? "取消置顶" : "置顶");
+        pin.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, on ? 11f : 12f);
     }
 
     public boolean isOpen() {
@@ -63,7 +98,7 @@ public class SwipeRow extends FrameLayout {
 
     public void open() {
         open = true;
-        showRed(true);
+        showActions(true);
         content.animate().cancel();
         content.animate().translationX(-maxSlide).setDuration(150).start();
     }
@@ -71,8 +106,7 @@ public class SwipeRow extends FrameLayout {
     public void close() {
         open = false;
         content.animate().cancel();
-        // 回弹到 0 之后才隐藏红底，避免途中突然消失
-        content.animate().translationX(0f).setDuration(150).withEndAction(() -> showRed(false)).start();
+        content.animate().translationX(0f).setDuration(150).withEndAction(() -> showActions(false)).start();
     }
 
     @Override
@@ -84,8 +118,7 @@ public class SwipeRow extends FrameLayout {
                 lastX = downX;
                 horizontal = false;
                 if (open) {
-                    // 展开态：整行接管，在 onTouchEvent 里区分「点删除」/「点内容收起」
-                    return true;
+                    return true;   // 展开态整行接管
                 }
                 break;
             case MotionEvent.ACTION_MOVE: {
@@ -131,10 +164,10 @@ public class SwipeRow extends FrameLayout {
                     }
                 }
                 if (horizontal) {
-                    content.animate().cancel();  // 拖动接管动画，避免回弹动画和手指抢 translationX
+                    content.animate().cancel();
                     float tx = Math.max(-maxSlide, Math.min(0, content.getTranslationX() + (ev.getX() - lastX)));
                     content.setTranslationX(tx);
-                    showRed(tx < 0);  // 只有真的左移了才露红底
+                    showActions(tx < 0);
                     lastX = ev.getX();
                     return true;
                 }
@@ -153,11 +186,18 @@ public class SwipeRow extends FrameLayout {
                         close();
                     }
                 } else if (open) {
-                    // 展开态：点删除区 → 删除；点内容区 → 收起
-                    if (ev.getX() > getWidth() - maxSlide) {
+                    // 展开态：点删除区 → 删除；点置顶区 → 置顶；点内容区 → 收起
+                    float x = ev.getX();
+                    int w = getWidth();
+                    if (x > w - Ui.dp(DEL_W)) {
                         close();
                         if (onDelete != null) {
                             onDelete.onDelete();
+                        }
+                    } else if (x > w - Ui.dp(PIN_W + DEL_W)) {
+                        close();
+                        if (onPin != null) {
+                            onPin.onPin();
                         }
                     } else {
                         close();
