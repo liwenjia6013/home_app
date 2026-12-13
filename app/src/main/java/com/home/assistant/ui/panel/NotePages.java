@@ -57,7 +57,6 @@ public final class NotePages {
         private boolean multi;
         private final java.util.Set<Data.Note> sel = new java.util.HashSet<>();
         private LinearLayout selBar;
-        private TextView selCount;
         private com.home.assistant.ui.view.SwipeRow openRow;
 
         public Notes(HomeActivity a) {
@@ -297,7 +296,7 @@ public final class NotePages {
         }
 
         private View noteCard(final Data.Note n, boolean selected) {
-            LinearLayout c = Ui.card(selected ? 0xFFF7E6DA : Ui.CARD, 16, 16);
+            LinearLayout c = Ui.card(selected ? Ui.TINT_WARM : Ui.CARD, 16, 16);
             LinearLayout top = Ui.row();
             TextView title = Ui.title(Data.noteTitle(n), 15f);
             title.setSingleLine(true);
@@ -312,9 +311,6 @@ public final class NotePages {
                 plp.rightMargin = Ui.dp(16);
                 plp.gravity = Gravity.CENTER_VERTICAL;
                 top.addView(pinChip);
-            }
-            if (multi) {
-                top.addView(check(n));
             }
             c.addView(top);
 
@@ -358,18 +354,21 @@ public final class NotePages {
                 enterMulti(n);
                 return true;
             });
-            return c;
+            if (!multi) {
+                return c;
+            }
+            // 多选：勾选圈叠加在卡根右上，不参与标题行流式布局，卡片高度与普通态一致
+            FrameLayout root = new FrameLayout(Ui.ctx());
+            root.addView(c, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(Ui.dp(22), Ui.dp(22), Gravity.TOP | Gravity.END);
+            clp.topMargin = Ui.dp(14);
+            clp.rightMargin = Ui.dp(14);
+            root.addView(check(n), clp);
+            return root;
         }
 
         private View check(final Data.Note n) {
-            TextView c = Ui.text(sel.contains(n) ? "✓" : "", 12f, 0xFFFFFFFF, true);
-            c.setGravity(Gravity.CENTER);
-            c.setBackground(Ui.bg(sel.contains(n) ? Ui.BRAND : 0x00000000, 11));
-            if (!sel.contains(n)) {
-                c.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
-            }
-            c.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
-            return c;
+            return Ui.checkCircle(sel.contains(n));
         }
 
         private void toggleSel(Data.Note n) {
@@ -440,22 +439,9 @@ public final class NotePages {
                 setBottomBar(null);   // 退出多选移除底部条
                 return;
             }
-            LinearLayout bar = Ui.row();
-            bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-            bar.setBackground(Ui.bg(Ui.CARD, 16));   // r16 浮起白卡
-            bar.setGravity(Gravity.CENTER_VERTICAL);
-            bar.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(350), Ui.dp(56)));
-            TextView cancel = Ui.text("取消", 12f, Ui.BRAND, true);
-            Ui.tap(cancel, v -> exitMulti());
-            bar.addView(cancel);
-            LinearLayout.LayoutParams cancelGap = new LinearLayout.LayoutParams(Ui.dp(26), 1);
-            bar.addView(new View(Ui.ctx()), cancelGap);
-            selCount = Ui.text("已选 " + sel.size() + " 项", 12f, Ui.INK, false);
-            bar.addView(selCount, Ui.weight(0, 1f));
             java.util.List<Data.Note> visible = filtered();
             boolean all = visible.size() > 0 && sel.containsAll(visible);
-            TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
-            Ui.tap(allBtn, v -> {
+            LinearLayout bar = Ui.multiSelectBar(sel.size(), all, this::exitMulti, () -> {
                 if (all) {
                     sel.clear();
                 } else {
@@ -463,35 +449,24 @@ public final class NotePages {
                 }
                 renderList();
                 renderSelBar();
-            });
-            bar.addView(allBtn);
-            TextView delBtn = Ui.text("删除", 12f, sel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dlp.leftMargin = Ui.dp(16);
-            Ui.tap(delBtn, v -> {
-                if (sel.isEmpty()) {
-                    return;
-                }
-                Overlay.confirm(act, "删除选中的 " + sel.size() + " 条备忘？", "笔记里的附件会一起删除，删了就找不回来。", "删除", true, () -> {
-                    for (Data.Note n : sel) {
-                        List<Data.Doc> files = Store.noteFiles(n);
-                        Data.NOTES.remove(n);
-                        SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(n), n.cloudId);
-                        for (Data.Doc d : files) {
-                            if (!Store.fileReferenced(d.file)) {
-                                FileBox.delete(act, d);
-                            }
+            }, () -> Overlay.confirm(act, "删除选中的 " + sel.size() + " 条备忘？", "笔记里的附件会一起删除，删了就找不回来。", "删除", true, () -> {
+                for (Data.Note n : sel) {
+                    List<Data.Doc> files = Store.noteFiles(n);
+                    Data.NOTES.remove(n);
+                    SyncTombstones.mark(act, SyncTombstones.CAT_NOTES, SyncTombstones.noteClientId(n), n.cloudId);
+                    for (Data.Doc d : files) {
+                        if (!Store.fileReferenced(d.file)) {
+                            FileBox.delete(act, d);
                         }
                     }
-                    Data.log(Data.ME.name, "删除 " + sel.size() + " 条笔记");
-                    Store.save(act);
-                    int cnt = sel.size();
-                    exitMulti();
-                    reload();
-                    Overlay.toast(act, "已删除 " + cnt + " 项");
-                });
-            });
-            bar.addView(delBtn, dlp);
+                }
+                Data.log(Data.ME.name, "删除 " + sel.size() + " 条笔记");
+                Store.save(act);
+                int cnt = sel.size();
+                exitMulti();
+                reload();
+                Overlay.toast(act, "已删除 " + cnt + " 项");
+            }));
             selBar.setGravity(Gravity.CENTER_HORIZONTAL);   // 内部 350 白卡水平居中
             selBar.addView(bar);
             setBottomBar(selBar);   // 底部固定条，顶部头部不位移
@@ -502,6 +477,7 @@ public final class NotePages {
                 selBar.setLayoutParams(lp);
             }
         }
+
 
         /** 置顶后滚到列表顶部（scroll 是 Page 的滚动容器）。 */
         private void scrollToTop() {
@@ -524,7 +500,6 @@ public final class NotePages {
         private boolean multiAtt;
         private final java.util.Set<Data.Doc> attSel = new java.util.HashSet<>();
         private LinearLayout attSelBar;
-        private TextView attSelCount;
         /** 已渲染的块视图（与 note.blocks 顺序对齐，跳过未知类型），用于锚点定位。 */
         private final List<View> blockViews = new ArrayList<>();
         /** 进入编辑时记录的锚点块索引（blockViews 下标）与块内偏移（px）。 */
@@ -557,7 +532,6 @@ public final class NotePages {
             renderBlocks();
 
             attSelBar = Ui.col();
-            add(attSelBar, 0);
             renderAttSelBar();
 
             if (!note.attachments.isEmpty()) {
@@ -919,17 +893,8 @@ public final class NotePages {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             lp.leftMargin = Ui.dp(12);
             row.addView(col, lp);
-            row.addView(Ui.icon("chev", 14, Ui.INK3));
             if (multiAtt) {
-                TextView check = Ui.text(selected ? "✓" : "", 12f, 0xFFFFFFFF, true);
-                check.setGravity(Gravity.CENTER);
-                if (selected) {
-                    check.setBackground(Ui.bg(Ui.BRAND, 11));
-                } else {
-                    check.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
-                }
-                check.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
-                row.addView(check);
+                row.addView(Ui.checkCircle(selected));
             } else {
                 row.addView(Ui.icon("chev", 14, Ui.INK3));
                 Ui.tap(row, v -> act.push(new PreviewPage(act, note, d, this::reload)));
@@ -974,25 +939,16 @@ public final class NotePages {
         }
 
         private void renderAttSelBar() {
-            attSelBar.removeAllViews();
-            if (!multiAtt) {
+            if (attSelBar == null) {
                 return;
             }
-            LinearLayout bar = Ui.row();
-            bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-            bar.setBackground(Ui.bg(Ui.TINT_WARM, 12));
-            bar.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(48)));
-            TextView cancelBtn = Ui.text("取消", 12f, Ui.INK2, true);
-            Ui.tap(cancelBtn, v -> exitAttMulti());
-            bar.addView(cancelBtn);
-            attSelCount = Ui.text("已选 " + attSel.size() + " 项", 12f, Ui.INK, false);
-            LinearLayout.LayoutParams cntLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            cntLp.leftMargin = Ui.dp(14);
-            bar.addView(attSelCount, cntLp);
-            bar.addView(Ui.spacer(), new LinearLayout.LayoutParams(0, 1, 1f));
+            attSelBar.removeAllViews();
+            if (!multiAtt) {
+                setBottomBar(null);   // 退出多选移除底部条
+                return;
+            }
             boolean all = note.attachments.size() > 0 && attSel.containsAll(note.attachments);
-            TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
-            Ui.tap(allBtn, v -> {
+            LinearLayout bar = Ui.multiSelectBar(attSel.size(), all, this::exitAttMulti, () -> {
                 if (all) {
                     attSel.clear();
                 } else {
@@ -1000,32 +956,29 @@ public final class NotePages {
                 }
                 reload();
                 renderAttSelBar();
-            });
-            bar.addView(allBtn);
-            TextView delBtn = Ui.text("删除", 12f, attSel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dlp.leftMargin = Ui.dp(16);
-            Ui.tap(delBtn, v -> {
-                if (attSel.isEmpty()) {
-                    return;
-                }
-                Overlay.confirm(act, "删除选中的 " + attSel.size() + " 份附件？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
-                    int cnt = attSel.size();
-                    for (Data.Doc d : attSel) {
-                        note.attachments.remove(d);
-                        if (!Store.fileReferenced(d.file)) {
-                            FileBox.delete(act, d);
-                        }
+            }, () -> Overlay.confirm(act, "删除选中的 " + attSel.size() + " 份附件？", "原文件会一起删掉，删了就找不回来。", "删除", true, () -> {
+                int cnt = attSel.size();
+                for (Data.Doc d : attSel) {
+                    note.attachments.remove(d);
+                    if (!Store.fileReferenced(d.file)) {
+                        FileBox.delete(act, d);
                     }
-                    Data.log(Data.ME.name, "删除 " + cnt + " 份笔记附件");
-                    note.updatedAtMs = Data.nextUpdatedAt(note.updatedAtMs);
-                    Store.save(act);
-                    exitAttMulti();
-                    Overlay.toast(act, "已删除 " + cnt + " 项");
-                });
-            });
-            bar.addView(delBtn, dlp);
+                }
+                Data.log(Data.ME.name, "删除 " + cnt + " 份笔记附件");
+                note.updatedAtMs = Data.nextUpdatedAt(note.updatedAtMs);
+                Store.save(act);
+                exitAttMulti();
+                Overlay.toast(act, "已删除 " + cnt + " 项");
+            }));
+            attSelBar.setGravity(Gravity.CENTER_HORIZONTAL);   // 内部 350 白卡水平居中
             attSelBar.addView(bar);
+            setBottomBar(attSelBar);   // 底部固定条，顶部头部不位移
+            // 距底 22dp：setBottomBar 会加 MATCH_PARENT 的 LP，这里再补 bottomMargin
+            LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) attSelBar.getLayoutParams();
+            if (lp != null) {
+                lp.bottomMargin = Ui.dp(22);
+                attSelBar.setLayoutParams(lp);
+            }
         }
 
         private void pickAttachments() {

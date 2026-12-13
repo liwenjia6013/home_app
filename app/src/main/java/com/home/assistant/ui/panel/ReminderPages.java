@@ -78,7 +78,8 @@ public final class ReminderPages {
         private boolean multi;
         private final java.util.Set<Data.Reminder> sel = new java.util.HashSet<>();
         private LinearLayout selBar;
-        private TextView selCount;
+        private View calCard;
+        private View addBtn;
 
         public Reminders(HomeActivity a) {
             super(a);
@@ -97,7 +98,8 @@ public final class ReminderPages {
                 add(notifyCard(), gap);
                 gap = Ui.GAP_LIST;
             }
-            add(calendarCard(), gap);
+            calCard = calendarCard();
+            add(calCard, gap);
 
             // 日历下方两块：当日提醒（随选中日）→ 未来提醒（7 天窗口）
             add(dayCard(), Ui.GAP_LIST);
@@ -106,6 +108,31 @@ public final class ReminderPages {
             renderUpcoming();
             selBar = Ui.col();
             renderSelBar();
+            applyMultiDisable();
+        }
+
+        /** 多选态下日历（翻月/选日）、未来分段、右上新增都置灰真禁用（alpha 0.55 + 全禁用）。 */
+        private void applyMultiDisable() {
+            float alpha = multi ? 0.55f : 1f;
+            disableV(calCard, multi, alpha);
+            disableV(upcomingSeg, multi, alpha);
+            disableV(addBtn, multi, alpha);
+        }
+
+        private void disableV(View v, boolean off, float alpha) {
+            if (v == null) {
+                return;
+            }
+            v.setAlpha(alpha);
+            v.setEnabled(!off);
+            v.setClickable(!off);
+            v.setFocusable(!off);
+            if (v instanceof ViewGroup) {
+                ViewGroup g = (ViewGroup) v;
+                for (int i = 0; i < g.getChildCount(); i++) {
+                    disableV(g.getChildAt(i), off, alpha);
+                }
+            }
         }
 
         private LinearLayout dayCard() {
@@ -247,7 +274,7 @@ public final class ReminderPages {
             lp.leftMargin = Ui.dp(Ui.LIST_COL_GAP);   // 首列 48 + 间距 12 → 标题起点 x=72
             row.addView(col, lp);
             if (multi) {
-                row.setBackground(Ui.bg(sel.contains(r) ? 0xFFFBEBE4 : 0x00000000, 8));
+                row.setBackground(Ui.bg(sel.contains(r) ? Ui.TINT_WARM : 0x00000000, 8));
                 row.addView(checkCircleRem(r));
                 Ui.tap(row, v -> toggleSelRem(r));
             } else {
@@ -264,11 +291,9 @@ public final class ReminderPages {
 
         /** 提醒行 22 勾选圈。 */
         private TextView checkCircleRem(Data.Reminder r) {
-            TextView c = Ui.text(sel.contains(r) ? "✓" : "", 12f, 0xFFFFFFFF, true);
-            c.setGravity(Gravity.CENTER);
-            c.setBackground(sel.contains(r) ? Ui.bg(Ui.BRAND, 11) : Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22));
-            clp.rightMargin = Ui.dp(Ui.LIST_CHECK_VISUAL_INSET);   // 圈加右缩 5dp，使可见右缘与 chev 对齐（chev 斜线内缩约 4dp）
+            TextView c = Ui.checkCircle(sel.contains(r));   // 统一 22dp 圈
+            LinearLayout.LayoutParams clp = (LinearLayout.LayoutParams) c.getLayoutParams();
+            clp.rightMargin = Ui.dp(Ui.LIST_CHECK_VISUAL_INSET);   // 可见边缘对齐补偿（chev 斜线内缩）
             c.setLayoutParams(clp);
             return c;
         }
@@ -291,6 +316,7 @@ public final class ReminderPages {
             renderDay();
             renderUpcoming();
             renderSelBar();
+            applyMultiDisable();
         }
 
         private void exitMultiRem() {
@@ -299,6 +325,7 @@ public final class ReminderPages {
             renderDay();
             renderUpcoming();
             renderSelBar();
+            applyMultiDisable();
         }
 
         /** 浮条：取消 / 已选 N 项 / 全选 / 删除。 */
@@ -311,21 +338,9 @@ public final class ReminderPages {
                 setBottomBar(null);
                 return;
             }
-            LinearLayout bar = Ui.row();
-            bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-            bar.setBackground(Ui.bg(Ui.CARD, 16));
-            bar.setGravity(Gravity.CENTER_VERTICAL);
-            bar.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(350), Ui.dp(56)));
-            TextView cancel = Ui.text("取消", 12f, Ui.BRAND, true);
-            Ui.tap(cancel, v -> exitMultiRem());
-            bar.addView(cancel);
-            bar.addView(new View(Ui.ctx()), new LinearLayout.LayoutParams(Ui.dp(26), 1));
-            selCount = Ui.text("已选 " + sel.size() + " 项", 12f, Ui.INK, false);
-            bar.addView(selCount, Ui.weight(0, 1f));
             java.util.List<Data.Reminder> visible = allVisibleReminders();
             boolean all = visible.size() > 0 && sel.containsAll(visible);
-            TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
-            Ui.tap(allBtn, v -> {
+            LinearLayout bar = Ui.multiSelectBar(sel.size(), all, this::exitMultiRem, () -> {
                 if (all) {
                     sel.clear();
                 } else {
@@ -334,29 +349,18 @@ public final class ReminderPages {
                 renderDay();
                 renderUpcoming();
                 renderSelBar();
-            });
-            bar.addView(allBtn);
-            TextView delBtn = Ui.text("删除", 12f, sel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dlp.leftMargin = Ui.dp(16);
-            Ui.tap(delBtn, v -> {
-                if (sel.isEmpty()) {
-                    return;
+            }, () -> Overlay.confirm(act, "删除选中的 " + sel.size() + " 条提醒？", "删除后不会再提醒，删了找不回。", "删除", true, () -> {
+                int cnt = sel.size();
+                for (Data.Reminder r : sel) {
+                    Data.REMINDERS.remove(r);
+                    SyncTombstones.mark(act, SyncTombstones.CAT_REMINDERS, SyncTombstones.reminderClientId(r), r.cloudId);
                 }
-                Overlay.confirm(act, "删除选中的 " + sel.size() + " 条提醒？", "删除后不会再提醒，删了找不回。", "删除", true, () -> {
-                    int cnt = sel.size();
-                    for (Data.Reminder r : sel) {
-                        Data.REMINDERS.remove(r);
-                        SyncTombstones.mark(act, SyncTombstones.CAT_REMINDERS, SyncTombstones.reminderClientId(r), r.cloudId);
-                    }
-                    Data.log(Data.ME.name, "删除 " + cnt + " 条提醒");
-                    Store.save(act);
-                    Notify.reschedule(act);
-                    exitMultiRem();
-                    Overlay.toast(act, "已删除 " + cnt + " 条");
-                });
-            });
-            bar.addView(delBtn, dlp);
+                Data.log(Data.ME.name, "删除 " + cnt + " 条提醒");
+                Store.save(act);
+                Notify.reschedule(act);
+                exitMultiRem();
+                Overlay.toast(act, "已删除 " + cnt + " 条");
+            }));
             selBar.setGravity(Gravity.CENTER_HORIZONTAL);
             selBar.addView(bar);
             setBottomBar(selBar);
@@ -365,6 +369,7 @@ public final class ReminderPages {
                 lp.bottomMargin = Ui.dp(com.home.assistant.ui.activity.HomeActivity.NAV_HEIGHT_DP + com.home.assistant.ui.activity.HomeActivity.NAV_BOTTOM_MARGIN_DP + 12);   // Tab 页浮条在导航上方
             }
         }
+
 
         /** 全选范围跟随当前模式：今天卡（选中日）+ 未来卡（7 天窗口 / 全部）。 */
         private java.util.List<Data.Reminder> allVisibleReminders() {
@@ -620,6 +625,7 @@ public final class ReminderPages {
             head.addView(Ui.title("提醒", 24f), Ui.weight(0, 1f));
 
             TextView add = Ui.headerAction("＋ 新增提醒");
+            addBtn = add;
             Ui.tap(add, v -> act.push(new ReminderEdit(act, null, this::reload)));
             head.addView(add);
             add(head, 0, Ui.dp(58));

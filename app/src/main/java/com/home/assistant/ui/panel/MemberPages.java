@@ -38,7 +38,6 @@ public final class MemberPages {
         private boolean multi;
         private final java.util.Set<Data.Member> sel = new java.util.HashSet<>();
         private LinearLayout selBar;
-        private TextView selCount;
 
         public Members(HomeActivity a) {
             super(a);
@@ -50,7 +49,7 @@ public final class MemberPages {
             LinearLayout head = Ui.row();
             LinearLayout left = Ui.col();
             left.addView(Ui.title("家庭成员", 24f));
-            TextView sub = Ui.text(multi ? ("已选 " + sel.size() + " 位") : (Data.MEMBERS.size() + " 位成员"), 13f, Ui.INK2, false);
+            TextView sub = Ui.text(multi ? ("已选 " + sel.size() + " 项") : (Data.MEMBERS.size() + " 位成员"), 13f, Ui.INK2, false);
             sub.setPadding(0, Ui.dp(5), 0, 0);
             left.addView(sub);
             head.addView(left, Ui.weight(0, 1f));
@@ -123,7 +122,7 @@ public final class MemberPages {
 
         /** 成员块：头像 48 左上、角色 chip（多选态换 22 勾选圈）右上、姓名 15、副行生日·年龄 10.5。 */
         private View memberBlock(final Data.Member m) {
-            final LinearLayout c = Ui.card(multi && sel.contains(m) ? 0xFFF7E6DA : Ui.CARD, 16, 16);
+            final LinearLayout c = Ui.card(multi && sel.contains(m) ? Ui.TINT_WARM : Ui.CARD, 16, 16);
             LinearLayout top = Ui.row();
             top.addView(Ui.avatar(m, 48));
             top.addView(Ui.spacer());
@@ -175,15 +174,7 @@ public final class MemberPages {
 
         /** 22 勾选圈（成员/提醒多选通用样式）。 */
         private TextView checkCircle(Data.Member m) {
-            TextView check = Ui.text(sel.contains(m) ? "✓" : "", 12f, 0xFFFFFFFF, true);
-            check.setGravity(Gravity.CENTER);
-            if (sel.contains(m)) {
-                check.setBackground(Ui.bg(Ui.BRAND, 11));
-            } else {
-                check.setBackground(Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
-            }
-            check.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
-            return check;
+            return Ui.checkCircle(sel.contains(m));
         }
 
         private void toggleSel(Data.Member m) {
@@ -229,60 +220,37 @@ public final class MemberPages {
                 setBottomBar(null);
                 return;
             }
-            LinearLayout bar = Ui.row();
-            bar.setPadding(Ui.dp(14), 0, Ui.dp(14), 0);
-            bar.setBackground(Ui.bg(Ui.CARD, 16));   // r16 浮起白卡
-            bar.setGravity(Gravity.CENTER_VERTICAL);
-            bar.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(350), Ui.dp(56)));
-            TextView cancel = Ui.text("取消", 12f, Ui.BRAND, true);
-            Ui.tap(cancel, v -> exitMulti());
-            bar.addView(cancel);
-            View cancelGap = new View(Ui.ctx());
-            bar.addView(cancelGap, new LinearLayout.LayoutParams(Ui.dp(26), 1));
-            selCount = Ui.text("已选 " + sel.size() + " 位", 12f, Ui.INK, false);
-            bar.addView(selCount, Ui.weight(0, 1f));
             boolean all = Data.MEMBERS.size() > 0 && sel.containsAll(Data.MEMBERS);
-            TextView allBtn = Ui.text(all ? "全不选" : "全选", 12f, Ui.BRAND, true);
-            Ui.tap(allBtn, v -> {
+            LinearLayout bar = Ui.multiSelectBar(sel.size(), all, this::exitMulti, () -> {
                 if (all) {
                     sel.clear();
                 } else {
                     sel.addAll(Data.MEMBERS);
                 }
                 reload();
-            });
-            bar.addView(allBtn);
-            TextView delBtn = Ui.text("删除", 12f, sel.isEmpty() ? Ui.INK3 : Ui.DANGER, true);
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            dlp.leftMargin = Ui.dp(16);
-            Ui.tap(delBtn, v -> {
-                if (sel.isEmpty()) {
-                    return;
+            }, () -> Overlay.confirm(act, "删除选中的 " + sel.size() + " 位成员？", "移出后他们将无法查看家庭档案，其创建的笔记与提醒会保留；生日提醒会一起删除。", "删除", true, () -> {
+                int cnt = sel.size();
+                for (Data.Member m : sel) {
+                    Data.MEMBERS.remove(m);
+                    SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), m.cloudId);
+                    Data.dropBirthday(m.name);
+                    Data.removeMemberFromCerts(m.name);   // 清证件关联成员
                 }
-                Overlay.confirm(act, "删除选中的 " + sel.size() + " 位成员？", "移出后他们将无法查看家庭档案，其创建的笔记与提醒会保留；生日提醒会一起删除。", "删除", true, () -> {
-                    int cnt = sel.size();
-                    for (Data.Member m : sel) {
-                        Data.MEMBERS.remove(m);
-                        SyncTombstones.mark(act, SyncTombstones.CAT_MEMBERS, SyncTombstones.memberClientId(m), m.cloudId);
-                        Data.dropBirthday(m.name);
-                        Data.removeMemberFromCerts(m.name);   // 清证件关联成员
-                    }
-                    Data.log(Data.ME.name, "删除成员 " + cnt + " 位");
-                    Store.save(act);
-                    Notify.reschedule(act);
-                    exitMulti();
-                    Overlay.toast(act, "已删除 " + cnt + " 位");
-                });
-            });
-            bar.addView(delBtn, dlp);
+                Data.log(Data.ME.name, "删除成员 " + cnt + " 位");
+                Store.save(act);
+                Notify.reschedule(act);
+                exitMulti();
+                Overlay.toast(act, "已删除 " + cnt + " 位");
+            }));
             selBar.setGravity(Gravity.CENTER_HORIZONTAL);
             selBar.addView(bar);
             setBottomBar(selBar);
             LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) selBar.getLayoutParams();
             if (lp != null) {
-                lp.bottomMargin = Ui.dp(com.home.assistant.ui.activity.HomeActivity.NAV_HEIGHT_DP + com.home.assistant.ui.activity.HomeActivity.NAV_BOTTOM_MARGIN_DP + 12);   // Tab 页浮条在导航上方   // Tab 页浮条略高于底部导航
+                lp.bottomMargin = Ui.dp(com.home.assistant.ui.activity.HomeActivity.NAV_HEIGHT_DP + com.home.assistant.ui.activity.HomeActivity.NAV_BOTTOM_MARGIN_DP + 12);   // Tab 页浮条在导航上方
             }
         }
+
 
     }
 

@@ -69,6 +69,56 @@ public final class Ui {
         return d;
     }
 
+    /**
+     * 多选勾选圈（22dp）：选中 = 品牌色实心 + 白色 ✓；未选中 = 透明底 + LINE 描边。
+     * 备注 / 成员 / 合同 / 证件 / 关联成员多选共用这一套，避免三处硬编码不一致。
+     */
+    public static TextView checkCircle(boolean checked) {
+        TextView v = text(checked ? "✓" : "", 12f, 0xFFFFFFFF, true);
+        v.setGravity(android.view.Gravity.CENTER);
+        v.setBackground(checked ? bg(BRAND, 11) : strokeBg(0x00000000, 11, LINE, 1.5f));
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(22), dp(22)));
+        return v;
+    }
+
+    /** 多选底部浮条（统一白卡 r16/56 高/350 宽，四要素：取消 · 已选 N 项 · 全选 · 删除）。 */
+    public static LinearLayout multiSelectBar(int selected, boolean all,
+                                              Runnable onCancel, Runnable onToggleAll, Runnable onDelete) {
+        LinearLayout bar = row();
+        bar.setPadding(dp(14), 0, dp(14), 0);
+        bar.setBackground(bg(CARD, 16));
+        bar.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        bar.setLayoutParams(new LinearLayout.LayoutParams(dp(350), dp(56)));
+        TextView cancel = text("取消", 12f, BRAND, true);
+        tap(cancel, v -> onCancel.run());
+        bar.addView(cancel);
+        bar.addView(new View(ctx), new LinearLayout.LayoutParams(dp(26), 1));
+        bar.addView(text("已选 " + selected + " 项", 12f, INK, false), weight(0, 1f));
+        TextView allBtn = text(all ? "全不选" : "全选", 12f, BRAND, true);
+        tap(allBtn, v -> onToggleAll.run());
+        bar.addView(allBtn);
+        TextView delBtn = text("删除", 12f, selected == 0 ? INK3 : DANGER, true);
+        delBtn.setEnabled(selected > 0);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        dlp.leftMargin = dp(16);
+        tap(delBtn, v -> {
+            if (selected > 0) {
+                onDelete.run();
+            }
+        });
+        bar.addView(delBtn, dlp);
+        return bar;
+    }
+
+    /** 勾选圈状态回写（复用同一控件时用，避免重建）。 */
+    public static void setCheckCircle(TextView v, boolean checked) {
+        if (v == null) {
+            return;
+        }
+        v.setText(checked ? "✓" : "");
+        v.setBackground(checked ? bg(BRAND, 11) : strokeBg(0x00000000, 11, LINE, 1.5f));
+    }
+
     public static GradientDrawable strokeBg(int color, float radiusDp, int strokeColor, float strokeDp) {
         GradientDrawable d = new GradientDrawable();
         d.setColor(color);
