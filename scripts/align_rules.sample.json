@@ -1,0 +1,65 @@
+{
+  "_说明": "每轮所有列表页的对齐检查清单。dump 由 uiautomator 拉取；dump 前等 2.5s，避免抓到转场中间帧。路径相对本文件。",
+  "checks": [
+    {
+      "type": "crossrow",
+      "name": "提醒页 第二列（提醒行 vs 生日行）",
+      "dump": "../dumps/reminder_all.xml",
+      "titles": ["未来提醒19", "妈妈 · 61 岁生日", "李四 · 39 岁生日"],
+      "expect_x": 253
+    },
+    {
+      "type": "crossstate",
+      "name": "提醒页 右元素（普通 chev vs 多选勾选圈）",
+      "normal": "../dumps/reminder_all.xml",
+      "multi": "../dumps/reminder_multi.xml",
+      "title": "未来提醒19",
+      "expect_x2": 992,
+      "marker": ["未来提醒"]
+    },
+    {
+      "type": "firstcard",
+      "name": "提醒页 首行 y 两态一致",
+      "normal": "../dumps/reminder_all.xml",
+      "multi": "../dumps/reminder_multi.xml",
+      "title": "未来提醒19"
+    },
+    {
+      "type": "empty",
+      "name": "今天卡 空态左对齐",
+      "dump": "../dumps/reminder_empty.xml",
+      "text": "这一天没有提醒",
+      "col_title": "未来提醒19"
+    },
+    {
+      "type": "crossrow",
+      "name": "成员页 块内姓名列",
+      "dump": "../dumps/members.xml",
+      "titles": ["李四", "妈妈", "小宝", "欧阳娜娜的姥姥"]
+    },
+    {
+      "type": "crossrow",
+      "name": "备忘列表 标题列",
+      "dump": "../dumps/notes.xml",
+      "titles": ["备忘01", "备忘02", "备忘03"],
+      "tol": 0
+    },
+    {
+      "type": "crossstate",
+      "name": "备忘列表 右元素（chev vs 勾选圈）",
+      "normal": "../dumps/notes.xml",
+      "multi": "../dumps/notes_multi.xml",
+      "title": "备忘02",
+      "marker": ["家庭备忘"]
+    },
+    {
+      "type": "crossstate",
+      "name": "成员页 右元素（状态 chip/勾选圈）",
+      "normal": "../dumps/members.xml",
+      "multi": "../dumps/members_multi.xml",
+      "title": "李四",
+      "marker": ["家庭成员"]
+    }
+  ],
+  "_用法": "python3 scripts/align_check.py config scripts/align_rules.sample.json"
+}

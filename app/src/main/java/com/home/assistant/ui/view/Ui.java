@@ -136,6 +136,13 @@ public final class Ui {
 
     /** 列表页数据卡内边距（v1.3.2 密排）：日历 / 账单 / 生日 / 我的提醒。全局 card() 的 18 不动。 */
     public static final float CARD_TIGHT = 12f;
+    /** 列表行网格（小设「列表行对齐规范 v1」）：首列固定宽 48 + 间距 12 → 标题起点 x=72；右元素右边距 12；空态左对齐 x=32。 */
+    public static final float LIST_COL1_W = 48f;
+    public static final float LIST_COL_GAP = 12f;
+    public static final float LIST_RIGHT_PAD = 12f;
+    public static final float LIST_EMPTY_X = 32f;
+    /** 勾选圈相对 chev 的「可见边缘」补偿：chev 是斜线居中在 14dp view 里（右缘内缩约 4dp），圈是 22dp 实体描边 flush，按可见右缘对齐给圈加 5dp 右缩。 */
+    public static final float LIST_CHECK_VISUAL_INSET = 4f;
     /** 编辑页卡片内边距（v1.3.2）。 */
     public static final float CARD_EDIT = 14f;
     /** 列表页卡片间距（v1.3.2 密排）。 */

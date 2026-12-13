@@ -229,8 +229,9 @@ public final class ReminderPages {
             LinearLayout row = Ui.row();
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(Ui.dp(56));
+            row.setPadding(0, 0, Ui.dp(Ui.LIST_RIGHT_PAD), 0);   // 右元素（chev/勾选圈）右边距统一 12
             TextView time = Ui.text(r.time == null || r.time.isEmpty() ? "--:--" : r.time, 12f, Ui.INK, true);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(Ui.dp(48), ViewGroup.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(Ui.dp(Ui.LIST_COL1_W), ViewGroup.LayoutParams.WRAP_CONTENT);
             row.addView(time, tlp);
             LinearLayout col = Ui.col();
             TextView t = Ui.text(reminderTitle(r), 13f, Ui.INK, true);
@@ -243,7 +244,7 @@ public final class ReminderPages {
             meta.setPadding(0, Ui.dp(3), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = Ui.dp(12);
+            lp.leftMargin = Ui.dp(Ui.LIST_COL_GAP);   // 首列 48 + 间距 12 → 标题起点 x=72
             row.addView(col, lp);
             if (multi) {
                 row.setBackground(Ui.bg(sel.contains(r) ? 0xFFFBEBE4 : 0x00000000, 8));
@@ -266,7 +267,9 @@ public final class ReminderPages {
             TextView c = Ui.text(sel.contains(r) ? "✓" : "", 12f, 0xFFFFFFFF, true);
             c.setGravity(Gravity.CENTER);
             c.setBackground(sel.contains(r) ? Ui.bg(Ui.BRAND, 11) : Ui.strokeBg(0x00000000, 11, Ui.LINE, 1.5f));
-            c.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22)));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(Ui.dp(22), Ui.dp(22));
+            clp.rightMargin = Ui.dp(Ui.LIST_CHECK_VISUAL_INSET);   // 圈加右缩 5dp，使可见右缘与 chev 对齐（chev 斜线内缩约 4dp）
+            c.setLayoutParams(clp);
             return c;
         }
 
@@ -408,7 +411,12 @@ public final class ReminderPages {
             LinearLayout row = Ui.row();
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(Ui.dp(56));
-            row.addView(Ui.smallPill("生日", Ui.TINT_WARM, Ui.BRAND));
+            row.setPadding(0, 0, Ui.dp(Ui.LIST_RIGHT_PAD), 0);   // 右元素右边距统一 12
+            // 首列固定 48，生日标签左对齐（与提醒时间列同宽，标题起点一致）
+            LinearLayout tagCol = Ui.row();
+            tagCol.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(Ui.LIST_COL1_W), ViewGroup.LayoutParams.WRAP_CONTENT));
+            tagCol.addView(Ui.smallPill("生日", Ui.TINT_WARM, Ui.BRAND));
+            row.addView(tagCol);
             LinearLayout col = Ui.col();
             TextView t = Ui.text(label, 13f, Ui.INK, true);
             t.setSingleLine(true);
@@ -420,7 +428,7 @@ public final class ReminderPages {
             meta.setPadding(0, Ui.dp(3), 0, 0);
             col.addView(meta);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            lp.leftMargin = Ui.dp(8);
+            lp.leftMargin = Ui.dp(Ui.LIST_COL_GAP);   // 与提醒行同：标题起点 x=72
             row.addView(col, lp);
             row.addView(Ui.icon("chev", 14, Ui.INK3));
             Ui.tap(row, v -> act.push(new MemberPages.MemberDetail(act, m)));
@@ -455,7 +463,8 @@ public final class ReminderPages {
             dayCount.setText(rows.isEmpty() ? "" : rows.size() + " 条");
             if (rows.isEmpty()) {
                 TextView empty = Ui.text("这一天没有提醒", 12f, Ui.INK3, false);
-                empty.setGravity(Gravity.CENTER);
+                empty.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                empty.setPadding(Ui.dp(Ui.LIST_EMPTY_X - Ui.CARD_TIGHT), 0, 0, 0);   // 空态左对齐 x=32
                 dayList.addView(empty, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(96)));
                 return;
             }
